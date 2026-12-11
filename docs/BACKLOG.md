@@ -2,34 +2,39 @@
 
 The queue the agent factory works from (see `.claude/commands/next-task.md`).
 
-Each item has an id, a status, a description, and an **acceptance check**. An item is
-done only when its acceptance check passes and the PR is merged by the user.
+Each item has an id, a status, a description, and an **acceptance check**.
 
-Statuses: `open` · `review` (committed on its `claude/` branch, awaiting review or PR) · `blocked` · `done`
+Statuses: `open` · `blocked`
 
-Only the user sets `done`. The factory never merges. The implementer sets `review` on its own
-branch. `main` shows `open` until that PR merges, so `/next-task` skips items that already have
-a `claude/<id>` branch.
+**Shipped items are deleted, not recorded here.** The implementer's commit deletes the item's
+block, so merging the PR removes it from the queue. The merged PR is the record: its title
+starts with the id and its body carries the item text, so
+`gh pr list --state merged --search "B-001"` finds it, along with the why. The factory never
+merges.
+
+`main` keeps an item until its PR merges, so `/next-task` skips items that already have a
+`claude/<id>` branch or an open PR.
+
+**Order is priority; ids are just names.** `/next-task` takes the first `open` item in the
+Open section, top to bottom. The id number says nothing about priority. Ids are permanent
+labels, never renumbered and never reused (even after an item is deleted), because branches
+(`claude/b-001-...`), PR titles and commit messages refer to them. To change priority, move
+the item.
+
+**Next id: B-012.** When you add an item, give it this id and bump this line in the same
+commit. Two branches that each add an item both change this line, so git reports a merge
+conflict and a duplicate id can't land unnoticed. Deleting an item never changes this line.
 
 ---
 
 ## Open
 
-### B-001 · Quadrant row-count mismatch
-- **Status:** review
-- **Where:** `quadrantCut2D()` in `src/cutup.js`
-- **Problem:** With an odd number N of composed lines, the top half gets k lines and the bottom
-  half k+1. Every quadrant is padded to k+1 lines, so the output has N+1 rows, a blank cell
-  mid-block, and sometimes a fully blank row. No words are dropped. Example:
-  `cutUp('a1 b2 c3 d4 e5 f6 g7 h8 i9 j10', 'quadrant', {lineWidth: 10})` composes 5 lines but
-  returns 6 rows. `prepareQuadrantLines()` fixed splitting and gluing but does not address this.
-- **Acceptance check:** For a spread of widths and inputs with an odd number of composed lines,
-  the quadrant output has exactly as many rows as composed lines, contains no fully blank rows,
-  and every input word appears exactly once. The test must fail on main before the fix.
-  Golden-master diffs must be explained.
-- **Note:** The original check (every word appears exactly once) could not fail on `main`,
-  because `quadrantCut2D()` never dropped words. The check was reworded to test the row count.
-  The new test fails on `main` for every odd composed-line count.
+### B-004 · Export / download results
+- **Status:** open
+- **Where:** `src/ui.js`
+- **Problem:** Results can only be copied out of the textarea by hand.
+- **Acceptance check:** A button saves the current textarea content as a `.txt` file. No
+  change to cut-up output. Manual UI check required.
 
 ### B-002 · Input validation at function boundaries
 - **Status:** open
@@ -47,13 +52,6 @@ a `claude/<id>` branch.
 - **Acceptance check:** Sentence count is preserved for inputs containing "Dr.", "e.g.", "3.5"
   and ellipses. Add those cases as regression tests. Golden masters may change only for inputs
   that contain those patterns, and the diff must show that.
-
-### B-004 · Export / download results
-- **Status:** open
-- **Where:** `src/ui.js`
-- **Problem:** Results can only be copied out of the textarea by hand.
-- **Acceptance check:** A button saves the current textarea content as a `.txt` file. No
-  change to cut-up output. Manual UI check required.
 
 ### B-005 · Undo / redo history
 - **Status:** open
@@ -80,7 +78,7 @@ a `claude/<id>` branch.
 ## Done (verify, then close)
 
 These were listed as high-priority in CLAUDE.md. The code now shows them done. Each should be
-confirmed by its acceptance check and then marked `done`.
+confirmed by its acceptance check and then deleted.
 
 ### B-008 · Consolidate duplicate code
 - **Status:** done (verify)
