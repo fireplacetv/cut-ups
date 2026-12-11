@@ -15,6 +15,13 @@ a `claude/<id>` branch.
 
 ## Open
 
+### B-004 · Export / download results
+- **Status:** open
+- **Where:** `src/ui.js`
+- **Problem:** Results can only be copied out of the textarea by hand.
+- **Acceptance check:** A button saves the current textarea content as a `.txt` file. No
+  change to cut-up output. Manual UI check required.
+
 ### B-001 · Quadrant row-count mismatch
 - **Status:** open
 - **Where:** `quadrantCut2D()` in `src/cutup.js`
@@ -43,13 +50,6 @@ a `claude/<id>` branch.
 - **Acceptance check:** Sentence count is preserved for inputs containing "Dr.", "e.g.", "3.5"
   and ellipses. Add those cases as regression tests. Golden masters may change only for inputs
   that contain those patterns, and the diff must show that.
-
-### B-004 · Export / download results
-- **Status:** open
-- **Where:** `src/ui.js`
-- **Problem:** Results can only be copied out of the textarea by hand.
-- **Acceptance check:** A button saves the current textarea content as a `.txt` file. No
-  change to cut-up output. Manual UI check required.
 
 ### B-005 · Undo / redo history
 - **Status:** open
