@@ -11,6 +11,11 @@ Only the user sets `done`. The factory never merges. The implementer sets `revie
 branch. `main` shows `open` until that PR merges, so `/next-task` skips items that already have
 a `claude/<id>` branch.
 
+**Order is priority; ids are just names.** `/next-task` takes the first `open` item in the
+Open section, top to bottom. The id number says nothing about priority. Ids are permanent
+labels, never renumbered, because branches (`claude/b-001-...`), PR titles and commit messages
+refer to them. To change priority, move the item. New items get the next unused id (B-012 next).
+
 ---
 
 ## Open
@@ -21,22 +26,6 @@ a `claude/<id>` branch.
 - **Problem:** Results can only be copied out of the textarea by hand.
 - **Acceptance check:** A button saves the current textarea content as a `.txt` file. No
   change to cut-up output. Manual UI check required.
-
-### B-001 · Quadrant row-count mismatch
-- **Status:** review
-- **Where:** `quadrantCut2D()` in `src/cutup.js`
-- **Problem:** With an odd number N of composed lines, the top half gets k lines and the bottom
-  half k+1. Every quadrant is padded to k+1 lines, so the output has N+1 rows, a blank cell
-  mid-block, and sometimes a fully blank row. No words are dropped. Example:
-  `cutUp('a1 b2 c3 d4 e5 f6 g7 h8 i9 j10', 'quadrant', {lineWidth: 10})` composes 5 lines but
-  returns 6 rows. `prepareQuadrantLines()` fixed splitting and gluing but does not address this.
-- **Acceptance check:** For a spread of widths and inputs with an odd number of composed lines,
-  the quadrant output has exactly as many rows as composed lines, contains no fully blank rows,
-  and every input word appears exactly once. The test must fail on main before the fix.
-  Golden-master diffs must be explained.
-- **Note:** The original check (every word appears exactly once) could not fail on `main`,
-  because `quadrantCut2D()` never dropped words. The check was reworded to test the row count.
-  The new test fails on `main` for every odd composed-line count.
 
 ### B-002 · Input validation at function boundaries
 - **Status:** open
@@ -76,6 +65,12 @@ a `claude/<id>` branch.
   Manual UI check required.
 
 ---
+
+## Shipped
+
+One line per item. The why lives in the PR.
+
+- **B-001 · Quadrant row-count mismatch:** done, shipped in #28.
 
 ## Done (verify, then close)
 
