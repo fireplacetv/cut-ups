@@ -105,7 +105,8 @@ textarea:focus-visible {
 }
 
 .panel label,
-.control-section label {
+.group-label,
+.width-group label {
   font-family: var(--font-mono);
   font-size: 0.75rem;
   font-weight: 700;
@@ -132,27 +133,40 @@ textarea {
   color: var(--ink);
 }
 
-/* Controls panel */
+/* Controls panel: three labeled groups (Technique, Format, Source & export)
+   in one row on wide screens, stacked on narrow ones. */
 .controls-panel {
   display: flex;
   flex-direction: row;
   flex-wrap: wrap;
-  gap: 16px;
+  gap: 12px;
   border-bottom: 1px solid var(--rule);
   padding: 0 0 16px;
   flex-shrink: 0;
-  align-items: flex-end;
 }
 
-.control-section {
+.control-group {
   display: flex;
   flex-direction: column;
   gap: 8px;
   flex: 0 0 auto;
 }
 
-.control-section label {
+.control-group + .control-group {
+  border-left: 1px solid var(--rule);
+  padding-left: 12px;
+}
+
+.group-label,
+.width-group label {
   white-space: nowrap;
+}
+
+.group-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 
 /* Method buttons */
@@ -232,37 +246,33 @@ textarea {
   text-align: center;
 }
 
-.controls-panel .control-section:last-child {
-  flex: 1;
-  display: flex;
-  flex-direction: row;
-  flex-wrap: wrap;
-  gap: 12px;
-  justify-content: flex-end;
-  align-items: center;
+/* The last-applied technique: the one place the accent fills a surface. */
+.btn-method[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--paper-raised);
+  font-weight: 700;
 }
 
+/* Label above the slider so all three groups fit in one row at 1280px. */
 .width-group {
   display: flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 8px;
-  border: 1px solid var(--rule);
-  border-radius: var(--radius);
-  padding: 6px 10px;
+  flex-direction: column;
+  gap: 2px;
 }
 
-.wikipedia-group {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 8px;
-}
-
+/* On its own line under the buttons. contain keeps a long message from
+   widening the group and pushing it onto a second row. */
 .wikipedia-status {
+  flex-basis: 100%;
+  contain: inline-size;
   font-family: var(--font-mono);
   font-size: 0.75rem;
   color: var(--ink-muted);
+}
+
+.wikipedia-status:empty {
+  display: none;
 }
 
 /* Help dialog. Centered by the browser's default modal styles; it scrolls
@@ -403,6 +413,17 @@ textarea {
 
   .controls-panel {
     flex-direction: column;
+  }
+
+  .control-group + .control-group {
+    border-left: none;
+    padding-left: 0;
+    border-top: 1px solid var(--rule);
+    padding-top: 12px;
+  }
+
+  .group-controls {
+    flex-direction: column;
     align-items: stretch;
   }
 
@@ -411,15 +432,6 @@ textarea {
     min-height: 44px;
     padding: 10px 8px;
     font-size: 0.85rem;
-  }
-
-  .controls-panel .control-section:last-child {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .width-group {
-    flex-wrap: wrap;
   }
 
   .width-slider {
