@@ -82,6 +82,21 @@ conflict and a duplicate id can't land unnoticed. Deleting an item never changes
   Golden masters: no diff. Manual UI check required: about 10 clicks in the browser each insert
   at least 150 words.
 
+### B-012 · Open help in an in-page panel instead of a separate page
+- **Status:** open
+- **Where:** `index.html`, `help.html`, `src/ui.js` (`helpToggle` handler), `src/style.css`, `README.md`
+- **Plan:** `docs/plans/ui-revamp.md`
+- **Problem:** The Help button navigates to `help.html` (`src/ui.js` sets `window.location.href`),
+  which takes the user away from their text. Help should open inside the app.
+- **Acceptance check:** Help opens in a native `<dialog>` in `index.html` (opened with
+  `showModal()`). It contains all of `help.html`'s content (the intro, the five method sections
+  with their examples, and the tips). `help.html` is deleted, and nothing in the repo links to
+  it any more (the `README.md` file tree included). The dialog closes with its close button and
+  with Esc, and focus then returns to the Help button. Opening and closing help leaves the
+  textarea's content and the selected method unchanged. At 375px wide the dialog fits the
+  viewport with no sideways scrolling and scrolls inside itself. At 1280px it is centered with
+  a readable max width. Golden masters: no diff. Manual UI check required.
+
 ### B-013 · Restyle the app with a new visual design
 - **Status:** open
 - **Where:** `src/style.css`, `index.html`

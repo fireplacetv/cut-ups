@@ -337,45 +337,7 @@ textarea:focus {
   white-space: nowrap;
 }
 
-/* Help dialog */
-.help-dialog {
-  width: min(40rem, 100vw - 2rem);
-  max-height: calc(100vh - 2rem);
-  max-height: calc(100dvh - 2rem);
-  overflow-y: auto;
-  padding: 0;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg-panel);
-  color: var(--text);
-}
-
-.help-dialog::backdrop {
-  background: rgba(15, 23, 42, 0.5);
-}
-
-/* Sticky so the Close button stays reachable while the content scrolls. */
-.help-dialog-header {
-  position: sticky;
-  top: 0;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 20px;
-  background: var(--bg-panel);
-  border-bottom: 1px solid var(--border);
-}
-
-.help-dialog-header h2 {
-  margin: 0;
-  font-size: 1.25rem;
-}
-
-.help-close {
-  min-height: 44px;
-}
-
+/* Help content page */
 .help-content {
   max-width: 1400px;
   margin: 0 auto;
@@ -439,8 +401,7 @@ textarea:focus {
 .example pre {
   margin: 0;
   font-size: 0.85rem;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  overflow-x: auto;
   line-height: 1.4;
   background: var(--bg);
   padding: 8px;
