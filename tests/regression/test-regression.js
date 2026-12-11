@@ -1,4 +1,5 @@
 import { cutUp, tokenize, cleanWhitespace, reassemble } from '../../src/cutup.js';
+import { buildExportFilename, buildExportPayload } from '../../src/export.js';
 
 // Each case exercises one method against the invariants documented in
 // CLAUDE.md ("Key Invariants"): word/sentence count preservation, and
@@ -438,11 +439,101 @@ function runQuadrantWordIntegrityTests() {
   return failed === 0;
 }
 
+// Cases for the pure export helpers behind the "Download .txt" button
+// (src/export.js). The Blob/anchor download itself is DOM-only and needs a
+// manual browser check. Dates are built from local components so the
+// expected filenames hold in any timezone.
+const EXPORT_TEST_DATE = new Date(2026, 0, 2, 3, 4, 5);
+
+const exportTestCases = [
+  {
+    name: 'export filename is zero-padded local timestamp ending in .txt',
+    check: () => {
+      const name = buildExportFilename(EXPORT_TEST_DATE);
+      if (name !== 'cut-up-2026-01-02-030405.txt') {
+        throw new Error(`Unexpected filename: "${name}"`);
+      }
+      const late = buildExportFilename(new Date(2026, 11, 31, 23, 59, 58));
+      if (late !== 'cut-up-2026-12-31-235958.txt') {
+        throw new Error(`Unexpected filename: "${late}"`);
+      }
+    },
+  },
+  {
+    name: 'export payload content is the text unchanged (spacing, blank lines, unicode)',
+    check: () => {
+      const quadrantOutput = cutUp('a1 b2 c3 d4 e5 f6 g7 h8 i9 j10', 'quadrant', { lineWidth: 10 });
+      const inputs = [
+        quadrantOutput,
+        '  leading and trailing spaces  \n\n\nafter blank lines\n',
+        'em dash \u2014 caf\u00e9 \u65e5\u672c\r\nCRLF line',
+      ];
+      inputs.forEach(text => {
+        const original = text.slice();
+        const payload = buildExportPayload(text, EXPORT_TEST_DATE);
+        if (payload.content !== original) {
+          throw new Error(`Content changed: ${JSON.stringify(payload.content)} !== ${JSON.stringify(original)}`);
+        }
+        if (text !== original) {
+          throw new Error('Input text was mutated');
+        }
+        if (payload.filename !== buildExportFilename(EXPORT_TEST_DATE)) {
+          throw new Error(`Unexpected payload filename: "${payload.filename}"`);
+        }
+        if (payload.mimeType !== 'text/plain;charset=utf-8') {
+          throw new Error(`Unexpected MIME type: "${payload.mimeType}"`);
+        }
+      });
+    },
+  },
+  {
+    name: 'export helpers do not mutate the date',
+    check: () => {
+      const date = new Date(EXPORT_TEST_DATE.getTime());
+      buildExportPayload('text', date);
+      if (date.getTime() !== EXPORT_TEST_DATE.getTime()) {
+        throw new Error('Date was mutated');
+      }
+    },
+  },
+];
+
+/**
+ * Runs all exportTestCases and logs pass/fail per case plus a summary.
+ * @returns {boolean} True if every test case passed.
+ */
+function runExportTests() {
+  console.log('\n=== EXPORT TESTS ===\n');
+
+  let passed = 0;
+  let failed = 0;
+
+  exportTestCases.forEach(test => {
+    try {
+      test.check();
+      console.log(`✓ PASS: ${test.name}`);
+      passed++;
+    } catch (err) {
+      console.log(`✗ FAIL: ${test.name}`);
+      console.log(`  Error: ${err.message}\n`);
+      failed++;
+    }
+  });
+
+  console.log(`\n=== SUMMARY ===`);
+  console.log(`Passed: ${passed}`);
+  console.log(`Failed: ${failed}`);
+  console.log(`Total: ${passed + failed}`);
+
+  return failed === 0;
+}
+
 export {
   runRegressionTests,
   runCleanWhitespaceTests,
   runReassembleTests,
   runQuadrantWordIntegrityTests,
+  runExportTests,
 };
 
 // Only auto-run when this file is executed directly (e.g. `node
@@ -452,8 +543,10 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const cleanWhitespaceSuccess = runCleanWhitespaceTests();
   const reassembleSuccess = runReassembleTests();
   const quadrantWordIntegritySuccess = runQuadrantWordIntegrityTests();
+  const exportSuccess = runExportTests();
   process.exit(
-    regressionSuccess && cleanWhitespaceSuccess && reassembleSuccess && quadrantWordIntegritySuccess
+    regressionSuccess && cleanWhitespaceSuccess && reassembleSuccess && quadrantWordIntegritySuccess &&
+      exportSuccess
       ? 0
       : 1
   );

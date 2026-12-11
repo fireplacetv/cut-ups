@@ -28,3 +28,7 @@ export const METHODS = ['quadrant', 'fold-in', 'line-shuffle', 'sentence-shuffle
 export const DEFAULT_INPUT_TEXT = `The cut-up technique is a literary and visual art method where text is physically or digitally cut into pieces and rearranged to create new, often surreal, combinations. Rather than being a random scramble, it's a deliberate method of discovering unexpected connections and meanings within language.
 
 Brion Gysin, an American painter and writer, pioneered the technique in the 1950s. William S. Burroughs adopted and popularized it, using it as a core element of his literary practice. He believed cut-ups could reveal hidden meanings and bypass the logical mind.`;
+
+// Filename prefix and MIME type for the "Download .txt" export button.
+export const EXPORT_FILENAME_PREFIX = 'cut-up';
+export const EXPORT_MIME_TYPE = 'text/plain;charset=utf-8';
