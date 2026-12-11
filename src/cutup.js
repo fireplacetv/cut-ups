@@ -326,11 +326,14 @@ function cutUp(text, method, options = {}) {
 }
 
 /**
- * Word-wraps text to a maximum width without breaking words mid-word.
- * Within a paragraph, existing line breaks are treated as soft and words
- * are reflowed freely, so narrow lines get combined into wider ones as
- * well as wide lines split into narrower ones. Double line breaks are
- * treated as paragraph boundaries and are never joined across.
+ * Word-wraps text to a maximum width without breaking words mid-word, and
+ * tidies whitespace. Within a paragraph, existing line breaks are treated as
+ * soft and words are reflowed freely, so narrow lines get combined into wider
+ * ones as well as wide lines split into narrower ones, and any run of
+ * whitespace between words collapses to a single space. Double line breaks
+ * are paragraph boundaries and are never joined across. Paragraphs holding
+ * only whitespace are dropped, so the output has no whitespace-only lines,
+ * no leading or trailing blank lines, and never two blank lines in a row.
  * @param {string} text
  * @param {number} width - Max characters per output line.
  * @returns {string} Re-wrapped text; returned as-is if width <= 0 or text is empty.
@@ -338,11 +341,10 @@ function cutUp(text, method, options = {}) {
 function smartWrap(text, width) {
   if (!text || width <= 0) return text;
 
-  const paragraphs = text.split(/\n{2,}/);
+  const paragraphs = text.split(/\n{2,}/).filter(paragraph => paragraph.trim().length > 0);
 
   const wrappedParagraphs = paragraphs.map(paragraph => {
     const words = paragraph.split(/\s+/).filter(word => word.length > 0);
-    if (words.length === 0) return paragraph;
 
     const wrappedLines = [];
     let currentLine = '';
@@ -365,21 +367,4 @@ function smartWrap(text, width) {
   return wrappedParagraphs.join('\n\n');
 }
 
-/**
- * Cleans up sparse whitespace left behind by cut-up methods (e.g. quadrant's
- * padded columns, or fold-in/shuffle runs producing ragged gaps between
- * words). Recognizes double line breaks as paragraph boundaries, re-wraps
- * the text with smartWrap (which collapses any run of whitespace between
- * words down to a single space), then caps any remaining run of line
- * breaks at 2 so paragraph breaks are preserved without letting blank
- * lines pile up beyond that.
- * @param {string} text
- * @param {number} width - Max characters per line, passed through to smartWrap.
- * @returns {string} Whitespace-normalized text; returned as-is if width <= 0 or text is empty.
- */
-function cleanWhitespace(text, width) {
-  if (!text || width <= 0) return text;
-  return smartWrap(text, width).replace(/\n{3,}/g, '\n\n');
-}
-
-export { cutUp, tokenize, smartWrap, cleanWhitespace, reassemble };
+export { cutUp, tokenize, smartWrap, reassemble };

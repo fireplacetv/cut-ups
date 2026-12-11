@@ -43,7 +43,7 @@ Cuts your text into individual words and randomly shuffles them. The most chaoti
 
 - **Five cut-up methods** to choose from
 - **Adjustable line width** (40-120 characters) used for quadrant cuts and standalone text wrapping
-- **Standalone "Wrap Text" tool** to reflow text at the chosen width, independent of any cut-up method
+- **Standalone "Wrap Text" tool** to reflow text at the chosen width and tidy its whitespace (collapsing wide gaps and removing blank rows while keeping paragraph breaks), independent of any cut-up method
 - **Random Wikipedia article insert** – fetch a random Wikipedia article (via Wikipedia's public API, entirely client-side) and drop a random section of its text into the input as fresh source material
 - **In-place editing** – results appear directly in the text area
 - **Visual icons** for each technique
@@ -58,7 +58,7 @@ Cuts your text into individual words and randomly shuffles them. The most chaoti
 2. **Paste your text** into the text area
 3. **Choose a technique** by clicking one of the method buttons
 4. **Adjust the line width** if desired (affects quadrant cuts and the Wrap Text tool)
-5. **Click "Wrap Text"** any time to reflow the text at the current width, independently of the cut-up methods
+5. **Click "Wrap Text"** any time to reflow the text at the current width and tidy its whitespace, independently of the cut-up methods
 6. **Repeat!** Each click of a button applies the technique again, creating new variations
 
 ## Installation & Development
@@ -147,8 +147,8 @@ Comprehensive multi-layer testing ensures code safety:
   it. This is now fixed - text is pre-wrapped to half the target line width so every line already
   ends on a word boundary, then consecutive lines are paired and padded/joined so the cut always
   lands between words instead of inside one (see CLAUDE.md for the detailed algorithm). This fix
-  does not clean up the padding whitespace it introduces - use the "Wrap Text" tool afterward if
-  you want a tidier result. A separate issue - uneven line counts between the top and bottom
+  does not clean up the padding whitespace it introduces - use the "Wrap Text" tool afterward
+  (it reflows the text and tidies whitespace) if you want a tidier result. A separate issue - uneven line counts between the top and bottom
   halves causing dropped words - is not addressed by this fix and remains open.
 
 ## Inspiration & Credits
