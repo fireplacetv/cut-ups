@@ -213,7 +213,7 @@ Feature and fix work is done by a repeatable loop of Claude Code agents:
 ### Team
 
 - **Primary Dev:** Derrick Low
-- **Email:** derrick@sonic.net
+- **GitHub:** `@fireplacetv`
 
 ## Claude Guidelines
 
