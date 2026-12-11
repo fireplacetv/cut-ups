@@ -190,7 +190,9 @@ Feature and fix work is done by a repeatable loop of Claude Code agents:
 - **Backlog:** `docs/BACKLOG.md`. Each item has an id, status and acceptance check.
 - **Run:** `/next-task` (or `/next-task B-00X`) takes the top open item.
 - **Agents:** `.claude/agents/implementer.md` implements one item on its own
-  `claude/<slug>` branch, and `.claude/agents/reviewer.md` reviews it read-only.
+  `claude/<slug>` branch, and `.claude/agents/reviewer.md` reviews it read-only. When an item
+  has manual UI checks, `.claude/agents/tester.md` runs them in a real browser and reports
+  with screenshots. A tester FAIL opens the PR as a draft.
 - **Gate:** the test suites must pass. The golden-master diff must be explained by the item.
   Browser-only behavior is flagged "needs manual UI check" and is not gated.
 - **Merge:** agents never merge, never push to `main`, and never mark an item `done`. The user
