@@ -44,6 +44,6 @@ subagents cannot reliably spawn other subagents. The orchestrator never edits
 ## Rules
 
 - One item per run.
-- Never merge. Never push to `main`. Never force-push. Never mark an item `done`. Only the
+- Never merge. Never push to `main`. Never force-push. Never delete a backlog item. Only the
   user does that after merging.
 - Remove any review worktree the reviewer left behind.
