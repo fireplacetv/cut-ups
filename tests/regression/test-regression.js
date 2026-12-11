@@ -1,5 +1,7 @@
 import { cutUp, tokenize, cleanWhitespace, reassemble } from '../../src/cutup.js';
 import { buildExportFilename, buildExportPayload } from '../../src/export.js';
+import { existsSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 
 // Each case exercises one method against the invariants documented in
 // CLAUDE.md ("Key Invariants"): word/sentence count preservation, and
@@ -528,12 +530,110 @@ function runExportTests() {
   return failed === 0;
 }
 
+// Static checks for help living in a <dialog> in index.html (issue #39)
+// instead of a separate help page. Opening, closing, Esc and focus
+// return are browser-only and need a manual check in a real browser.
+const REPO_ROOT = new URL('../../', import.meta.url);
+const readRepoFile = path => readFileSync(new URL(path, REPO_ROOT), 'utf8');
+// Split so this file doesn't match its own search for the old page.
+const OLD_HELP_PAGE = 'help' + '.html';
+const HELP_SECTION_HEADINGS = [
+  '<h2>About Cut-Up Techniques</h2>',
+  '<h3>Quadrant Cut (2D)</h3>',
+  '<h3>Fold-In</h3>',
+  '<h3>Line Shuffle</h3>',
+  '<h3>Sentence Shuffle</h3>',
+  '<h3>Word Scramble</h3>',
+  '<h3>Tips for Experimentation</h3>',
+];
+
+const helpDialogTestCases = [
+  {
+    name: 'the separate help page is gone',
+    check: () => {
+      if (existsSync(new URL(OLD_HELP_PAGE, REPO_ROOT))) {
+        throw new Error(`${OLD_HELP_PAGE} still exists`);
+      }
+    },
+  },
+  {
+    name: 'index.html has a help dialog holding every help section',
+    check: () => {
+      const html = readRepoFile('index.html');
+      const dialog = html.match(/<dialog id="helpDialog"[\s\S]*?<\/dialog>/);
+      if (!dialog) {
+        throw new Error('no <dialog id="helpDialog"> in index.html');
+      }
+      if (!dialog[0].includes('<form method="dialog">')) {
+        throw new Error('help dialog has no <form method="dialog"> close button');
+      }
+      const missing = HELP_SECTION_HEADINGS.filter(heading => !dialog[0].includes(heading));
+      if (missing.length > 0) {
+        throw new Error(`help dialog is missing: ${missing.join(', ')}`);
+      }
+      if ((dialog[0].match(/class="method-help"/g) || []).length !== 5) {
+        throw new Error('help dialog should have exactly five method sections');
+      }
+    },
+  },
+  {
+    name: 'the Help button opens the dialog as a modal',
+    check: () => {
+      const ui = readRepoFile('src/ui.js');
+      if (!ui.includes('helpDialog.showModal()')) {
+        throw new Error('src/ui.js does not call helpDialog.showModal()');
+      }
+    },
+  },
+  {
+    name: 'no tracked file links to the old help page',
+    check: () => {
+      const grep = spawnSync('git', ['grep', '-l', '-F', OLD_HELP_PAGE], { cwd: REPO_ROOT, encoding: 'utf8' });
+      // git grep exits 1 when nothing matches; anything else is a match or an error.
+      if (grep.status !== 1) {
+        throw new Error(`still referenced in: ${grep.stdout.trim() || grep.stderr.trim()}`);
+      }
+    },
+  },
+];
+
+/**
+ * Runs all helpDialogTestCases and logs pass/fail per case plus a summary.
+ * @returns {boolean} True if every test case passed.
+ */
+function runHelpDialogTests() {
+  console.log('\n=== HELP DIALOG TESTS ===\n');
+
+  let passed = 0;
+  let failed = 0;
+
+  helpDialogTestCases.forEach(test => {
+    try {
+      test.check();
+      console.log(`✓ PASS: ${test.name}`);
+      passed++;
+    } catch (err) {
+      console.log(`✗ FAIL: ${test.name}`);
+      console.log(`  Error: ${err.message}\n`);
+      failed++;
+    }
+  });
+
+  console.log(`\n=== SUMMARY ===`);
+  console.log(`Passed: ${passed}`);
+  console.log(`Failed: ${failed}`);
+  console.log(`Total: ${passed + failed}`);
+
+  return failed === 0;
+}
+
 export {
   runRegressionTests,
   runCleanWhitespaceTests,
   runReassembleTests,
   runQuadrantWordIntegrityTests,
   runExportTests,
+  runHelpDialogTests,
 };
 
 // Only auto-run when this file is executed directly (e.g. `node
@@ -544,9 +644,10 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const reassembleSuccess = runReassembleTests();
   const quadrantWordIntegritySuccess = runQuadrantWordIntegrityTests();
   const exportSuccess = runExportTests();
+  const helpDialogSuccess = runHelpDialogTests();
   process.exit(
     regressionSuccess && cleanWhitespaceSuccess && reassembleSuccess && quadrantWordIntegritySuccess &&
-      exportSuccess
+      exportSuccess && helpDialogSuccess
       ? 0
       : 1
   );
