@@ -21,20 +21,25 @@ subagents cannot reliably spawn other subagents. The orchestrator never edits
    not push.
 3. **Review.** When the implementer reports back, launch the `reviewer` subagent with the
    branch name and item id. The reviewer works in a detached worktree and does not modify the branch.
-4. **Decide.**
-   - `PASS` or `PASS WITH NOTES`: push and open the PR from here.
+4. **Browser test (only if needed).** If the implementer or reviewer listed "needs manual UI
+   check" items, launch the `tester` subagent with the branch, item id, and those checks. Its
+   result goes into the PR body. A tester `FAIL` does not block the PR, but it makes the PR a
+   draft (see below). If there are no UI items, skip this step.
+5. **Decide.**
+   - `PASS` or `PASS WITH NOTES`: push and open the PR from here. Use `--draft` if the tester
+     returned `FAIL`.
      ```bash
      git push -u origin claude/<slug>
-     gh pr create --base main --title "<id>: <summary>" --body "<body>"
+     gh pr create --base main --title "<id>: <summary>" --body "<body>"   # add --draft on tester FAIL
      ```
      The body has: the backlog item and acceptance check, what changed, the suite results,
-     the golden-master comparison summary, the reviewer's notes, any "needs manual UI check"
-     items, and ends with exactly:
+     the golden-master comparison summary, the reviewer's notes, the tester's per-check
+     results (or "not tested: <reason>" for any UI item it could not run), and ends with exactly:
      `🤖 Generated with [Claude Code](https://claude.com/claude-code)`
    - `FAIL`, or the implementer stopped: do NOT push or open a PR. Leave the local branch for
      inspection and report the blocker with the failing output.
-5. **Report.** Give the user: the item id, the branch, the PR URL or the blocker, the test
-   results, the reviewer's verdict, and any manual UI checks still needed.
+6. **Report.** Give the user: the item id, the branch, the PR URL or the blocker, the test
+   results, the reviewer's verdict, the tester's verdict (if run), and any UI checks still not tested.
 
 ## Rules
 
