@@ -263,7 +263,6 @@ textarea {
   font-family: var(--font-mono);
   font-size: 0.75rem;
   color: var(--ink-muted);
-  white-space: nowrap;
 }
 
 /* Help dialog. Centered by the browser's default modal styles; it scrolls
