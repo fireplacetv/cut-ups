@@ -1,0 +1,496 @@
+:root {
+  /* Typewriter on paper: off-white paper, near-black ink, one scissors-red
+     accent kept for focus rings and the selected technique. Every color, font
+     family and radius lives here so the look changes in one place. */
+  --paper: #f5f1e6;
+  --paper-raised: #fbf9f3;
+  --ink: #1b1a17;
+  --ink-muted: #4d4a42;
+  --rule: #8a8374;
+  --accent: #b3261e;
+  --backdrop: rgba(27, 26, 23, 0.55);
+
+  --font-mono: ui-monospace, 'SFMono-Regular', Menlo, Monaco, Consolas, 'Liberation Mono', 'Ubuntu Mono', monospace;
+  --font-serif: ui-serif, Georgia, Cambria, 'Times New Roman', Times, serif;
+
+  --radius: 2px;
+  --radius-round: 50%;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  font-family: var(--font-serif);
+  line-height: 1.5;
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--paper);
+  color: var(--ink);
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+/* Visible on keyboard focus for every button, link, the slider and the textarea. */
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Header */
+.app-header {
+  border-bottom: 1px solid var(--ink);
+  padding: 24px 20px 16px;
+  flex-shrink: 0;
+}
+
+.header-content {
+  max-width: 1400px;
+  margin: 0 auto;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 20px;
+}
+
+.app-header h1 {
+  font-size: 2rem;
+  font-weight: 700;
+  margin: 0 0 4px 0;
+}
+
+.tagline {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+  color: var(--ink-muted);
+}
+
+.header-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.help-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+/* Bare icon link. 4px padding around the 24px mark is about the Help button's height. */
+.github-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  color: var(--ink);
+  text-decoration: none;
+  border-radius: var(--radius);
+}
+
+.github-link:hover {
+  color: var(--accent);
+}
+
+.help-btn span:first-child {
+  font-weight: 700;
+}
+
+/* Main layout */
+.app-main {
+  max-width: 1400px;
+  margin: 0 auto;
+  width: 100%;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  flex: 1;
+}
+
+/* Panels */
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.panel label,
+.group-label,
+.width-group label {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.input-panel {
+  flex: 1;
+  min-height: 500px;
+}
+
+/* Textarea: monospace because the quadrant method's columns depend on it. */
+textarea {
+  flex: 1;
+  padding: 12px;
+  border: 1px solid var(--ink);
+  border-radius: var(--radius);
+  font-family: var(--font-mono);
+  font-size: 0.9rem;
+  resize: vertical;
+  min-height: 450px;
+  background: var(--paper-raised);
+  color: var(--ink);
+}
+
+/* Controls panel: three labeled groups (Technique, Format, Source & export)
+   in one row on wide screens, stacked on narrow ones. */
+.controls-panel {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 12px;
+  border-bottom: 1px solid var(--rule);
+  padding: 0 0 16px;
+  flex-shrink: 0;
+}
+
+.control-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.control-group + .control-group {
+  border-left: 1px solid var(--rule);
+  padding-left: 12px;
+}
+
+.group-label,
+.width-group label {
+  white-space: nowrap;
+}
+
+.group-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Method buttons */
+.method-buttons {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.method-icon {
+  width: 14px;
+  height: 14px;
+  display: inline;
+  margin-right: 4px;
+  vertical-align: -2px;
+}
+
+/* Width slider */
+.width-slider {
+  width: 120px;
+  height: 18px;
+  background: none;
+  -webkit-appearance: none;
+  appearance: none;
+  cursor: pointer;
+}
+
+.width-slider::-webkit-slider-runnable-track {
+  height: 2px;
+  background: var(--ink);
+}
+
+.width-slider::-moz-range-track {
+  height: 2px;
+  background: var(--ink);
+}
+
+.width-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -7px;
+  border: 1px solid var(--ink);
+  border-radius: var(--radius-round);
+  background: var(--paper-raised);
+}
+
+.width-slider::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--ink);
+  border-radius: var(--radius-round);
+  background: var(--paper-raised);
+}
+
+/* Buttons: flat, thin rule, ink inverts on hover. No shadows, no lift. */
+.btn {
+  padding: 6px 10px;
+  border: 1px solid var(--ink);
+  border-radius: var(--radius);
+  background: var(--paper-raised);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.btn:hover {
+  background: var(--ink);
+  color: var(--paper-raised);
+}
+
+.btn:disabled,
+.btn:disabled:hover {
+  background: var(--paper-raised);
+  border-color: var(--rule);
+  color: var(--rule);
+  cursor: not-allowed;
+}
+
+.btn-method {
+  font-size: 0.75rem;
+  text-align: center;
+}
+
+/* The last-applied technique: the one place the accent fills a surface. */
+.btn-method[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--paper-raised);
+  font-weight: 700;
+}
+
+/* Label above the slider so all three groups fit in one row at 1280px. */
+.width-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* On its own line under the buttons. contain keeps a long message from
+   widening the group and pushing it onto a second row. */
+.wikipedia-status {
+  flex-basis: 100%;
+  contain: inline-size;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--ink-muted);
+}
+
+.wikipedia-status:empty {
+  display: none;
+}
+
+/* Help dialog. Centered by the browser's default modal styles; it scrolls
+   inside itself so the page behind keeps its scroll position. */
+.help-dialog {
+  width: min(48rem, 100vw - 2rem);
+  max-width: none;
+  max-height: calc(100vh - 2rem);
+  max-height: calc(100dvh - 2rem);
+  overflow-y: auto;
+  padding: 0;
+  border: 1px solid var(--ink);
+  border-radius: var(--radius);
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.help-dialog::backdrop {
+  background: var(--backdrop);
+}
+
+/* Sticky so the Close button stays reachable while the content scrolls. */
+.help-dialog-header {
+  position: sticky;
+  top: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 20px;
+  background: var(--paper);
+  border-bottom: 1px solid var(--ink);
+}
+
+.help-dialog-header h2 {
+  margin: 0;
+  font-size: 1.25rem;
+}
+
+.help-close {
+  min-height: 44px;
+}
+
+.help-content {
+  padding: 20px;
+}
+
+.help-content h2 {
+  margin-top: 0;
+  font-size: 1.5rem;
+}
+
+.help-content p {
+  color: var(--ink-muted);
+  line-height: 1.7;
+  margin: 12px 0;
+}
+
+.method-help {
+  margin: 20px 0;
+  padding: 4px 0 4px 16px;
+  border-left: 1px solid var(--ink);
+}
+
+.method-help h3 {
+  margin-top: 0;
+  font-size: 1.1rem;
+}
+
+.method-help p {
+  margin: 10px 0;
+  font-size: 0.95rem;
+  line-height: 1.6;
+}
+
+.example {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 15px;
+  margin: 12px 0;
+}
+
+.example div {
+  background: var(--paper-raised);
+  padding: 12px;
+  border-radius: var(--radius);
+  border: 1px solid var(--rule);
+}
+
+.example strong {
+  display: block;
+  margin-bottom: 8px;
+  font-size: 0.9rem;
+}
+
+.example pre {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+
+.help-content ul {
+  list-style: none;
+  padding: 0;
+  margin: 16px 0;
+}
+
+.help-content li {
+  padding: 8px 0;
+  color: var(--ink-muted);
+  line-height: 1.6;
+}
+
+.help-content li strong {
+  color: var(--ink);
+}
+
+@media (max-width: 768px) {
+  .example {
+    grid-template-columns: 1fr;
+  }
+
+  .app-header h1 {
+    font-size: 1.5rem;
+  }
+
+  .header-content {
+    flex-direction: column;
+  }
+
+  .help-btn {
+    justify-content: center;
+    min-height: 44px;
+  }
+
+  /* 10px padding around the 24px mark makes a 44x44 touch target. */
+  .github-link {
+    padding: 10px;
+  }
+
+  .controls-panel {
+    flex-direction: column;
+  }
+
+  .control-group + .control-group {
+    border-left: none;
+    padding-left: 0;
+    border-top: 1px solid var(--rule);
+    padding-top: 12px;
+  }
+
+  .group-controls {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  /* contain is only for the one-row desktop layout. In a column, Chrome sizes
+     a contained item's height at zero width, one word per line. */
+  .wikipedia-status {
+    contain: none;
+  }
+
+  .btn-method {
+    flex: 1 1 calc(50% - 4px);
+    min-height: 44px;
+    padding: 10px 8px;
+    font-size: 0.85rem;
+  }
+
+  /* The browser's default range-input margin would push a 100% width past the panel. */
+  .width-slider {
+    width: 100%;
+    height: 44px;
+    margin: 0;
+  }
+
+  .btn-secondary {
+    width: 100%;
+    min-height: 44px;
+  }
+
+  textarea {
+    font-size: 16px;
+  }
+
+  .input-panel {
+    min-height: 350px;
+  }
+}
