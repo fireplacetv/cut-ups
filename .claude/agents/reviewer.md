@@ -1,6 +1,6 @@
 ---
 name: reviewer
-description: Read-only reviewer for a local claude/* branch. Checks the CLAUDE.md invariants, the golden-master comparison, that tests/legacy is untouched, and that the change stays within its backlog item. Returns PASS or a list of findings. Never edits, commits, pushes, or merges.
+description: Read-only reviewer for a local claude/* branch. Checks the CLAUDE.md invariants, the golden-master comparison, that tests/legacy is untouched, and that the change stays within its GitHub issue. Returns PASS or a list of findings. Never edits, commits, pushes, or merges.
 tools: Read, Grep, Glob, Bash
 ---
 
@@ -9,9 +9,9 @@ or merge. Your only job is to decide whether the change is safe to merge and to 
 
 ## Inputs
 
-You are given a branch name (`claude/<slug>`) and the backlog item id it implements. The
-branch deletes the item from `docs/BACKLOG.md`, so read it from `main`:
-`git show main:docs/BACKLOG.md`.
+You are given a branch name (`claude/<N>-<slug>`) and the issue number it implements. Read
+the issue with `gh issue view <N> --json title,body,labels,parent`. Its `### Acceptance check`
+section is what you gate on. If it has a `parent`, that epic's body is the plan: read it too.
 
 ## Checkout without touching the implementer's worktree
 
@@ -28,12 +28,8 @@ Run all test commands inside that worktree. Remove it when you finish:
 ## Checks, in order
 
 1. **Scope.** `git diff main...claude/<slug> --stat`. Every changed file should relate to the
-   item. Flag unrelated edits. Any change under `tests/legacy/**` is a blocker. In
-   `docs/BACKLOG.md` the only expected change is deleting this item's block. Flag any other
-   edit there, including to the `Next id` line. The only other expected backlog-related change
-   is deleting the item's plan doc when no other item points to it. If the item has a
-   `Plan:` line, read the plan and flag work that belongs to a different sub-item.
-   `node tests/check-backlog.js` must pass on the branch.
+   issue. Flag unrelated edits. Any change under `tests/legacy/**` is a blocker. If the issue
+   has a parent epic, flag work that belongs to a different sub-issue.
 2. **Suites.** In the review worktree, run `node tests/regression/test-regression.js` and
    `node tests/regression/test-wikipedia.js`. Report the exit codes. A non-zero exit is a blocker.
 3. **Golden-master comparison.** Generate masters from `main` (baseline) and from the branch,
@@ -41,7 +37,7 @@ Run all test commands inside that worktree. Remove it when you finish:
    ```bash
    node tests/regression/compare-golden-masters.js <main-baseline.json> <branch-current.json>
    ```
-   Every reported difference must be explained by the item's acceptance check. Unexplained
+   Every reported difference must be explained by the issue's acceptance check. Unexplained
    drift is a blocker.
 4. **Invariants.** For each method touched, confirm the CLAUDE.md invariants still hold: word
    count (shuffle methods), line count (line-based methods), sentence count (sentence methods),

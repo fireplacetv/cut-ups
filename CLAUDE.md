@@ -171,7 +171,7 @@ in `index.html`, no `pageWidth` left). They were verified and closed as B-008 to
 2. ~~Separate concerns into a UI controller~~ - done (`src/ui.js`)
 3. ~~Standardize parameters~~ - done (`segmentCount` only)
 4. ~~Add constants file~~ - done (`src/constants.js`)
-5. **Input validation** - Validate all function inputs at boundaries (open: B-002)
+5. **Input validation** - Validate all function inputs at boundaries (open: a GitHub issue, formerly B-002)
 
 ### Low-Priority (Nice-to-Have)
 
@@ -191,33 +191,37 @@ This tool explores creative writing techniques developed by William S. Burroughs
 
 - **Branch:** `main` is the development branch. Feature work goes on `claude/<slug>` branches and merges by PR.
 - **Testing:** the Node suites run in CI on every PR (`.github/workflows/tests.yml`).
-- **Next:** the open items in `docs/BACKLOG.md`, in file order (order is priority).
+- **Next:** whichever open GitHub issue the user picks (see Agent Workflow).
 
 ## Agent Workflow
 
 Feature and fix work is done by a repeatable loop of Claude Code agents:
 
-- **Backlog:** `docs/BACKLOG.md`. Each item has an id, status and acceptance check.
-- **Intake:** `/backlog <idea or changes in plain words>` shapes items with the user in
-  conversation and opens one PR for them to merge once they say to file it. It splits big
-  features into sub-items linked by `Depends on:` and a `docs/plans/<slug>.md` plan doc.
-  `/backlog` with no arguments reviews the backlog. `tests/check-backlog.js` checks the format
-  in CI.
-- **Run:** `/next-task` (or `/next-task B-00X`) takes the top open item.
-- **Agents:** `.claude/agents/implementer.md` implements one item on its own
-  `claude/<slug>` branch and runs a `/simplify` pass on its diff before committing, and
-  `.claude/agents/reviewer.md` reviews it read-only. When an item
-  has manual UI checks, `.claude/agents/tester.md` runs them in a real browser and reports
+- **Backlog:** the open GitHub issues. Each issue has `### Where`, `### Problem` and
+  `### Acceptance check` sections (`.github/ISSUE_TEMPLATE/backlog-item.yml`). Labels:
+  `needs-ui-check`, `blocked`, `epic`. Big features are an `epic` issue whose body is the plan,
+  with sub-issues, and "blocked by" links say what must merge first. Ids are issue numbers;
+  older items and PRs refer to `B-NNN` ids, and each migrated issue says which one it was.
+- **Priority:** the user's call, made outside the repo (for example on a project board). No
+  command picks the next item.
+- **Intake:** `/backlog <idea or changes in plain words>` shapes issues with the user in
+  conversation and files them only once they say to. It splits big features into an epic with
+  sub-issues. `/backlog` with no arguments reviews the open issues.
+- **Run:** `/implement <N>` implements issue `#N`. It refuses closed, `blocked` or `epic`
+  issues, issues still blocked by an open issue, and issues already in flight.
+- **Agents:** `.claude/agents/implementer.md` implements one issue on its own
+  `claude/<N>-<slug>` branch and runs a `/simplify` pass on its diff before committing, and
+  `.claude/agents/reviewer.md` reviews it read-only. When an issue has the `needs-ui-check`
+  label or manual UI checks, `.claude/agents/tester.md` runs them in a real browser and reports
   with screenshots. A tester FAIL opens the PR as a draft.
-- **Gate:** the test suites must pass. The golden-master diff must be explained by the item.
+- **Gate:** the test suites must pass. The golden-master diff must be explained by the issue.
   Browser-only behavior is flagged "needs manual UI check" and is not gated.
-- **Merge:** agents never merge and never push to `main`. The implementer's commit deletes
-  the item from `docs/BACKLOG.md`, so it leaves the queue when the user merges the PR. The
-  merged PR, titled with the item id and carrying the item text, is the record.
-- **Check-ins and PR watch:** `/next-task` posts a status line every 2 minutes while an agent
+- **Merge:** agents never merge and never push to `main`. The PR body says `Closes #N`, so the
+  issue closes when the user merges the PR. The closed issue and its merged PR are the record.
+- **Check-ins and PR watch:** `/implement` posts a status line every 2 minutes while an agent
   runs (`.claude/scripts/heartbeat.sh`). After the PR opens it watches it
   (`.claude/scripts/watch-pr.sh`) and reports failed checks, conflicts and comments. It fixes
-  nothing until the user asks. On merge it syncs `main` and removes the item's worktrees and
+  nothing until the user asks. On merge it syncs `main` and removes the issue's worktrees and
   local branch.
 
 ### Team
