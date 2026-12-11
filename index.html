@@ -13,7 +13,7 @@
         <h1>Cut-Up Text Generator</h1>
         <p class="tagline">Apply Burroughs & Gysin techniques to your text</p>
       </div>
-      <button id="helpToggle" class="help-btn" aria-label="Open help page">
+      <button id="helpToggle" class="help-btn" aria-label="Open help">
         <span>?</span>
         <span class="help-label">Help</span>
       </button>
@@ -69,6 +69,16 @@
     </div>
   </main>
 
+
+  <dialog id="helpDialog" class="help-dialog" aria-labelledby="helpDialogTitle">
+    <div class="help-dialog-header">
+      <h2 id="helpDialogTitle">Help</h2>
+      <form method="dialog">
+        <button class="btn btn-secondary help-close" type="submit">Close</button>
+      </form>
+    </div>
+    <div class="help-content"></div>
+  </dialog>
 
   <script type="module">
     import { initializeUI } from './src/ui.js';

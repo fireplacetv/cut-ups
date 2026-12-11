@@ -32,3 +32,7 @@ Brion Gysin, an American painter and writer, pioneered the technique in the 1950
 // Filename prefix and MIME type for the "Download .txt" export button.
 export const EXPORT_FILENAME_PREFIX = 'cut-up';
 export const EXPORT_MIME_TYPE = 'text/plain;charset=utf-8';
+
+// Help dialog content, fetched into the dialog on first open. Relative to
+// the document (not this module), so it also resolves under a subpath.
+export const HELP_CONTENT_URL = 'src/help-content.html';
