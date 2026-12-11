@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Progress heartbeat for a /next-task subagent, run under the Monitor tool.
+# Progress heartbeat for a /implement subagent, run under the Monitor tool.
 # Every interval it prints the elapsed time, the agent's tool-call count and last tool (read
 # from its own transcript, which moves for every role), and, if the worktree exists, its
 # uncommitted file count and latest commit. The orchestrator turns each line into a one-line

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# PR watcher for the /next-task orchestrator, run under the Monitor tool.
+# PR watcher for the /implement orchestrator, run under the Monitor tool.
 # Prints one line per change (state, conflict, failed or passing checks, new reviews and
 # comments) and exits once the PR is merged or closed. Check and conflict lines carry the head
 # commit, so the same failure after a new push is reported again.

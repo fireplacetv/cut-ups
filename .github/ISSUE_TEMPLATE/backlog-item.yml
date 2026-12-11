@@ -1,0 +1,34 @@
+name: Backlog item
+description: A change for /implement to build. One item is one PR that passes the suites on its own.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        `/backlog` can shape an item with you in conversation and file it for you. This form
+        produces the same three sections, so `/implement` can read items filed either way.
+        Use a short imperative title with no id prefix.
+  - type: textarea
+    id: where
+    attributes:
+      label: Where
+      description: The files and functions the change touches, e.g. `src/cutup.js` `tokenize()`, `src/ui.js`.
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: One or two sentences on what is wrong or missing today.
+    validations:
+      required: false
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance check
+      description: |
+        What the implementer builds to and the reviewer gates on, so it must be testable. Cover
+        the observable behavior, the golden masters ("no diff" or "may change only for inputs
+        that ..."), the regression tests to add, and "Manual UI check required: <what to look at>"
+        if any part can only be seen in a browser (those items also get the needs-ui-check label).
+    validations:
+      required: true
