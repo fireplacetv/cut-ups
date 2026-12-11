@@ -205,7 +205,8 @@ Feature and fix work is done by a repeatable loop of Claude Code agents:
   in CI.
 - **Run:** `/next-task` (or `/next-task B-00X`) takes the top open item.
 - **Agents:** `.claude/agents/implementer.md` implements one item on its own
-  `claude/<slug>` branch, and `.claude/agents/reviewer.md` reviews it read-only. When an item
+  `claude/<slug>` branch and runs a `/simplify` pass on its diff before committing, and
+  `.claude/agents/reviewer.md` reviews it read-only. When an item
   has manual UI checks, `.claude/agents/tester.md` runs them in a real browser and reports
   with screenshots. A tester FAIL opens the PR as a draft.
 - **Gate:** the test suites must pass. The golden-master diff must be explained by the item.
@@ -213,6 +214,11 @@ Feature and fix work is done by a repeatable loop of Claude Code agents:
 - **Merge:** agents never merge and never push to `main`. The implementer's commit deletes
   the item from `docs/BACKLOG.md`, so it leaves the queue when the user merges the PR. The
   merged PR, titled with the item id and carrying the item text, is the record.
+- **Check-ins and PR watch:** `/next-task` posts a status line every 2 minutes while an agent
+  runs (`.claude/scripts/heartbeat.sh`). After the PR opens it watches it
+  (`.claude/scripts/watch-pr.sh`) and reports failed checks, conflicts and comments. It fixes
+  nothing until the user asks. On merge it syncs `main` and removes the item's worktrees and
+  local branch.
 
 ### Team
 
