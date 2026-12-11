@@ -32,3 +32,11 @@ Brion Gysin, an American painter and writer, pioneered the technique in the 1950
 // Filename prefix and MIME type for the "Download .txt" export button.
 export const EXPORT_FILENAME_PREFIX = 'cut-up';
 export const EXPORT_MIME_TYPE = 'text/plain;charset=utf-8';
+
+// "Random Wikipedia Article" insert: each click inserts at least this many
+// words (not counting the title line) from a single article, trying up to
+// WIKIPEDIA_MAX_ARTICLES articles. Sections shorter than
+// WIKIPEDIA_MIN_SECTION_CHARS are treated as scraps and skipped.
+export const WIKIPEDIA_MIN_WORDS = 150;
+export const WIKIPEDIA_MAX_ARTICLES = 3;
+export const WIKIPEDIA_MIN_SECTION_CHARS = 40;

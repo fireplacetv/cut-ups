@@ -93,8 +93,9 @@ export function initializeUI() {
     setTimeout(() => URL.revokeObjectURL(url), 0);
   }
 
-  // Fetches a random Wikipedia article, picks a random section (lead or a
-  // heading), and appends it to the input textarea so several sources can be
+  // Fetches a random Wikipedia article, takes whole sections from a random
+  // starting point until there are at least WIKIPEDIA_MIN_WORDS words, and
+  // appends them to the input textarea so several sources can be
   // built up and cut together. Entirely client-side via Wikipedia's public API.
   async function performInsertWikipedia() {
     wikipediaButton.disabled = true;
