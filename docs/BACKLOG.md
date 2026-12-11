@@ -23,16 +23,20 @@ a `claude/<id>` branch.
   change to cut-up output. Manual UI check required.
 
 ### B-001 · Quadrant row-count mismatch
-- **Status:** open
+- **Status:** review
 - **Where:** `quadrantCut2D()` in `src/cutup.js`
-- **Problem:** When the top and bottom halves produce different numbers of lines, the shorter
-  side is padded with blank rows instead of keeping the extra lines from the longer side. Words
-  can be dropped. `prepareQuadrantLines()` fixed splitting and gluing but does not address this.
-- **Acceptance check:** Add a regression test that, for a spread of widths and inputs with
-  unequal half-line counts, every input word appears exactly once in the quadrant output. The
-  test must fail on `main` before the fix. Golden-master diffs must be explained.
-- **Note:** CLAUDE.md says the test framework "intentionally catches" this. Confirm the test
-  fails on `main` first, so the fix is provably the thing that changes it.
+- **Problem:** With an odd number N of composed lines, the top half gets k lines and the bottom
+  half k+1. Every quadrant is padded to k+1 lines, so the output has N+1 rows, a blank cell
+  mid-block, and sometimes a fully blank row. No words are dropped. Example:
+  `cutUp('a1 b2 c3 d4 e5 f6 g7 h8 i9 j10', 'quadrant', {lineWidth: 10})` composes 5 lines but
+  returns 6 rows. `prepareQuadrantLines()` fixed splitting and gluing but does not address this.
+- **Acceptance check:** For a spread of widths and inputs with an odd number of composed lines,
+  the quadrant output has exactly as many rows as composed lines, contains no fully blank rows,
+  and every input word appears exactly once. The test must fail on main before the fix.
+  Golden-master diffs must be explained.
+- **Note:** The original check (every word appears exactly once) could not fail on `main`,
+  because `quadrantCut2D()` never dropped words. The check was reworded to test the row count.
+  The new test fails on `main` for every odd composed-line count.
 
 ### B-002 · Input validation at function boundaries
 - **Status:** open

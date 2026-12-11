@@ -329,6 +329,83 @@ const quadrantWordIntegrityTestCases = [
       }
     },
   },
+  {
+    // B-001: with an odd number N of composed lines, the bottom half used to
+    // get one more line than the top, every quadrant was padded to that
+    // length, and the output had N + 1 rows with a blank cell mid-block
+    // (and, whenever the two shorter quadrants shared a row band, a fully
+    // blank row). The extra line is now held out of the shuffle and
+    // appended as the last row, so row count must equal composed line count.
+    name: 'quadrant output has one row per composed line and no blank rows',
+    check: () => {
+      // Known case worked out by hand: at lineWidth 10 the half-line wrap
+      // width is 4, so each token is its own half-line: 10 half-lines,
+      // paired into 5 composed lines.
+      const fixed = [
+        { input: 'a1 b2 c3 d4 e5 f6 g7 h8 i9 j10', lineWidth: 10, composed: 5 },
+      ];
+
+      // Generated cases use unique tokens of one fixed length (TOKEN_LEN) so
+      // the composed line count has a closed form independent of
+      // cutup.js: each half-line (wrap width halfWidth - 1) holds
+      // floor(halfWidth / (TOKEN_LEN + 1)) tokens, and half-lines pair up
+      // two per composed line. Every token must be shorter than halfWidth at
+      // the smallest width: a token of length >= halfWidth becomes its own
+      // composed line with a blank left half, and two of those shuffled
+      // side by side make a fully blank row for a reason unrelated to the
+      // row-count bug.
+      const TOKEN_LEN = 4;
+      const widths = [10, 13, 20, 24, 31, 40, 55, 80];
+      const generated = [];
+      for (const lineWidth of widths) {
+        const halfWidth = Math.floor(lineWidth / 2);
+        const perHalfLine = Math.floor(halfWidth / (TOKEN_LEN + 1));
+        for (let wordCount = 2; wordCount <= 60; wordCount += 3) {
+          const tokens = [];
+          for (let i = 0; i < wordCount; i++) {
+            tokens.push('w' + String(i).padStart(TOKEN_LEN - 1, '0'));
+          }
+          const halfLines = Math.ceil(wordCount / perHalfLine);
+          generated.push({
+            input: tokens.join(' '),
+            lineWidth,
+            composed: Math.ceil(halfLines / 2),
+          });
+        }
+      }
+
+      const cases = [...fixed, ...generated];
+      const oddCases = cases.filter(c => c.composed % 2 === 1 && c.composed >= 3);
+      if (oddCases.length < 20) {
+        throw new Error(`Expected at least 20 odd composed-line cases, got ${oddCases.length}`);
+      }
+
+      for (const { input, lineWidth, composed } of cases) {
+        if (composed < 2) continue; // single composed line: input returned unchanged
+        const inputWords = input.split(/\s+/).sort();
+
+        for (let trial = 0; trial < 10; trial++) {
+          const result = cutUp(input, 'quadrant', { lineWidth });
+          const rows = result.split('\n');
+          const where = `lineWidth ${lineWidth}, ${composed} composed lines, input "${input}"`;
+
+          if (rows.length !== composed) {
+            throw new Error(
+              `${where}: expected ${composed} rows, got ${rows.length}:\n${JSON.stringify(rows)}`
+            );
+          }
+          const blankRow = rows.findIndex(row => row.trim() === '');
+          if (blankRow !== -1) {
+            throw new Error(`${where}: row ${blankRow} is blank:\n${JSON.stringify(rows)}`);
+          }
+          const outputWords = result.split(/\s+/).filter(w => w.length > 0).sort();
+          if (JSON.stringify(outputWords) !== JSON.stringify(inputWords)) {
+            throw new Error(`${where}: output words differ from input words:\n${JSON.stringify(rows)}`);
+          }
+        }
+      }
+    },
+  },
 ];
 
 /**
