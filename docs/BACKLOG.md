@@ -2,9 +2,24 @@
 
 The queue the agent factory works from (see `.claude/commands/next-task.md`).
 
-Each item has an id, a status, a description, and an **acceptance check**.
+**To change it, run `/backlog`** (see `.claude/commands/backlog.md`). Describe an idea or a
+change in plain words. It shapes the item with you in conversation, splits big features into
+sub-items with a plan doc, and opens one PR for you to merge once you say to file it. Hand edits
+are fine too. Either way, `node tests/check-backlog.js` (part of `./tests/run-tests.sh` and CI)
+checks the format below.
 
-Statuses: `open` · `blocked`
+Each item is a `### B-NNN · Title` heading followed by `- **Status:**`, `- **Where:**`, an
+optional `- **Problem:**`, and an `- **Acceptance check:**`. The acceptance check is what the
+implementer builds to and the reviewer gates on, so it must be testable.
+
+Two optional lines tie sub-items of a bigger feature together:
+- `- **Depends on:** B-NNN, ...` lists items that must merge first. `/next-task` skips an item
+  while any of them is still listed here. A dependency still listed must sit above the item.
+- `- **Plan:** docs/plans/<slug>.md` points to the feature's design doc. The PR for the
+  last item that points to a plan deletes the plan.
+
+Statuses: `open` · `blocked`. A blocked item also carries a `- **Blocked:**` line saying why
+and what unblocks it.
 
 **Shipped items are deleted, not recorded here.** The implementer's commit deletes the item's
 block, so merging the PR removes it from the queue. The merged PR is the record: its title
@@ -66,26 +81,3 @@ conflict and a duplicate id can't land unnoticed. Deleting an item never changes
   the UI with defaults equal to today's behavior. Golden masters unchanged at defaults.
   Manual UI check required.
 
----
-
-## Done (verify, then close)
-
-These were listed as high-priority in CLAUDE.md. The code now shows them done. Each should be
-confirmed by its acceptance check and then deleted.
-
-### B-008 · Consolidate duplicate code
-- **Status:** done (verify)
-- **Evidence:** `index.html` now contains no `function` definitions; `src/` holds the logic.
-
-### B-009 · Separate concerns into a UI controller
-- **Status:** done (verify)
-- **Evidence:** `src/ui.js` exports `initializeUI()`; `index.html` imports it.
-
-### B-010 · Add a constants file
-- **Status:** done (verify)
-- **Evidence:** `src/constants.js` exists; `src/ui.js` and `src/cutup.js` import from it.
-
-### B-011 · Standardize parameters (`pageWidth` vs `segmentCount`)
-- **Status:** done (verify)
-- **Evidence:** `pageWidth` no longer appears in `src/` or in the regression tests.
-  Only `segmentCount` is referenced.
