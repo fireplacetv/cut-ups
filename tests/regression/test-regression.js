@@ -684,6 +684,50 @@ const styleTestCases = [
       }
     },
   },
+  // Toolbar groups (#41). Layout at 375px and 1280px is browser-only.
+  {
+    name: 'the controls form three labeled groups holding the right controls',
+    check: () => {
+      const html = readRepoFile('index.html');
+      const expected = {
+        Technique: ['data-method="quadrant"', 'data-method="fold-in"', 'data-method="line-shuffle"',
+          'data-method="sentence-shuffle"', 'data-method="word-scramble"'],
+        Format: ['id="widthSlider"', 'id="wrapButton"', 'id="cleanWhitespaceButton"'],
+        'Source &amp; export': ['id="wikipediaButton"', 'id="downloadButton"'],
+      };
+      // Each group runs from its opening tag to the next group or the end of the panel.
+      const groups = [...html.matchAll(/role="group" aria-labelledby="(\w+)"([\s\S]*?)(?=role="group"|<div class="input-panel)/g)];
+      if (groups.length !== 3) {
+        throw new Error(`expected 3 role="group" elements, found ${groups.length}`);
+      }
+      groups.forEach(([, labelId, body], index) => {
+        const label = body.match(new RegExp(`id="${labelId}"[^>]*>([^<]+)<`))?.[1];
+        const wanted = Object.keys(expected)[index];
+        if (label !== wanted) {
+          throw new Error(`group ${index + 1} is named "${label}", expected "${wanted}"`);
+        }
+        const missing = expected[wanted].filter(attr => !body.includes(attr));
+        if (missing.length > 0) {
+          throw new Error(`${wanted} group is missing: ${missing.join(', ')}`);
+        }
+      });
+    },
+  },
+  {
+    name: 'no method button is pressed on load and a click marks only the clicked one',
+    check: () => {
+      const buttons = readRepoFile('index.html').match(/<button class="btn btn-method"[^>]*>/g) ?? [];
+      if (buttons.length !== 5 || !buttons.every(tag => tag.includes('aria-pressed="false"'))) {
+        throw new Error('every method button should start with aria-pressed="false"');
+      }
+      if (!/setAttribute\('aria-pressed'/.test(readRepoFile('src/ui.js'))) {
+        throw new Error('src/ui.js does not set aria-pressed on the method buttons after a click');
+      }
+      if (!/\.btn-method\[aria-pressed="true"\]\s*\{/.test(readRepoFile('src/style.css'))) {
+        throw new Error('src/style.css has no distinct style for the pressed method button');
+      }
+    },
+  },
 ];
 
 /**
