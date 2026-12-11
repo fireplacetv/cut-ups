@@ -79,6 +79,7 @@ No build process or dependencies required. This is pure HTML, CSS, and vanilla J
 src/                          # Application source code
 ├── index.html               # Main web application
 ├── cutup.js                # Core text transformation logic
+├── help-content.html       # Help dialog content, fetched on first open
 └── style.css               # Application styles
 
 docs/                       # Documentation
