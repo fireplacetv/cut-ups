@@ -10,16 +10,20 @@ subagents cannot reliably spawn other subagents. The orchestrator never edits
 ## Steps
 
 1. **Pick the item.**
-   - If `$ARGUMENTS` names an id, use it. Stop if the item is not `open`.
+   - If `$ARGUMENTS` names an id, use it. Stop if the item is not `open`, or if any id in
+     its `Depends on:` line is still in `docs/BACKLOG.md`.
    - Otherwise take the first item in `docs/BACKLOG.md` with status `open`, in file order.
+   - **Skip any item whose dependencies aren't merged.** If an id in its `Depends on:` line
+     is still in `docs/BACKLOG.md` on `main`, that work hasn't merged yet, even if its PR is
+     open. An id that isn't listed has shipped or was dropped, so it doesn't block anything.
    - **Skip any item that already has a branch.** Check `git branch --list "claude/<id>*"`
      and `git branch -r --list "origin/claude/<id>*"`, and `gh pr list --search "<id>"`.
      A branch means the item is in progress or failed review and needs a human look.
    - If nothing is left, say so and stop.
 2. **Implement.** Launch the `implementer` subagent with the Agent tool, using
-   `isolation: "worktree"`. Pass the item id. It commits locally on `claude/<slug>` and does
-   not push. Start its heartbeat (see **Check-ins**). Its worktree is
-   `.claude/worktrees/agent-<agentId>`.
+   `isolation: "worktree"`. Pass the item id, and its plan doc path if it has a `Plan:` line.
+   It commits locally on `claude/<slug>` and does not push. Start its heartbeat (see
+   **Check-ins**). Its worktree is `.claude/worktrees/agent-<agentId>`.
 3. **Review.** When the implementer reports back, stop its heartbeat and launch the `reviewer`
    subagent with the branch name and item id. The reviewer works in a detached worktree,
    `.claude/worktrees/review-<slug>`, and does not modify the branch. Start its heartbeat.
@@ -56,10 +60,13 @@ The user should never have to ask for a status update. While a subagent runs:
   implementer 2-6 minutes, reviewer 1-3 minutes, tester 5-7 minutes.
 - Start a heartbeat with the Monitor tool, `timeout_ms: 1800000`:
   ```bash
-  .claude/scripts/heartbeat.sh <role> <worktree-path> 120
+  .claude/scripts/heartbeat.sh <role> <agentId> <worktree-path> 120
   ```
-  It prints one line every 2 minutes with the elapsed time, the number of uncommitted files in
-  the agent's worktree, and its latest commit. For each line, post a one-line status to the
+  Use the agent id from the Agent tool's launch result. If it doesn't show one, pass `latest`
+  to follow the newest subagent transcript. Every 2 minutes it prints one line: the elapsed
+  time, the agent's tool-call count and last tool (from its transcript), and the worktree's
+  uncommitted file count and latest commit. The reviewer and tester work in worktrees that
+  don't change, so judge their progress by the tool-call count. For each line, post a one-line status to the
   user in plain words (for example "Implementer, 4 minutes in: 3 files changed, no commit
   yet."). Do not send a push notification for heartbeats.
 - If an agent passes 15 minutes (implementer), 10 minutes (reviewer) or 20 minutes (tester)

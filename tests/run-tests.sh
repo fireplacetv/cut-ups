@@ -16,6 +16,12 @@ if ! command -v node &> /dev/null; then
     exit 1
 fi
 
+# Check docs/BACKLOG.md format (what /next-task and the agents rely on)
+echo "📋 Checking backlog format..."
+node "$(dirname "$0")/test-check-backlog.js"
+node "$(dirname "$0")/check-backlog.js"
+echo ""
+
 # Navigate to regression tests directory
 cd "$(dirname "$0")/regression"
 

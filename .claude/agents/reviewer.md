@@ -30,7 +30,10 @@ Run all test commands inside that worktree. Remove it when you finish:
 1. **Scope.** `git diff main...claude/<slug> --stat`. Every changed file should relate to the
    item. Flag unrelated edits. Any change under `tests/legacy/**` is a blocker. In
    `docs/BACKLOG.md` the only expected change is deleting this item's block. Flag any other
-   edit there, including to the `Next id` line.
+   edit there, including to the `Next id` line. The only other expected backlog-related change
+   is deleting the item's plan doc when no other item points to it. If the item has a
+   `Plan:` line, read the plan and flag work that belongs to a different sub-item.
+   `node tests/check-backlog.js` must pass on the branch.
 2. **Suites.** In the review worktree, run `node tests/regression/test-regression.js` and
    `node tests/regression/test-wikipedia.js`. Report the exit codes. A non-zero exit is a blocker.
 3. **Golden-master comparison.** Generate masters from `main` (baseline) and from the branch,

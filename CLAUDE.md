@@ -165,8 +165,7 @@ The generator writes to the current working directory, so always run it from `te
 ### High-Priority Refactoring
 
 Items 1-4 are done in the current code (`src/ui.js`, `src/constants.js`, no duplicate functions
-in `index.html`, no `pageWidth` left). Tracked in `docs/BACKLOG.md` as B-008 to B-011 for
-verification and closure.
+in `index.html`, no `pageWidth` left). They were verified and closed as B-008 to B-011.
 
 1. ~~Consolidate duplicate code~~ - done
 2. ~~Separate concerns into a UI controller~~ - done (`src/ui.js`)
@@ -192,13 +191,18 @@ This tool explores creative writing techniques developed by William S. Burroughs
 
 - **Branch:** `main` is the development branch. Feature work goes on `claude/<slug>` branches and merges by PR.
 - **Testing:** the Node suites run in CI on every PR (`.github/workflows/tests.yml`).
-- **Next:** the open items in `docs/BACKLOG.md`, starting with B-001 (quadrant row-count mismatch).
+- **Next:** the open items in `docs/BACKLOG.md`, in file order (order is priority).
 
 ## Agent Workflow
 
 Feature and fix work is done by a repeatable loop of Claude Code agents:
 
 - **Backlog:** `docs/BACKLOG.md`. Each item has an id, status and acceptance check.
+- **Intake:** `/backlog <idea or changes in plain words>` shapes items with the user in
+  conversation and opens one PR for them to merge once they say to file it. It splits big
+  features into sub-items linked by `Depends on:` and a `docs/plans/<slug>.md` plan doc.
+  `/backlog` with no arguments reviews the backlog. `tests/check-backlog.js` checks the format
+  in CI.
 - **Run:** `/next-task` (or `/next-task B-00X`) takes the top open item.
 - **Agents:** `.claude/agents/implementer.md` implements one item on its own
   `claude/<slug>` branch, and `.claude/agents/reviewer.md` reviews it read-only. When an item
@@ -209,6 +213,11 @@ Feature and fix work is done by a repeatable loop of Claude Code agents:
 - **Merge:** agents never merge and never push to `main`. The implementer's commit deletes
   the item from `docs/BACKLOG.md`, so it leaves the queue when the user merges the PR. The
   merged PR, titled with the item id and carrying the item text, is the record.
+- **Check-ins and PR watch:** `/next-task` posts a status line every 2 minutes while an agent
+  runs (`.claude/scripts/heartbeat.sh`). After the PR opens it watches it
+  (`.claude/scripts/watch-pr.sh`) and reports failed checks, conflicts and comments. It fixes
+  nothing until the user asks. On merge it syncs `main` and removes the item's worktrees and
+  local branch.
 
 ### Team
 
