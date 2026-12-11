@@ -37,7 +37,8 @@ body {
   min-height: 100dvh;
 }
 
-/* Visible on keyboard focus for every button, the slider and the textarea. */
+/* Visible on keyboard focus for every button, link, the slider and the textarea. */
+a:focus-visible,
 button:focus-visible,
 input:focus-visible,
 textarea:focus-visible {
@@ -74,11 +75,18 @@ textarea:focus-visible {
   color: var(--ink-muted);
 }
 
+.header-actions {
+  display: flex;
+  gap: 8px;
+}
+
+/* Shared by the Help button and the GitHub link so both look the same. */
 .help-btn {
   display: flex;
   align-items: center;
   gap: 8px;
   white-space: nowrap;
+  text-decoration: none;
 }
 
 .help-btn span:first-child {
