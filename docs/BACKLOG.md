@@ -36,13 +36,63 @@ labels, never renumbered and never reused (even after an item is deleted), becau
 (`claude/b-001-...`), PR titles and commit messages refer to them. To change priority, move
 the item.
 
-**Next id: B-012.** When you add an item, give it this id and bump this line in the same
+**Next id: B-015.** When you add an item, give it this id and bump this line in the same
 commit. Two branches that each add an item both change this line, so git reports a merge
 conflict and a duplicate id can't land unnoticed. Deleting an item never changes this line.
 
 ---
 
 ## Open
+
+### B-012 · Open help in an in-page panel instead of a separate page
+- **Status:** open
+- **Where:** `index.html`, `help.html`, `src/ui.js` (`helpToggle` handler), `src/style.css`, `README.md`
+- **Plan:** `docs/plans/ui-revamp.md`
+- **Problem:** The Help button navigates to `help.html` (`src/ui.js` sets `window.location.href`),
+  which takes the user away from their text. Help should open inside the app.
+- **Acceptance check:** Help opens in a native `<dialog>` in `index.html` (opened with
+  `showModal()`). It contains all of `help.html`'s content (the intro, the five method sections
+  with their examples, and the tips). `help.html` is deleted, and nothing in the repo links to
+  it any more (the `README.md` file tree included). The dialog closes with its close button and
+  with Esc, and focus then returns to the Help button. Opening and closing help leaves the
+  textarea's content and the selected method unchanged. At 375px wide the dialog fits the
+  viewport with no sideways scrolling and scrolls inside itself. At 1280px it is centered with
+  a readable max width. Golden masters: no diff. Manual UI check required.
+
+### B-013 · Restyle the app with a new visual design
+- **Status:** open
+- **Where:** `src/style.css`, `index.html`
+- **Depends on:** B-012
+- **Plan:** `docs/plans/ui-revamp.md`
+- **Problem:** The app uses a generic blue-and-slate look that has nothing to do with the
+  cut-up technique.
+- **Acceptance check:** `src/style.css` follows the visual direction in the plan doc. Every
+  color, font family and border radius is a custom property defined once in `:root`, and grep
+  finds no hex, `rgb()` or named color outside that block. Body text, labels and button text
+  meet WCAG AA contrast (4.5:1) against their backgrounds, measured from the computed colors.
+  The textarea stays monospace, because the quadrant output's columns depend on it. Fonts are
+  system stacks only: loading the page makes no font or other third-party requests. Every
+  button, the slider and the textarea show a visible focus style when reached with Tab. Every
+  element id that `src/ui.js` looks up still exists, and every control works as before. At
+  375px and 1280px there is no sideways scrolling, and the PR includes screenshots at both
+  widths. Golden masters: no diff. Manual UI check required.
+
+### B-014 · Group the toolbar and show the selected technique
+- **Status:** open
+- **Where:** `index.html` `.controls-panel`, `src/ui.js` (method button handler), `src/style.css`
+- **Depends on:** B-013
+- **Plan:** `docs/plans/ui-revamp.md`
+- **Problem:** Techniques, formatting and in/out actions sit in one flat row, and nothing shows
+  which technique was last applied.
+- **Acceptance check:** The controls form three labeled groups (`role="group"` with an
+  accessible name). They are **Technique** (the five method buttons), **Format** (width slider,
+  Wrap Text, Clean Whitespace) and **Source & export** (Random Wikipedia, Download .txt). No
+  method button is pressed on load. After a method is clicked, that button has
+  `aria-pressed="true"` and a distinct style, and every other method button has
+  `aria-pressed="false"`. At 375px the groups stack, every control is at least 44px tall, and
+  there is no sideways scrolling. At 1280px all three groups fit in one row. Element ids are
+  unchanged, and every control works as before. Golden masters: no diff. Manual UI check
+  required.
 
 ### B-002 · Input validation at function boundaries
 - **Status:** open
@@ -64,6 +114,7 @@ conflict and a duplicate id can't land unnoticed. Deleting an item never changes
 ### B-005 · Undo / redo history
 - **Status:** open
 - **Where:** `src/state.js`, `src/ui.js`
+- **Depends on:** B-014
 - **Acceptance check:** Each transformation pushes the prior text onto a history stack. Undo
   and redo restore it. Covered by a unit test of the history module, with the DOM kept out of it.
   Manual UI check required.
@@ -77,6 +128,7 @@ conflict and a duplicate id can't land unnoticed. Deleting an item never changes
 ### B-007 · Configuration UI for method-specific options
 - **Status:** open
 - **Where:** `src/ui.js`, `src/constants.js`
+- **Depends on:** B-014
 - **Acceptance check:** Options such as the quadrant method's segment behavior are exposed in
   the UI with defaults equal to today's behavior. Golden masters unchanged at defaults.
   Manual UI check required.
