@@ -191,6 +191,7 @@ This tool explores creative writing techniques developed by William S. Burroughs
 
 - **Branch:** `main` is the development branch. Feature work goes on `claude/<slug>` branches and merges by PR.
 - **Testing:** the Node suites run in CI on every PR (`.github/workflows/tests.yml`).
+- **Deploy:** `main` is published to the root of the `gh-pages` branch (`.github/workflows/pages.yml`), which GitHub Pages serves. Each PR from this repo gets a preview at `<pages-url>/pr-preview/pr-<N>/` (`.github/workflows/pr-preview.yml`), linked in a PR comment and removed when the PR closes.
 - **Next:** whichever open GitHub issue the user picks (see Agent Workflow).
 
 ## Agent Workflow
