@@ -627,6 +627,95 @@ function runHelpDialogTests() {
   return failed === 0;
 }
 
+// Static checks on the restyle (#40). Contrast, focus rings and sideways
+// scrolling are browser-only and need a manual check in a real browser.
+const COLOR_LITERAL = /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\(|\b(?:white|black|red|green|blue|gray|grey|silver|navy|maroon|orange|yellow|purple|transparent|currentcolor)\b(?!-)/i;
+
+// The stylesheet with its :root block and comments removed.
+function stylesOutsideRoot() {
+  return readRepoFile('src/style.css')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/:root\s*\{[^}]*\}/, '');
+}
+
+const styleTestCases = [
+  {
+    name: 'no color literal outside :root in src/style.css',
+    check: () => {
+      const hits = stylesOutsideRoot().split('\n').filter(line => COLOR_LITERAL.test(line));
+      if (hits.length > 0) {
+        throw new Error(`color literals outside :root: ${hits.map(line => line.trim()).join(' | ')}`);
+      }
+    },
+  },
+  {
+    name: 'every font-family and border-radius outside :root is a custom property',
+    check: () => {
+      const hits = stylesOutsideRoot().match(/(?:font-family|border-radius)\s*:[^;]*;/g)
+        ?.filter(decl => !/:\s*var\(--[\w-]+\)\s*;/.test(decl)) ?? [];
+      if (hits.length > 0) {
+        throw new Error(`not a custom property: ${hits.join(' | ')}`);
+      }
+    },
+  },
+  {
+    name: 'the textarea stays monospace and the stylesheet loads nothing external',
+    check: () => {
+      const css = readRepoFile('src/style.css');
+      if (!/--font-mono:[^;]*\bmonospace;/.test(css)) {
+        throw new Error('--font-mono does not end in the generic monospace family');
+      }
+      if (!/textarea\s*\{[^}]*font-family:\s*var\(--font-mono\)/.test(css)) {
+        throw new Error('textarea does not use var(--font-mono)');
+      }
+      if (/@import|@font-face|url\(/.test(css)) {
+        throw new Error('src/style.css loads an external resource');
+      }
+    },
+  },
+  {
+    name: 'every element id src/ui.js looks up exists in index.html',
+    check: () => {
+      const html = readRepoFile('index.html');
+      const ids = [...readRepoFile('src/ui.js').matchAll(/getElementById\('([^']+)'\)/g)].map(m => m[1]);
+      const missing = ids.filter(id => !html.includes(`id="${id}"`));
+      if (ids.length === 0 || missing.length > 0) {
+        throw new Error(`missing ids: ${missing.join(', ') || '(no lookups found)'}`);
+      }
+    },
+  },
+];
+
+/**
+ * Runs all styleTestCases and logs pass/fail per case plus a summary.
+ * @returns {boolean} True if every test case passed.
+ */
+function runStyleTests() {
+  console.log('\n=== STYLE TESTS ===\n');
+
+  let passed = 0;
+  let failed = 0;
+
+  styleTestCases.forEach(test => {
+    try {
+      test.check();
+      console.log(`✓ PASS: ${test.name}`);
+      passed++;
+    } catch (err) {
+      console.log(`✗ FAIL: ${test.name}`);
+      console.log(`  Error: ${err.message}\n`);
+      failed++;
+    }
+  });
+
+  console.log(`\n=== SUMMARY ===`);
+  console.log(`Passed: ${passed}`);
+  console.log(`Failed: ${failed}`);
+  console.log(`Total: ${passed + failed}`);
+
+  return failed === 0;
+}
+
 export {
   runRegressionTests,
   runCleanWhitespaceTests,
@@ -634,6 +723,7 @@ export {
   runQuadrantWordIntegrityTests,
   runExportTests,
   runHelpDialogTests,
+  runStyleTests,
 };
 
 // Only auto-run when this file is executed directly (e.g. `node
@@ -645,9 +735,10 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const quadrantWordIntegritySuccess = runQuadrantWordIntegrityTests();
   const exportSuccess = runExportTests();
   const helpDialogSuccess = runHelpDialogTests();
+  const styleSuccess = runStyleTests();
   process.exit(
     regressionSuccess && cleanWhitespaceSuccess && reassembleSuccess && quadrantWordIntegritySuccess &&
-      exportSuccess && helpDialogSuccess
+      exportSuccess && helpDialogSuccess && styleSuccess
       ? 0
       : 1
   );
