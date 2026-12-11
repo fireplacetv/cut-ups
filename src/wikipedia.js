@@ -157,3 +157,17 @@ export async function fetchRandomWikipediaText({ fetchImpl = fetch, random = Mat
   }
   throw lastError || new Error('Could not fetch a random Wikipedia article');
 }
+
+/**
+ * Appends newly fetched source text after the existing input, separated by
+ * one blank line, so several sources can be built up and cut together.
+ * Trailing whitespace on the existing text is trimmed before the separator;
+ * if the existing text is empty or whitespace-only, the added text stands alone.
+ * @param {string} existing - Current textarea contents.
+ * @param {string} added - Text to append.
+ * @returns {string}
+ */
+export function appendSourceText(existing, added) {
+  const kept = existing.trimEnd();
+  return kept ? `${kept}\n\n${added}` : added;
+}

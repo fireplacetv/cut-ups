@@ -1,9 +1,9 @@
-import { parseWikipediaSections, filterUsableSections, pickRandomSection } from '../../src/wikipedia.js';
+import { parseWikipediaSections, filterUsableSections, pickRandomSection, appendSourceText } from '../../src/wikipedia.js';
 
 // These cover the pure, network-free parsing logic in src/wikipedia.js.
 // fetchRandomWikipediaArticle/fetchRandomWikipediaText hit a live network
 // endpoint and are intentionally left untested here — parseWikipediaSections,
-// filterUsableSections, and pickRandomSection are where the actual text
+// filterUsableSections, pickRandomSection, and appendSourceText are where the actual text
 // manipulation happens and can be tested deterministically.
 
 const testCases = [
@@ -220,11 +220,57 @@ function runPickRandomSectionTests() {
   return failed === 0;
 }
 
-export { runParseSectionsTests, runFilterUsableSectionsTests, runPickRandomSectionTests };
+const appendTestCases = [
+  { name: 'empty existing text: added text goes in alone', existing: '', added: 'Title\n\nBody.', expected: 'Title\n\nBody.' },
+  { name: 'whitespace-only existing text: no leading blank lines', existing: '  \n\n\t ', added: 'Title\n\nBody.', expected: 'Title\n\nBody.' },
+  { name: 'existing text without a trailing newline gets one blank line', existing: 'Original text.', added: 'Title\n\nBody.', expected: 'Original text.\n\nTitle\n\nBody.' },
+  { name: 'existing trailing newlines and spaces are trimmed to one blank line', existing: '  Original text.\n\n\n  ', added: 'Title\n\nBody.', expected: '  Original text.\n\nTitle\n\nBody.' },
+  { name: 'two appends in a row keep both sources and the original', existing: appendSourceText('Original.', 'A\n\nFirst.'), added: 'B\n\nSecond.', expected: 'Original.\n\nA\n\nFirst.\n\nB\n\nSecond.' },
+];
+
+/**
+ * Runs appendSourceText test cases and logs pass/fail per case plus a summary.
+ * @returns {boolean} True if every test case passed.
+ */
+function runAppendSourceTextTests() {
+  console.log('\n=== APPEND SOURCE TEXT TESTS ===\n');
+
+  let passed = 0;
+  let failed = 0;
+
+  appendTestCases.forEach(test => {
+    try {
+      const { existing, added, expected } = test;
+      const result = appendSourceText(existing, added);
+      if (result !== expected) {
+        throw new Error(`Expected ${JSON.stringify(expected)}, got ${JSON.stringify(result)}`);
+      }
+      if (test.existing !== existing || test.added !== added) {
+        throw new Error('Input strings were mutated');
+      }
+      console.log(`✓ PASS: ${test.name}`);
+      passed++;
+    } catch (err) {
+      console.log(`✗ FAIL: ${test.name}`);
+      console.log(`  Error: ${err.message}\n`);
+      failed++;
+    }
+  });
+
+  console.log(`\n=== SUMMARY ===`);
+  console.log(`Passed: ${passed}`);
+  console.log(`Failed: ${failed}`);
+  console.log(`Total: ${passed + failed}`);
+
+  return failed === 0;
+}
+
+export { runParseSectionsTests, runFilterUsableSectionsTests, runPickRandomSectionTests, runAppendSourceTextTests };
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const parseSuccess = runParseSectionsTests();
   const filterSuccess = runFilterUsableSectionsTests();
   const pickSuccess = runPickRandomSectionTests();
-  process.exit(parseSuccess && filterSuccess && pickSuccess ? 0 : 1);
+  const appendSuccess = runAppendSourceTextTests();
+  process.exit(parseSuccess && filterSuccess && pickSuccess && appendSuccess ? 0 : 1);
 }
