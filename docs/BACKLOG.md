@@ -36,13 +36,51 @@ labels, never renumbered and never reused (even after an item is deleted), becau
 (`claude/b-001-...`), PR titles and commit messages refer to them. To change priority, move
 the item.
 
-**Next id: B-016.** When you add an item, give it this id and bump this line in the same
+**Next id: B-018.** When you add an item, give it this id and bump this line in the same
 commit. Two branches that each add an item both change this line, so git reports a merge
 conflict and a duplicate id can't land unnoticed. Deleting an item never changes this line.
 
 ---
 
 ## Open
+
+### B-016 · Append Random Wikipedia text instead of replacing the input
+- **Status:** open
+- **Where:** `performInsertWikipedia()` in `src/ui.js`, a new pure helper `appendSourceText()` in `src/wikipedia.js`
+- **Problem:** The Random Wikipedia button replaces whatever is in the textarea, so you can't
+  build up several sources to cut together, which is the point of the tool. The user can
+  delete text they don't want themselves.
+- **Acceptance check:** Clicking Random Wikipedia appends the fetched text (title line
+  included) to the end of the textarea, separated from the existing text by one blank line.
+  Existing text is unchanged except that its trailing whitespace is trimmed before the
+  separator. If the textarea is empty or whitespace-only, the fetched text goes in alone with
+  no leading blank lines. On a fetch error the textarea is unchanged. The join logic is a pure
+  `appendSourceText(existing, added)` with regression tests in
+  `tests/regression/test-wikipedia.js`: empty existing, whitespace-only existing, existing with
+  and without trailing newlines, and the input strings not mutated. After an insert the
+  textarea is scrolled to the end so the new text is visible. Golden masters: no diff. Manual
+  UI check required: two clicks in a row leave two titled articles in the textarea, separated
+  by a blank line, with the original text still above them.
+
+### B-017 · Make Random Wikipedia text long enough to cut up
+- **Status:** open
+- **Where:** `fetchRandomWikipediaText()`, `filterUsableSections()` in `src/wikipedia.js`, `src/constants.js`
+- **Problem:** The button inserts one random section of a random article, and any section of
+  40 characters or more counts. Stubs and short sections often give one or two sentences,
+  which is too little to cut up.
+- **Acceptance check:** Each insert comes from one article and has at least
+  `WIKIPEDIA_MIN_WORDS` words (default 150, defined in `src/constants.js`), not counting the
+  title line. The text starts at a random usable section and adds the following usable
+  sections of the same article, in order and whole, until it reaches the minimum. If the
+  starting section is near the end, earlier sections may be added to reach the minimum. If the
+  whole article is still short, another article is tried, up to 3 articles per click. If none
+  reaches the minimum, the longest one found is inserted rather than showing an error. One
+  click never mixes two articles. Regression tests in `tests/regression/test-wikipedia.js`
+  use a fake `fetchImpl` (no network) and an injected RNG to cover: a long section returned
+  alone, short sections combined until the minimum, a stub then a long article (the long one
+  is used), three stubs (the longest is used, no error), and sections never cut mid-text.
+  Golden masters: no diff. Manual UI check required: about 10 clicks in the browser each insert
+  at least 150 words.
 
 ### B-012 · Open help in an in-page panel instead of a separate page
 - **Status:** open
