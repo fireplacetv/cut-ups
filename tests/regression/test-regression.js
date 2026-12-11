@@ -730,8 +730,9 @@ const HELP_SECTION_HEADINGS = [
   '<h3>Line Shuffle</h3>',
   '<h3>Sentence Shuffle</h3>',
   '<h3>Word Scramble</h3>',
-  '<h3>Tips for Experimentation</h3>',
+  '<h3>Tips</h3>',
 ];
+const HELP_WORDS_BEFORE_TRIM = 621;
 
 const helpDialogTestCases = [
   {
@@ -759,6 +760,42 @@ const helpDialogTestCases = [
       }
       if ((dialog[0].match(/class="method-help"/g) || []).length !== 5) {
         throw new Error('help dialog should have exactly five method sections');
+      }
+    },
+  },
+  {
+    // Issue #57: the help must stay at most half its word count before the trim.
+    name: 'help text is trimmed and does not mention Clean Whitespace',
+    check: () => {
+      const content = readRepoFile('index.html').match(/<div class="help-content">([\s\S]*?)<\/dialog>/)[1];
+      const words = content.replace(/<[^>]+>/g, ' ').split(/\s+/).filter(Boolean);
+      if (words.length > HELP_WORDS_BEFORE_TRIM / 2) {
+        throw new Error(`help has ${words.length} words, expected at most ${HELP_WORDS_BEFORE_TRIM / 2}`);
+      }
+      if (/clean whitespace/i.test(content)) {
+        throw new Error('help still mentions Clean Whitespace');
+      }
+    },
+  },
+  {
+    // Issue #57: the old example only reordered whole lines.
+    name: 'the Quadrant help example moves whole quarters of the input',
+    check: () => {
+      const section = readRepoFile('index.html').match(/<h3>Quadrant Cut \(2D\)<\/h3>[\s\S]*?<\/div>\s*<\/div>\s*<\/div>/)[0];
+      const [input, output] = [...section.matchAll(/<pre>([\s\S]*?)<\/pre>/g)].map(m => m[1].split('\n'));
+      const midCol = Math.floor(Number(section.match(/width (\d+)/)[1]) / 2);
+      const quarters = lines => {
+        const half = lines.length / 2;
+        const cut = rows => [rows.map(l => l.slice(0, midCol).trim()), rows.map(l => l.slice(midCol).trim())];
+        return [...cut(lines.slice(0, half)), ...cut(lines.slice(half))].map(q => q.join('|'));
+      };
+      const before = quarters(input);
+      const after = quarters(output);
+      if ([...before].sort().join('/') !== [...after].sort().join('/')) {
+        throw new Error('output is not the four input quarters rearranged');
+      }
+      if (before.some((quarter, i) => quarter === after[i])) {
+        throw new Error('example should move every quarter');
       }
     },
   },
