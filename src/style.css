@@ -37,7 +37,8 @@ body {
   min-height: 100dvh;
 }
 
-/* Visible on keyboard focus for every button, the slider and the textarea. */
+/* Visible on keyboard focus for every button, link, the slider and the textarea. */
+a:focus-visible,
 button:focus-visible,
 input:focus-visible,
 textarea:focus-visible {
@@ -74,11 +75,31 @@ textarea:focus-visible {
   color: var(--ink-muted);
 }
 
+.header-actions {
+  display: flex;
+  gap: 8px;
+}
+
 .help-btn {
   display: flex;
   align-items: center;
   gap: 8px;
   white-space: nowrap;
+}
+
+/* Bare icon link. 4px padding around the 24px mark is about the Help button's height. */
+.github-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  color: var(--ink);
+  text-decoration: none;
+  border-radius: var(--radius);
+}
+
+.github-link:hover {
+  color: var(--accent);
 }
 
 .help-btn span:first-child {
@@ -417,6 +438,11 @@ textarea {
   .help-btn {
     justify-content: center;
     min-height: 44px;
+  }
+
+  /* 10px padding around the 24px mark makes a 44x44 touch target. */
+  .github-link {
+    padding: 10px;
   }
 
   .controls-panel {
