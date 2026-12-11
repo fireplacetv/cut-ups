@@ -241,6 +241,14 @@ textarea {
   color: var(--paper-raised);
 }
 
+.btn:disabled,
+.btn:disabled:hover {
+  background: var(--paper-raised);
+  border-color: var(--rule);
+  color: var(--rule);
+  cursor: not-allowed;
+}
+
 .btn-method {
   font-size: 0.75rem;
   text-align: center;

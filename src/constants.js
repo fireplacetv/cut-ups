@@ -40,3 +40,7 @@ export const EXPORT_MIME_TYPE = 'text/plain;charset=utf-8';
 export const WIKIPEDIA_MIN_WORDS = 150;
 export const WIKIPEDIA_MAX_ARTICLES = 3;
 export const WIKIPEDIA_MIN_SECTION_CHARS = 40;
+
+// Undo/redo: most entries each of the undo and redo stacks keeps. The
+// oldest entry is dropped first. Nothing else assumes this value.
+export const HISTORY_LIMIT = 1;
