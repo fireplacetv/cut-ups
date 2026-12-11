@@ -36,7 +36,7 @@ labels, never renumbered and never reused (even after an item is deleted), becau
 (`claude/b-001-...`), PR titles and commit messages refer to them. To change priority, move
 the item.
 
-**Next id: B-015.** When you add an item, give it this id and bump this line in the same
+**Next id: B-016.** When you add an item, give it this id and bump this line in the same
 commit. Two branches that each add an item both change this line, so git reports a merge
 conflict and a duplicate id can't land unnoticed. Deleting an item never changes this line.
 
@@ -93,6 +93,22 @@ conflict and a duplicate id can't land unnoticed. Deleting an item never changes
   there is no sideways scrolling. At 1280px all three groups fit in one row. Element ids are
   unchanged, and every control works as before. Golden masters: no diff. Manual UI check
   required.
+
+### B-015 · Link to the GitHub repo from the app header
+- **Status:** open
+- **Where:** `index.html` `.header-content`, `src/style.css`
+- **Depends on:** B-013
+- **Problem:** The app gives no way to reach the source repo, so visitors to the GitHub Pages
+  site can't find the code, file issues or contribute.
+- **Acceptance check:** `index.html` has exactly one
+  `<a href="https://github.com/fireplacetv/cut-ups">` in the header, with visible text
+  "GitHub", next to the Help button. It opens in a new tab (`target="_blank" rel="noopener"`)
+  and uses the same button style as Help. Any new color, font or radius comes from the
+  custom properties in `:root` that B-013 sets up. No JavaScript changes. Golden masters: no
+  diff. Existing suites pass. Manual UI check required: at 1280px and 375px the link is
+  visible in the header beside Help, without wrapping it or causing sideways scrolling. On
+  mobile it is at least 44px tall. It can be reached with Tab and shows the focus ring.
+  Clicking it opens the repo in a new tab, and the textarea's content is unchanged.
 
 ### B-002 · Input validation at function boundaries
 - **Status:** open
