@@ -120,6 +120,9 @@ export function initializeUI() {
       const method = btn.dataset.method;
       setSelectedMethod(method);
       performCutUp();
+      // Shows the last-applied technique. Nothing is pressed on load, since
+      // clicking a method applies it immediately.
+      methodButtons.forEach(other => other.setAttribute('aria-pressed', String(other === btn)));
     });
   });
 
