@@ -1,0 +1,32 @@
+name: pr preview
+
+# Deploys each PR to <pages-url>/pr-preview/pr-<N>/ on the gh-pages branch,
+# comments the link on the PR, and removes the preview when the PR closes.
+# PRs from forks get a read-only token, so they get no preview.
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, closed]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: preview-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  deploy-preview:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Collect site files
+        if: github.event.action != 'closed'
+        run: |
+          mkdir _site
+          git archive HEAD | tar -x -C _site
+          rm -rf _site/.github _site/.claude _site/.gitignore
+      - uses: rossjrw/pr-preview-action@v1
+        with:
+          source-dir: _site
