@@ -2,6 +2,7 @@ import { cutUp, smartWrap, cleanWhitespace } from './cutup.js';
 import { DEFAULT_LINE_WIDTH, WIDTH_SLIDER_MIN, WIDTH_SLIDER_MAX, WIDTH_SLIDER_STEP, DEFAULT_INPUT_TEXT } from './constants.js';
 import { getSelectedMethod, setSelectedMethod, getSelectedWidth, setSelectedWidth } from './state.js';
 import { fetchRandomWikipediaText } from './wikipedia.js';
+import { buildExportPayload } from './export.js';
 
 /**
  * Wires up all DOM event listeners for the cut-up UI: method buttons,
@@ -16,6 +17,7 @@ export function initializeUI() {
   const widthValue = document.getElementById('widthValue');
   const wrapButton = document.getElementById('wrapButton');
   const cleanWhitespaceButton = document.getElementById('cleanWhitespaceButton');
+  const downloadButton = document.getElementById('downloadButton');
   const wikipediaButton = document.getElementById('wikipediaButton');
   const wikipediaStatus = document.getElementById('wikipediaStatus');
   const helpToggle = document.getElementById('helpToggle');
@@ -70,6 +72,27 @@ export function initializeUI() {
     inputEl.value = cleanWhitespace(text, getSelectedWidth());
   }
 
+  // Saves the input textarea's current content as a .txt file. The anchor
+  // is attached to the document before clicking because Firefox ignores
+  // clicks on detached anchors, and the object URL is revoked on the next
+  // tick because revoking it synchronously can cancel the download in Safari.
+  function performDownload() {
+    const text = inputEl.value;
+    if (!text.trim()) {
+      return;
+    }
+
+    const { filename, mimeType, content } = buildExportPayload(text, new Date());
+    const url = URL.createObjectURL(new Blob([content], { type: mimeType }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+  }
+
   // Fetches a random Wikipedia article, picks a random section (lead or a
   // heading), and replaces the input textarea with it as fresh cut-up
   // source material. Entirely client-side via Wikipedia's public API.
@@ -105,6 +128,7 @@ export function initializeUI() {
 
   wrapButton.addEventListener('click', performWrap);
   cleanWhitespaceButton.addEventListener('click', performCleanWhitespace);
+  downloadButton.addEventListener('click', performDownload);
   wikipediaButton.addEventListener('click', performInsertWikipedia);
 
   helpToggle.addEventListener('click', () => {

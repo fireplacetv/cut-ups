@@ -29,13 +29,6 @@ conflict and a duplicate id can't land unnoticed. Deleting an item never changes
 
 ## Open
 
-### B-004 · Export / download results
-- **Status:** open
-- **Where:** `src/ui.js`
-- **Problem:** Results can only be copied out of the textarea by hand.
-- **Acceptance check:** A button saves the current textarea content as a `.txt` file. No
-  change to cut-up output. Manual UI check required.
-
 ### B-002 · Input validation at function boundaries
 - **Status:** open
 - **Where:** `cutUp()`, `tokenize()`, `smartWrap()`, `cleanWhitespace()` in `src/cutup.js`
