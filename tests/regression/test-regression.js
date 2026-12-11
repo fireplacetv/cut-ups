@@ -824,6 +824,16 @@ function stylesOutsideRoot() {
     .replace(/:root\s*\{[^}]*\}/, '');
 }
 
+// The icon-only text actions (#63), in toolbar order, with the name each
+// button's title and aria-label must carry.
+const TEXT_ACTION_BUTTONS = [
+  ['undoButton', 'Undo'],
+  ['redoButton', 'Redo'],
+  ['copyButton', 'Copy'],
+  ['clearButton', 'Clear'],
+  ['downloadButton', 'Download .txt'],
+];
+
 const styleTestCases = [
   {
     name: 'no color literal outside :root in src/style.css',
@@ -870,21 +880,22 @@ const styleTestCases = [
       }
     },
   },
-  // Toolbar groups (#41). Layout at 375px and 1280px is browser-only.
+  // Toolbar groups (#41, #63). Layout at 375px and 1280px is browser-only.
   {
-    name: 'the controls form three labeled groups holding the right controls',
+    name: 'the controls form four labeled groups holding the right controls',
     check: () => {
       const html = readRepoFile('index.html');
       const expected = {
         Technique: ['data-method="quadrant"', 'data-method="fold-in"', 'data-method="line-shuffle"',
           'data-method="sentence-shuffle"', 'data-method="word-scramble"'],
-        Format: ['id="widthSlider"', 'id="wrapButton"', 'id="undoButton"', 'id="redoButton"'],
-        'Source &amp; export': ['id="wikipediaButton"', 'id="downloadButton"'],
+        Format: ['id="widthSlider"', 'id="wrapButton"'],
+        Source: ['id="wikipediaButton"'],
+        Text: TEXT_ACTION_BUTTONS.map(([id]) => `id="${id}"`),
       };
       // Each group runs from its opening tag to the next group or the end of the panel.
       const groups = [...html.matchAll(/role="group" aria-labelledby="(\w+)"([\s\S]*?)(?=role="group"|<div class="input-panel)/g)];
-      if (groups.length !== 3) {
-        throw new Error(`expected 3 role="group" elements, found ${groups.length}`);
+      if (groups.length !== 4) {
+        throw new Error(`expected 4 role="group" elements, found ${groups.length}`);
       }
       groups.forEach(([, labelId, body], index) => {
         const label = body.match(new RegExp(`id="${labelId}"[^>]*>([^<]+)<`))?.[1];
@@ -897,6 +908,42 @@ const styleTestCases = [
           throw new Error(`${wanted} group is missing: ${missing.join(', ')}`);
         }
       });
+      // The Text group's buttons appear in the listed order.
+      const textGroup = groups[3][2];
+      const order = [...textGroup.matchAll(/<button id="(\w+)"/g)].map(m => m[1]);
+      const wantedOrder = TEXT_ACTION_BUTTONS.map(([id]) => id);
+      if (order.join() !== wantedOrder.join()) {
+        throw new Error(`Text group buttons are ${order.join(', ')}, expected ${wantedOrder.join(', ')}`);
+      }
+    },
+  },
+  // Icon-only text actions (#63). Tooltips, clipboard and 44px targets are browser-only.
+  {
+    name: 'each text action is an icon button named by title and aria-label, and Copy and Clear are wired',
+    check: () => {
+      const html = readRepoFile('index.html');
+      TEXT_ACTION_BUTTONS.forEach(([id, name]) => {
+        const [, tag, inner] = html.match(new RegExp(`(<button id="${id}"[^>]*>)([\\s\\S]*?)</button>`)) ?? [];
+        if (!tag) {
+          throw new Error(`#${id} is missing`);
+        }
+        if (!tag.includes(`title="${name}"`) || !tag.includes(`aria-label="${name}"`)) {
+          throw new Error(`#${id} needs title and aria-label "${name}"`);
+        }
+        if (!/<svg[^>]*currentColor/.test(inner) || inner.replace(/<svg[\s\S]*?<\/svg>/g, '').trim() !== '') {
+          throw new Error(`#${id} should hold only an inline currentColor <svg>`);
+        }
+      });
+      const ui = readRepoFile('src/ui.js');
+      if (!/copyButton\.addEventListener\('click'/.test(ui) || !/navigator\.clipboard\.writeText\(/.test(ui)) {
+        throw new Error('src/ui.js does not wire copyButton to navigator.clipboard.writeText');
+      }
+      if (!/clearButton\.addEventListener\('click', \(\) => setInputText\(''\)\)/.test(ui)) {
+        throw new Error("src/ui.js does not wire clearButton to setInputText('')");
+      }
+      if (!/id="copyStatus"[^>]*role="status"/.test(html)) {
+        throw new Error('#copyStatus is missing or not a role="status" live region');
+      }
     },
   },
   {

@@ -62,17 +62,36 @@
             <input type="range" id="widthSlider" min="40" max="120" value="80" step="1" class="width-slider" data-default="80">
           </div>
           <button id="wrapButton" class="btn btn-secondary" type="button">Wrap Text</button>
-          <button id="undoButton" class="btn btn-secondary" type="button" disabled>Undo</button>
-          <button id="redoButton" class="btn btn-secondary" type="button" disabled>Redo</button>
         </div>
       </div>
 
       <div class="control-group" role="group" aria-labelledby="sourceGroupLabel">
-        <span id="sourceGroupLabel" class="group-label">Source &amp; export</span>
+        <span id="sourceGroupLabel" class="group-label">Source</span>
         <div class="group-controls">
           <button id="wikipediaButton" class="btn btn-secondary" type="button">🎲 Random Wikipedia</button>
-          <button id="downloadButton" class="btn btn-secondary" type="button">Download .txt</button>
-          <span id="wikipediaStatus" class="wikipedia-status" role="status" aria-live="polite"></span>
+          <span id="wikipediaStatus" class="control-status" role="status" aria-live="polite"></span>
+        </div>
+      </div>
+
+      <div class="control-group" role="group" aria-labelledby="textGroupLabel">
+        <span id="textGroupLabel" class="group-label">Text</span>
+        <div class="icon-buttons">
+          <button id="undoButton" class="btn btn-icon" type="button" title="Undo" aria-label="Undo" disabled>
+            <svg viewBox="0 0 16 16" class="action-icon" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" focusable="false"><path d="M5 3 2 6l3 3"/><path d="M2 6h8a4 4 0 0 1 0 8H6"/></svg>
+          </button>
+          <button id="redoButton" class="btn btn-icon" type="button" title="Redo" aria-label="Redo" disabled>
+            <svg viewBox="0 0 16 16" class="action-icon" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" focusable="false"><path d="m11 3 3 3-3 3"/><path d="M14 6H6a4 4 0 0 0 0 8h4"/></svg>
+          </button>
+          <button id="copyButton" class="btn btn-icon" type="button" title="Copy" aria-label="Copy">
+            <svg viewBox="0 0 16 16" class="action-icon" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" focusable="false"><rect x="5" y="5" width="9" height="9"/><path d="M11 5V2H2v9h3"/></svg>
+          </button>
+          <button id="clearButton" class="btn btn-icon" type="button" title="Clear" aria-label="Clear">
+            <svg viewBox="0 0 16 16" class="action-icon" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" focusable="false"><path d="M2 4h12"/><path d="M6 4V2h4v2"/><path d="M4 4l1 10h6l1-10"/></svg>
+          </button>
+          <button id="downloadButton" class="btn btn-icon" type="button" title="Download .txt" aria-label="Download .txt">
+            <svg viewBox="0 0 16 16" class="action-icon" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" focusable="false"><path d="M8 2v8"/><path d="m4 7 4 4 4-4"/><path d="M2 14h12"/></svg>
+          </button>
+          <span id="copyStatus" class="control-status" role="status" aria-live="polite"></span>
         </div>
       </div>
     </div>
@@ -211,7 +230,7 @@ The dog ran in the park.</pre>
       <li><strong>Random Wikipedia:</strong> Click "🎲 Random Wikipedia" to pull in a random section of a random Wikipedia article as source text—an easy way to get varied, real-world prose to cut up.</li>
       <li><strong>Adjust line width:</strong> Experiment with different character widths to see how the Quadrant cut changes with different text layouts.</li>
       <li><strong>Wrap Text:</strong> Use the "Wrap Text" button to reflow your text at the current line width and tidy its whitespace, independently of any cut-up method. It collapses wide gaps between words and removes blank rows while keeping paragraph breaks—handy for prepping text before cutting, or cleaning up ragged output (Quadrant especially) afterward.</li>
-      <li><strong>Download .txt:</strong> Click "Download .txt" to save the current text, exactly as it appears in the text box, as a plain-text file named with the date and time.</li>
+      <li><strong>Download .txt:</strong> Click the Download button to save the current text, exactly as it appears in the text box, as a plain-text file named with the date and time.</li>
       <li><strong>Embrace chance:</strong> The unexpected juxtapositions are the point. Keep clicking to explore different cuts.</li>
     </ul>
     </div>
