@@ -4,6 +4,8 @@ A web-based tool that applies surrealist literary cut-up techniques to your text
 
 🚀 **[Try it live on GitHub Pages](https://fireplacetv.github.io/cut-ups/)**
 
+📦 **[Source code on GitHub](https://github.com/fireplacetv/cut-ups)**
+
 ## What is the Cut-Up Technique?
 
 The cut-up technique is a literary and visual art method where text is physically or digitally cut into pieces and rearranged to create new, often surreal, combinations. Rather than being a random scramble, it's a deliberate method of discovering unexpected connections and meanings within language.
