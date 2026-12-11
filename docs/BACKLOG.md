@@ -2,9 +2,17 @@
 
 The queue the agent factory works from (see `.claude/commands/next-task.md`).
 
-Each item has an id, a status, a description, and an **acceptance check**.
+**To change it, run `/backlog`** (see `.claude/commands/backlog.md`): add, move, block,
+unblock, edit or drop items in plain words, and it opens one PR for you to merge. Hand edits
+are fine too. Either way, `node tests/check-backlog.js` (part of `./tests/run-tests.sh` and CI)
+checks the format below.
 
-Statuses: `open` · `blocked`
+Each item is a `### B-NNN · Title` heading followed by `- **Status:**`, `- **Where:**`, an
+optional `- **Problem:**`, and an `- **Acceptance check:**`. The acceptance check is what the
+implementer builds to and the reviewer gates on, so it must be testable.
+
+Statuses: `open` · `blocked`. A blocked item also carries a `- **Blocked:**` line saying why
+and what unblocks it.
 
 **Shipped items are deleted, not recorded here.** The implementer's commit deletes the item's
 block, so merging the PR removes it from the queue. The merged PR is the record: its title
@@ -73,26 +81,3 @@ conflict and a duplicate id can't land unnoticed. Deleting an item never changes
   the UI with defaults equal to today's behavior. Golden masters unchanged at defaults.
   Manual UI check required.
 
----
-
-## Done (verify, then close)
-
-These were listed as high-priority in CLAUDE.md. The code now shows them done. Each should be
-confirmed by its acceptance check and then deleted.
-
-### B-008 · Consolidate duplicate code
-- **Status:** done (verify)
-- **Evidence:** `index.html` now contains no `function` definitions; `src/` holds the logic.
-
-### B-009 · Separate concerns into a UI controller
-- **Status:** done (verify)
-- **Evidence:** `src/ui.js` exports `initializeUI()`; `index.html` imports it.
-
-### B-010 · Add a constants file
-- **Status:** done (verify)
-- **Evidence:** `src/constants.js` exists; `src/ui.js` and `src/cutup.js` import from it.
-
-### B-011 · Standardize parameters (`pageWidth` vs `segmentCount`)
-- **Status:** done (verify)
-- **Evidence:** `pageWidth` no longer appears in `src/` or in the regression tests.
-  Only `segmentCount` is referenced.
