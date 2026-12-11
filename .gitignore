@@ -13,5 +13,6 @@ tests/regression/golden-masters.json.gz
 .DS_Store
 Thumbs.db
 
-# Claude
-.claude
+# Claude (shared .claude/settings.json and agents/commands are committed)
+.claude/settings.local.json
+.claude/worktrees/

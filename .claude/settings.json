@@ -1,0 +1,36 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(node tests/*)",
+      "Bash(node tests/regression/*)",
+      "Bash(./tests/run-tests.sh)",
+      "Bash(git status*)",
+      "Bash(git diff*)",
+      "Bash(git log*)",
+      "Bash(git show*)",
+      "Bash(git branch*)",
+      "Bash(git checkout -b claude/*)",
+      "Bash(git add*)",
+      "Bash(git commit*)",
+      "Bash(git push -u origin claude/*)",
+      "Bash(git push origin claude/*)",
+      "Bash(gh pr create*)",
+      "Bash(gh pr view*)",
+      "Bash(gh pr list*)",
+      "Bash(gh pr checks*)",
+      "Read(**)",
+      "Grep(**)",
+      "Glob(**)"
+    ],
+    "deny": [
+      "Edit(tests/legacy/**)",
+      "Write(tests/legacy/**)",
+      "Bash(git push * main)",
+      "Bash(git push origin main*)",
+      "Bash(git push --force*)",
+      "Bash(git push * --force*)",
+      "Bash(gh pr merge*)",
+      "Bash(git reset --hard*)"
+    ]
+  }
+}

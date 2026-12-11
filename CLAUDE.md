@@ -25,10 +25,11 @@ Configuration and guidelines for Claude Code assistance in this project.
 - Accept text and options, return transformed text
 - Named clearly: `tokenize()`, `shuffle()`, `foldIn()`, `cutUp()`
 
-#### DOM Interaction (src/index.html)
-- UI event handlers and DOM manipulation inline
-- State stored in variables (to be refactored into module)
-- Functions update `#input` textarea with results
+#### DOM Interaction (src/ui.js)
+- `index.html` (repo root) is the entry point and only imports `initializeUI()` from `src/ui.js`
+- UI event handlers and DOM manipulation live in `src/ui.js`
+- Selected method and width are held in `src/state.js`
+- Functions update the `#input` textarea with results
 
 #### Naming
 - Methods: camelCase for functions, kebab-case for data attributes
@@ -57,7 +58,7 @@ open tests/regression/test-ui-integration.html
 
 ### Test Framework
 
-- **8 core regression tests** validate data preservation
+- **Regression suite** (`tests/regression/test-regression.js`) validates data preservation: 16 PASS checks across four suites. Plus `test-wikipedia.js`. Both exit non-zero on failure.
 - **15 UI integration tests** verify browser interactions
 - **Golden masters** capture output baseline for comparison
 - Tests are designed to catch bugs and regressions immediately
@@ -78,11 +79,14 @@ Violation of these = bug.
 
 ### Safe Refactoring Pattern
 
-1. **Before:** `node tests/regression/generate-golden-masters.js && cp golden-masters.json golden-masters.json.baseline`
+1. **Before:** `(cd tests/regression && node generate-golden-masters.js) && cp tests/regression/golden-masters.json tests/regression/golden-masters.json.baseline`
 2. **Change:** Extract/consolidate/reorganize code
 3. **Test:** `node tests/regression/test-regression.js`
-4. **Compare:** `diff golden-masters.json.baseline golden-masters.json`
+4. **Compare:** `node tests/regression/compare-golden-masters.js tests/regression/golden-masters.json.baseline tests/regression/golden-masters.json`
+   (Use the comparison script, not `diff`: shuffle methods are random, so exact strings differ between runs. The script checks input keys, input text, word counts, and exact output for fold-in.)
 5. **Verify:** `open tests/regression/test-ui-integration.html`
+
+The generator writes to the current working directory, so always run it from `tests/regression`.
 
 ### Known Issues to Preserve
 
@@ -149,11 +153,15 @@ Violation of these = bug.
 
 ### High-Priority Refactoring
 
-1. **Consolidate duplicate code** - `index.html` and `cutup.js` have identical functions
-2. **Separate concerns** - Move DOM logic from index.html into a UI controller module
-3. **Standardize parameters** - `pageWidth` vs `segmentCount` inconsistency
-4. **Add constants file** - Replace magic numbers (80, 4, etc.)
-5. **Input validation** - Validate all function inputs at boundaries
+Items 1-4 are done in the current code (`src/ui.js`, `src/constants.js`, no duplicate functions
+in `index.html`, no `pageWidth` left). Tracked in `docs/BACKLOG.md` as B-008 to B-011 for
+verification and closure.
+
+1. ~~Consolidate duplicate code~~ - done
+2. ~~Separate concerns into a UI controller~~ - done (`src/ui.js`)
+3. ~~Standardize parameters~~ - done (`segmentCount` only)
+4. ~~Add constants file~~ - done (`src/constants.js`)
+5. **Input validation** - Validate all function inputs at boundaries (open: B-002)
 
 ### Low-Priority (Nice-to-Have)
 
@@ -171,9 +179,22 @@ This tool explores creative writing techniques developed by William S. Burroughs
 
 ### Current Development
 
-- **Branch:** `design/improve-usability` (main development)
-- **Testing:** `worktree-testing-framework` (comprehensive test suite)
-- **Next:** Consolidate code structure while preserving behavior
+- **Branch:** `main` is the development branch. Feature work goes on `claude/<slug>` branches and merges by PR.
+- **Testing:** the Node suites run in CI on every PR (`.github/workflows/tests.yml`).
+- **Next:** the open items in `docs/BACKLOG.md`, starting with B-001 (quadrant row-count mismatch).
+
+## Agent Workflow
+
+Feature and fix work is done by a repeatable loop of Claude Code agents:
+
+- **Backlog:** `docs/BACKLOG.md`. Each item has an id, status and acceptance check.
+- **Run:** `/next-task` (or `/next-task B-00X`) takes the top open item.
+- **Agents:** `.claude/agents/implementer.md` implements one item on its own
+  `claude/<slug>` branch, and `.claude/agents/reviewer.md` reviews it read-only.
+- **Gate:** the test suites must pass. The golden-master diff must be explained by the item.
+  Browser-only behavior is flagged "needs manual UI check" and is not gated.
+- **Merge:** agents never merge, never push to `main`, and never mark an item `done`. The user
+  reviews the PR, merges it, and then marks the item `done`.
 
 ### Team
 
@@ -210,19 +231,19 @@ This tool explores creative writing techniques developed by William S. Burroughs
 cd /Users/fireplacetv/git/fireplacetv/cut-ups
 
 # Test before refactoring
-node tests/regression/generate-golden-masters.js
-cp golden-masters.json golden-masters.json.baseline
+(cd tests/regression && node generate-golden-masters.js)
+cp tests/regression/golden-masters.json tests/regression/golden-masters.json.baseline
 node tests/regression/test-regression.js
 
 # Work on feature
-git checkout -b feature/your-feature
+git checkout -b claude/your-feature
 
 # Test during work
 node tests/regression/test-regression.js
 
 # Verify before PR
 ./tests/run-tests.sh
-diff golden-masters.json.baseline golden-masters.json
+node tests/regression/compare-golden-masters.js tests/regression/golden-masters.json.baseline tests/regression/golden-masters.json
 
 # View tests in browser
 python -m http.server 8000
