@@ -2,19 +2,25 @@
 
 The queue the agent factory works from (see `.claude/commands/next-task.md`).
 
-Each item has an id, a status, a description, and an **acceptance check**. An item is
-done only when its acceptance check passes and the PR is merged by the user.
+Each item has an id, a status, a description, and an **acceptance check**.
 
-Statuses: `open` · `review` (committed on its `claude/` branch, awaiting review or PR) · `blocked` · `done`
+Statuses: `open` · `review` (committed on its `claude/` branch, awaiting review or PR) · `blocked`
 
-Only the user sets `done`. The factory never merges. The implementer sets `review` on its own
-branch. `main` shows `open` until that PR merges, so `/next-task` skips items that already have
-a `claude/<id>` branch.
+**Shipped items are deleted, not recorded here.** When an item's PR merges, remove its block.
+The merged PR is the record: its title starts with the id, so
+`gh pr list --state merged --search "B-001"` finds it, along with the why. Only the user removes
+an item. The factory never merges.
+
+The implementer sets `review` on its own branch. `main` shows `open` until that PR merges, so
+`/next-task` skips items that already have a `claude/<id>` branch.
 
 **Order is priority; ids are just names.** `/next-task` takes the first `open` item in the
 Open section, top to bottom. The id number says nothing about priority. Ids are permanent
-labels, never renumbered, because branches (`claude/b-001-...`), PR titles and commit messages
-refer to them. To change priority, move the item. New items get the next unused id (B-012 next).
+labels, never renumbered and never reused (even after an item is deleted), because branches
+(`claude/b-001-...`), PR titles and commit messages refer to them. To change priority, move
+the item.
+
+**Next id: B-012.** Use it for the next new item and bump this line.
 
 ---
 
@@ -66,16 +72,10 @@ refer to them. To change priority, move the item. New items get the next unused 
 
 ---
 
-## Shipped
-
-One line per item. The why lives in the PR.
-
-- **B-001 · Quadrant row-count mismatch:** done, shipped in #28.
-
 ## Done (verify, then close)
 
 These were listed as high-priority in CLAUDE.md. The code now shows them done. Each should be
-confirmed by its acceptance check and then marked `done`.
+confirmed by its acceptance check and then deleted.
 
 ### B-008 · Consolidate duplicate code
 - **Status:** done (verify)

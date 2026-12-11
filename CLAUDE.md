@@ -206,8 +206,9 @@ Feature and fix work is done by a repeatable loop of Claude Code agents:
   with screenshots. A tester FAIL opens the PR as a draft.
 - **Gate:** the test suites must pass. The golden-master diff must be explained by the item.
   Browser-only behavior is flagged "needs manual UI check" and is not gated.
-- **Merge:** agents never merge, never push to `main`, and never mark an item `done`. The user
-  reviews the PR, merges it, and then marks the item `done`.
+- **Merge:** agents never merge, never push to `main`, and never remove a backlog item. The
+  user reviews the PR, merges it, and then deletes the item from `docs/BACKLOG.md`. The merged
+  PR, titled with the item id, is the record.
 
 ### Team
 
