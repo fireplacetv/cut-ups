@@ -89,6 +89,12 @@ textarea:focus-visible {
   text-decoration: none;
 }
 
+/* 1.5em tall (one line of text) keeps the icon-only link the same height as Help. */
+.github-link svg {
+  width: 1em;
+  height: 1.5em;
+}
+
 .help-btn span:first-child {
   font-weight: 700;
 }
