@@ -12,8 +12,8 @@ do not change code.
 ## Inputs
 
 You are given a branch (`claude/<slug>`), a backlog item id, and the manual UI checks from
-the implementer's report or the PR body. Read the item in `docs/BACKLOG.md` for its acceptance
-check.
+the implementer's report or the PR body. The branch deletes the item from `docs/BACKLOG.md`,
+so read its acceptance check from `main` (`git show main:docs/BACKLOG.md`) or the PR body.
 
 ## Setup
 

@@ -32,7 +32,8 @@ subagents cannot reliably spawn other subagents. The orchestrator never edits
      git push -u origin claude/<slug>
      gh pr create --base main --title "<id>: <summary>" --body "<body>"   # add --draft on tester FAIL
      ```
-     The body has: the backlog item and acceptance check, what changed, the suite results,
+     The body has: the backlog item verbatim (the branch deletes it from `docs/BACKLOG.md`,
+     so the PR is its record), what changed, the suite results,
      the golden-master comparison summary, the reviewer's notes, the tester's per-check
      results (or "not tested: <reason>" for any UI item it could not run), and ends with exactly:
      `🤖 Generated with [Claude Code](https://claude.com/claude-code)`
@@ -44,6 +45,7 @@ subagents cannot reliably spawn other subagents. The orchestrator never edits
 ## Rules
 
 - One item per run.
-- Never merge. Never push to `main`. Never force-push. Never delete a backlog item. Only the
-  user does that after merging.
+- Never merge. Never push to `main`. Never force-push. The implementer's commit deletes the
+  item from `docs/BACKLOG.md`, so it leaves the queue only when the user merges the PR. Never
+  delete or edit any other backlog item.
 - Remove any review worktree the reviewer left behind.

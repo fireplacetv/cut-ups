@@ -4,15 +4,16 @@ The queue the agent factory works from (see `.claude/commands/next-task.md`).
 
 Each item has an id, a status, a description, and an **acceptance check**.
 
-Statuses: `open` · `review` (committed on its `claude/` branch, awaiting review or PR) · `blocked`
+Statuses: `open` · `blocked`
 
-**Shipped items are deleted, not recorded here.** When an item's PR merges, remove its block.
-The merged PR is the record: its title starts with the id, so
-`gh pr list --state merged --search "B-001"` finds it, along with the why. Only the user removes
-an item. The factory never merges.
+**Shipped items are deleted, not recorded here.** The implementer's commit deletes the item's
+block, so merging the PR removes it from the queue. The merged PR is the record: its title
+starts with the id and its body carries the item text, so
+`gh pr list --state merged --search "B-001"` finds it, along with the why. The factory never
+merges.
 
-The implementer sets `review` on its own branch. `main` shows `open` until that PR merges, so
-`/next-task` skips items that already have a `claude/<id>` branch.
+`main` keeps an item until its PR merges, so `/next-task` skips items that already have a
+`claude/<id>` branch or an open PR.
 
 **Order is priority; ids are just names.** `/next-task` takes the first `open` item in the
 Open section, top to bottom. The id number says nothing about priority. Ids are permanent
@@ -20,7 +21,9 @@ labels, never renumbered and never reused (even after an item is deleted), becau
 (`claude/b-001-...`), PR titles and commit messages refer to them. To change priority, move
 the item.
 
-**Next id: B-012.** Use it for the next new item and bump this line.
+**Next id: B-012.** When you add an item, give it this id and bump this line in the same
+commit. Two branches that each add an item both change this line, so git reports a merge
+conflict and a duplicate id can't land unnoticed. Deleting an item never changes this line.
 
 ---
 
