@@ -58,7 +58,7 @@ open tests/regression/test-ui-integration.html
 
 ### Test Framework
 
-- **Regression suite** (`tests/regression/test-regression.js`) validates data preservation: 39 PASS checks across eight suites. Plus `test-wikipedia.js`. Both exit non-zero on failure.
+- **Regression suite** (`tests/regression/test-regression.js`) validates data preservation: 40 PASS checks across eight suites. Plus `test-wikipedia.js`. Both exit non-zero on failure.
 - **15 UI integration tests** verify browser interactions
 - **Golden masters** capture output baseline for comparison
 - Tests are designed to catch bugs and regressions immediately

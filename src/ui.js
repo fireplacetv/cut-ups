@@ -1,5 +1,5 @@
 import { cutUp, smartWrap } from './cutup.js';
-import { DEFAULT_LINE_WIDTH, WIDTH_SLIDER_MIN, WIDTH_SLIDER_MAX, WIDTH_SLIDER_STEP, DEFAULT_INPUT_TEXT } from './constants.js';
+import { DEFAULT_LINE_WIDTH, WIDTH_SLIDER_MIN, WIDTH_SLIDER_MAX, WIDTH_SLIDER_STEP, DEFAULT_INPUT_TEXT, COPY_STATUS_CLEAR_MS } from './constants.js';
 import { getSelectedMethod, setSelectedMethod, getSelectedWidth, setSelectedWidth } from './state.js';
 import { fetchRandomWikipediaText, appendSourceText } from './wikipedia.js';
 import { buildExportPayload } from './export.js';
@@ -19,6 +19,9 @@ export function initializeUI() {
   const wrapButton = document.getElementById('wrapButton');
   const undoButton = document.getElementById('undoButton');
   const redoButton = document.getElementById('redoButton');
+  const copyButton = document.getElementById('copyButton');
+  const clearButton = document.getElementById('clearButton');
+  const copyStatus = document.getElementById('copyStatus');
   const downloadButton = document.getElementById('downloadButton');
   const wikipediaButton = document.getElementById('wikipediaButton');
   const wikipediaStatus = document.getElementById('wikipediaStatus');
@@ -96,6 +99,26 @@ export function initializeUI() {
     setInputText(smartWrap(text, getSelectedWidth()));
   }
 
+  // Copies the textarea's text without touching it or the undo history.
+  // The status message clears itself; a newer copy restarts its timer.
+  let copyStatusTimer;
+  async function performCopy() {
+    const text = inputEl.value;
+    if (!text) {
+      return;
+    }
+
+    try {
+      await navigator.clipboard.writeText(text);
+      copyStatus.textContent = 'Copied';
+    } catch (error) {
+      console.error('Copy error:', error.message);
+      copyStatus.textContent = 'Could not copy';
+    }
+    clearTimeout(copyStatusTimer);
+    copyStatusTimer = setTimeout(() => { copyStatus.textContent = ''; }, COPY_STATUS_CLEAR_MS);
+  }
+
   // Saves the input textarea's current content as a .txt file. The anchor
   // is attached to the document before clicking because Firefox ignores
   // clicks on detached anchors, and the object URL is revoked on the next
@@ -158,6 +181,10 @@ export function initializeUI() {
   wrapButton.addEventListener('click', performWrap);
   undoButton.addEventListener('click', () => restoreFrom(undo(history, inputEl.value)));
   redoButton.addEventListener('click', () => restoreFrom(redo(history, inputEl.value)));
+  copyButton.addEventListener('click', performCopy);
+  // setInputText records the old text so Undo restores it, and skips
+  // already-empty text so no history is recorded.
+  clearButton.addEventListener('click', () => setInputText(''));
   downloadButton.addEventListener('click', performDownload);
   wikipediaButton.addEventListener('click', performInsertWikipedia);
 
