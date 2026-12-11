@@ -47,7 +47,7 @@ Cuts your text into individual words and randomly shuffles them. The most chaoti
 - **Random Wikipedia article insert** – fetch a random Wikipedia article (via Wikipedia's public API, entirely client-side) and drop a random section of its text into the input as fresh source material
 - **In-place editing** – results appear directly in the text area
 - **Visual icons** for each technique
-- **Help page** with detailed explanations and examples
+- **In-app help** with detailed explanations and examples
 - **No installation needed** – runs entirely in your browser
 - **Responsive design** – works on desktop and mobile
 - **Comprehensive testing framework** – ensures quality and enables safe refactoring
@@ -82,7 +82,6 @@ src/                          # Application source code
 └── style.css               # Application styles
 
 docs/                       # Documentation
-├── help.html              # User guide and method explanations
 
 tests/                      # Test suites
 ├── regression/            # Modern testing framework

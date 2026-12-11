@@ -21,6 +21,7 @@ export function initializeUI() {
   const wikipediaButton = document.getElementById('wikipediaButton');
   const wikipediaStatus = document.getElementById('wikipediaStatus');
   const helpToggle = document.getElementById('helpToggle');
+  const helpDialog = document.getElementById('helpDialog');
 
   // Initialize state
   const initialWidth = getSelectedWidth();
@@ -133,7 +134,8 @@ export function initializeUI() {
   downloadButton.addEventListener('click', performDownload);
   wikipediaButton.addEventListener('click', performInsertWikipedia);
 
-  helpToggle.addEventListener('click', () => {
-    window.location.href = 'help.html';
-  });
+  helpToggle.addEventListener('click', () => helpDialog.showModal());
+  // 'close' fires for both the Close button and Esc. Focus is returned
+  // explicitly because not every browser restores it to the opener.
+  helpDialog.addEventListener('close', () => helpToggle.focus());
 }
