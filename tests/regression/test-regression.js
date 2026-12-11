@@ -1,5 +1,7 @@
 import { cutUp, tokenize, cleanWhitespace, reassemble } from '../../src/cutup.js';
 import { buildExportFilename, buildExportPayload } from '../../src/export.js';
+import { createHistory, record, undo, redo } from '../../src/history.js';
+import { HISTORY_LIMIT } from '../../src/constants.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 
@@ -530,6 +532,148 @@ function runExportTests() {
   return failed === 0;
 }
 
+// Undo/redo history (#45, src/history.js). Written against HISTORY_LIMIT, not
+// a literal 1, so they still hold if the limit is raised. Button clicks and
+// the disabled states in a real page are browser-only.
+const historyTestCases = [
+  {
+    name: 'record, undo and redo round-trip the text',
+    check: () => {
+      const history = record(createHistory(), 'before');
+      const undone = undo(history, 'after');
+      if (undone?.text !== 'before') {
+        throw new Error(`undo returned ${JSON.stringify(undone?.text)}, expected "before"`);
+      }
+      if (undone.history.undo.length !== 0 || undone.history.redo.length !== 1) {
+        throw new Error(`after undo: ${JSON.stringify(undone.history)}`);
+      }
+      const redone = redo(undone.history, undone.text);
+      if (redone?.text !== 'after') {
+        throw new Error(`redo returned ${JSON.stringify(redone?.text)}, expected "after"`);
+      }
+      if (redone.history.undo.length !== 1 || redone.history.redo.length !== 0) {
+        throw new Error(`after redo: ${JSON.stringify(redone.history)}`);
+      }
+      if (undo(redone.history, redone.text)?.text !== 'before') {
+        throw new Error('undo after redo did not return "before"');
+      }
+    },
+  },
+  {
+    name: 'a new record clears the redo stack',
+    check: () => {
+      const undone = undo(record(createHistory(), 'a'), 'b');
+      const history = record(undone.history, 'c');
+      if (history.redo.length !== 0) {
+        throw new Error(`redo stack not cleared: ${JSON.stringify(history.redo)}`);
+      }
+      if (redo(history, 'd') !== null) {
+        throw new Error('redo after a new record should return nothing');
+      }
+    },
+  },
+  {
+    name: 'each stack keeps at most HISTORY_LIMIT entries, dropping the oldest first',
+    check: () => {
+      const texts = Array.from({ length: HISTORY_LIMIT + 2 }, (_, i) => `text ${i}`);
+      let history = texts.reduce((acc, text) => record(acc, text), createHistory());
+      if (JSON.stringify(history.undo) !== JSON.stringify(texts.slice(-HISTORY_LIMIT))) {
+        throw new Error(`undo stack ${JSON.stringify(history.undo)}, expected the newest ${HISTORY_LIMIT}`);
+      }
+      // Undo everything, newest first, then check redo is capped the same way.
+      let current = 'current';
+      const restored = [];
+      for (let step = undo(history, current); step; step = undo(history, current)) {
+        restored.push(step.text);
+        history = step.history;
+        current = step.text;
+      }
+      if (JSON.stringify(restored) !== JSON.stringify(texts.slice(-HISTORY_LIMIT).reverse())) {
+        throw new Error(`undo restored ${JSON.stringify(restored)}`);
+      }
+      if (history.redo.length !== HISTORY_LIMIT) {
+        throw new Error(`redo stack has ${history.redo.length} entries, expected ${HISTORY_LIMIT}`);
+      }
+      const step = undo({ undo: ['x'], redo: Array(HISTORY_LIMIT).fill('old') }, 'newest');
+      if (step.history.redo.length !== HISTORY_LIMIT || step.history.redo.at(-1) !== 'newest') {
+        throw new Error(`redo at the limit: ${JSON.stringify(step.history.redo)}`);
+      }
+    },
+  },
+  {
+    name: 'undo and redo on empty stacks return nothing',
+    check: () => {
+      const empty = createHistory();
+      if (undo(empty, 'text') !== null || redo(empty, 'text') !== null) {
+        throw new Error('expected null from undo/redo on an empty history');
+      }
+    },
+  },
+  {
+    name: 'history functions do not mutate the history passed in',
+    check: () => {
+      const history = record(createHistory(), 'a');
+      const snapshot = JSON.stringify(history);
+      record(history, 'b');
+      const undone = undo(history, 'c');
+      const undoneSnapshot = JSON.stringify(undone.history);
+      redo(undone.history, 'a');
+      if (JSON.stringify(history) !== snapshot || JSON.stringify(undone.history) !== undoneSnapshot) {
+        throw new Error('a history object was mutated');
+      }
+    },
+  },
+  {
+    name: 'Undo and Redo buttons start disabled and are wired in src/ui.js',
+    check: () => {
+      const html = readRepoFile('index.html');
+      ['undoButton', 'redoButton'].forEach(id => {
+        const tag = html.match(new RegExp(`<button id="${id}"[^>]*>`))?.[0];
+        if (!tag || !/\sdisabled[\s>]/.test(tag)) {
+          throw new Error(`#${id} is missing or not disabled on load`);
+        }
+      });
+      const ui = readRepoFile('src/ui.js');
+      if (!/from '\.\/history\.js'/.test(ui)) {
+        throw new Error('src/ui.js does not use src/history.js');
+      }
+      if (/\bHISTORY_LIMIT\b/.test(ui)) {
+        throw new Error('src/ui.js should not depend on HISTORY_LIMIT');
+      }
+    },
+  },
+];
+
+/**
+ * Runs all historyTestCases and logs pass/fail per case plus a summary.
+ * @returns {boolean} True if every test case passed.
+ */
+function runHistoryTests() {
+  console.log('\n=== HISTORY TESTS ===\n');
+
+  let passed = 0;
+  let failed = 0;
+
+  historyTestCases.forEach(test => {
+    try {
+      test.check();
+      console.log(`✓ PASS: ${test.name}`);
+      passed++;
+    } catch (err) {
+      console.log(`✗ FAIL: ${test.name}`);
+      console.log(`  Error: ${err.message}\n`);
+      failed++;
+    }
+  });
+
+  console.log(`\n=== SUMMARY ===`);
+  console.log(`Passed: ${passed}`);
+  console.log(`Failed: ${failed}`);
+  console.log(`Total: ${passed + failed}`);
+
+  return failed === 0;
+}
+
 // Static checks for help living in a <dialog> in index.html (issue #39)
 // instead of a separate help page. Opening, closing, Esc and focus
 // return are browser-only and need a manual check in a real browser.
@@ -692,7 +836,8 @@ const styleTestCases = [
       const expected = {
         Technique: ['data-method="quadrant"', 'data-method="fold-in"', 'data-method="line-shuffle"',
           'data-method="sentence-shuffle"', 'data-method="word-scramble"'],
-        Format: ['id="widthSlider"', 'id="wrapButton"', 'id="cleanWhitespaceButton"'],
+        Format: ['id="widthSlider"', 'id="wrapButton"', 'id="cleanWhitespaceButton"', 'id="undoButton"',
+          'id="redoButton"'],
         'Source &amp; export': ['id="wikipediaButton"', 'id="downloadButton"'],
       };
       // Each group runs from its opening tag to the next group or the end of the panel.
@@ -766,6 +911,7 @@ export {
   runReassembleTests,
   runQuadrantWordIntegrityTests,
   runExportTests,
+  runHistoryTests,
   runHelpDialogTests,
   runStyleTests,
 };
@@ -778,11 +924,12 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const reassembleSuccess = runReassembleTests();
   const quadrantWordIntegritySuccess = runQuadrantWordIntegrityTests();
   const exportSuccess = runExportTests();
+  const historySuccess = runHistoryTests();
   const helpDialogSuccess = runHelpDialogTests();
   const styleSuccess = runStyleTests();
   process.exit(
     regressionSuccess && cleanWhitespaceSuccess && reassembleSuccess && quadrantWordIntegritySuccess &&
-      exportSuccess && helpDialogSuccess && styleSuccess
+      exportSuccess && historySuccess && helpDialogSuccess && styleSuccess
       ? 0
       : 1
   );

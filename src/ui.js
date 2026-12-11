@@ -3,6 +3,7 @@ import { DEFAULT_LINE_WIDTH, WIDTH_SLIDER_MIN, WIDTH_SLIDER_MAX, WIDTH_SLIDER_ST
 import { getSelectedMethod, setSelectedMethod, getSelectedWidth, setSelectedWidth } from './state.js';
 import { fetchRandomWikipediaText, appendSourceText } from './wikipedia.js';
 import { buildExportPayload } from './export.js';
+import { createHistory, record, undo, redo } from './history.js';
 
 /**
  * Wires up all DOM event listeners for the cut-up UI: method buttons,
@@ -17,6 +18,8 @@ export function initializeUI() {
   const widthValue = document.getElementById('widthValue');
   const wrapButton = document.getElementById('wrapButton');
   const cleanWhitespaceButton = document.getElementById('cleanWhitespaceButton');
+  const undoButton = document.getElementById('undoButton');
+  const redoButton = document.getElementById('redoButton');
   const downloadButton = document.getElementById('downloadButton');
   const wikipediaButton = document.getElementById('wikipediaButton');
   const wikipediaStatus = document.getElementById('wikipediaStatus');
@@ -35,6 +38,38 @@ export function initializeUI() {
     inputEl.value = DEFAULT_INPUT_TEXT;
   }
 
+  // Typing is not recorded step by step; typed edits are simply part of the
+  // text the next control records.
+  let history = createHistory();
+
+  function updateHistoryButtons() {
+    undoButton.disabled = history.undo.length === 0;
+    redoButton.disabled = history.redo.length === 0;
+  }
+
+  // Every control that rewrites the textarea goes through here, so the text
+  // from just before the change can be undone. No change, no record.
+  function setInputText(newText) {
+    if (newText === inputEl.value) {
+      return;
+    }
+    history = record(history, inputEl.value);
+    inputEl.value = newText;
+    updateHistoryButtons();
+  }
+
+  // Shared by Undo and Redo. The restored text was not produced by the
+  // last-pressed technique, so the selected-technique style is cleared.
+  function restoreFrom(step) {
+    if (!step) {
+      return;
+    }
+    history = step.history;
+    inputEl.value = step.text;
+    updateHistoryButtons();
+    methodButtons.forEach(btn => btn.setAttribute('aria-pressed', 'false'));
+  }
+
   // Applies the currently selected method to the input textarea in place.
   // Errors are logged rather than thrown so a bad transform doesn't leave
   // the UI's event handlers in a broken state.
@@ -45,8 +80,7 @@ export function initializeUI() {
     }
 
     try {
-      const result = cutUp(text, getSelectedMethod(), { lineWidth: getSelectedWidth() });
-      inputEl.value = result;
+      setInputText(cutUp(text, getSelectedMethod(), { lineWidth: getSelectedWidth() }));
     } catch (error) {
       console.error('Cut-up error:', error.message);
     }
@@ -59,7 +93,7 @@ export function initializeUI() {
       return;
     }
 
-    inputEl.value = smartWrap(text, getSelectedWidth());
+    setInputText(smartWrap(text, getSelectedWidth()));
   }
 
   // Cleans up sparse/ragged whitespace (e.g. after quadrant or shuffle
@@ -70,7 +104,7 @@ export function initializeUI() {
       return;
     }
 
-    inputEl.value = cleanWhitespace(text, getSelectedWidth());
+    setInputText(cleanWhitespace(text, getSelectedWidth()));
   }
 
   // Saves the input textarea's current content as a .txt file. The anchor
@@ -104,7 +138,7 @@ export function initializeUI() {
 
     try {
       const { text } = await fetchRandomWikipediaText();
-      inputEl.value = appendSourceText(inputEl.value, text);
+      setInputText(appendSourceText(inputEl.value, text));
       inputEl.scrollTop = inputEl.scrollHeight;
       wikipediaStatus.textContent = '';
     } catch (error) {
@@ -134,6 +168,8 @@ export function initializeUI() {
 
   wrapButton.addEventListener('click', performWrap);
   cleanWhitespaceButton.addEventListener('click', performCleanWhitespace);
+  undoButton.addEventListener('click', () => restoreFrom(undo(history, inputEl.value)));
+  redoButton.addEventListener('click', () => restoreFrom(redo(history, inputEl.value)));
   downloadButton.addEventListener('click', performDownload);
   wikipediaButton.addEventListener('click', performInsertWikipedia);
 
