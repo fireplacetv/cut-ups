@@ -1,170 +1,110 @@
 # Cut-Up Text Generator
 
-A web-based tool that applies surrealist literary cut-up techniques to your text. Inspired by the pioneering work of **Brion Gysin** and popularized by **William S. Burroughs**.
+A browser tool that rearranges text with cut-up techniques, after **Brion Gysin** and
+**William S. Burroughs**.
 
-🚀 **[Try it live on GitHub Pages](https://fireplacetv.github.io/cut-ups/)**
+**[Try it live](https://fireplacetv.github.io/cut-ups/)**
 
-## What is the Cut-Up Technique?
+## What is a cut-up?
 
-The cut-up technique is a literary and visual art method where text is physically or digitally cut into pieces and rearranged to create new, often surreal, combinations. Rather than being a random scramble, it's a deliberate method of discovering unexpected connections and meanings within language.
+You cut a text into pieces and put the pieces back together in a new order. Gysin came up with
+the method in the late 1950s, and Burroughs used it throughout his writing. They saw it as a way
+to find connections in language that you would not find on purpose.
 
-Brion Gysin, an American painter and writer, pioneered the technique in the 1950s. William S. Burroughs adopted and popularized it, using it as a core element of his literary practice. He believed cut-ups could reveal hidden meanings and bypass the logical mind.
+## Techniques
 
-This web application brings these analog techniques into the digital age, allowing you to apply various cut-up methods to any text.
+| Technique | What it does |
+|-----------|--------------|
+| **Quadrant** | Wraps the text into a grid at the chosen line width, cuts the grid into four quadrants, shuffles them and puts them back together. This is the closest to cutting a page with scissors. |
+| **Fold-In** | Splits the lines into a first half and a second half and interleaves them, like folding a page down the middle and reading across the fold. |
+| **Lines** | Shuffles the lines. Each line stays whole. |
+| **Sentences** | Shuffles the sentences. Each sentence stays whole. |
+| **Words** | Shuffles every word. This gives the most chaotic result. |
 
-## Available Techniques
+Each click applies the technique again to the current text, so you can keep clicking to get new
+variations.
 
-### Quadrant Cut (2D)
-The closest digital recreation of the original Burroughs method. Your text is wrapped into a 2D grid, divided by a horizontal and vertical line through the middle (creating 4 quadrants), then the quadrants are randomly shuffled and reassembled.
+## Other tools
 
-**When to use:** For a faithful reproduction of the physical cut-up process that captures the true randomness and structural disruption Burroughs employed.
+- **Line width** (40–120 characters): used by Quadrant and Wrap Text.
+- **Wrap Text**: reflows the text at the current width and tidies extra spaces and blank rows,
+  but keeps paragraph breaks.
+- **Undo / Redo**: undoes or redoes the last change made by a button (one step).
+- **Random Wikipedia**: adds a passage from a random Wikipedia article to the end of the text.
+  It is fetched from your browser through Wikipedia's public API.
+- **Download .txt**: saves the current text as a file named with the date and time.
+- **Help (?)**: explains each technique inside the app.
 
-### Fold-In
-Based on Brion Gysin's original fold-in technique. The text is split in half by lines, then lines from the first half and second half are interleaved (alternated), mimicking the effect of folding a page in half and reading across the seam.
+## Running locally
 
-**When to use:** For a gentler disruption that maintains line structure while creating unexpected juxtapositions.
-
-### Line Shuffle
-Cuts your text into individual lines and randomly shuffles them. Destroys paragraph structure while keeping each line intact.
-
-**When to use:** For quick, playful rearrangements that work well with poetry or short passages.
-
-### Sentence Shuffle
-Cuts your text into sentences and randomly shuffles them. Creates new narrative possibilities while maintaining grammatical coherence.
-
-**When to use:** For exploring different story structures and narrative flows within your text.
-
-### Word Scramble
-Cuts your text into individual words and randomly shuffles them. The most chaotic technique—perfect for abstract, surrealist results.
-
-**When to use:** For maximum disruption and abstract linguistic exploration.
-
-## Features
-
-- **Five cut-up methods** to choose from
-- **Adjustable line width** (40-120 characters) used for quadrant cuts and standalone text wrapping
-- **Standalone "Wrap Text" tool** to reflow text at the chosen width and tidy its whitespace (collapsing wide gaps and removing blank rows while keeping paragraph breaks), independent of any cut-up method
-- **Random Wikipedia article insert** – fetch a random Wikipedia article (via Wikipedia's public API, entirely client-side) and drop a random section of its text into the input as fresh source material
-- **In-place editing** – results appear directly in the text area
-- **Visual icons** for each technique
-- **In-app help** with detailed explanations and examples
-- **No installation needed** – runs entirely in your browser
-- **Responsive design** – works on desktop and mobile
-- **Comprehensive testing framework** – ensures quality and enables safe refactoring
-
-## How to Use
-
-1. **Visit the [live application](https://fireplacetv.github.io/cut-ups/)**
-2. **Paste your text** into the text area
-3. **Choose a technique** by clicking one of the method buttons
-4. **Adjust the line width** if desired (affects quadrant cuts and the Wrap Text tool)
-5. **Click "Wrap Text"** any time to reflow the text at the current width and tidy its whitespace, independently of the cut-up methods
-6. **Repeat!** Each click of a button applies the technique again, creating new variations
-
-## Installation & Development
-
-If you want to run this locally or contribute:
+No build step and no dependencies: plain HTML, CSS and JavaScript modules. Browsers don't load
+modules from `file://` URLs, so serve the folder instead of opening the file directly:
 
 ```bash
 git clone https://github.com/fireplacetv/cut-ups.git
 cd cut-ups
-# Open src/index.html in your browser
+python -m http.server 8000
+# open http://localhost:8000/
 ```
 
-No build process or dependencies required. This is pure HTML, CSS, and vanilla JavaScript.
-
-## Project Structure
+## Project structure
 
 ```
-src/                          # Application source code
-├── index.html               # Main web application
-├── cutup.js                # Core text transformation logic
-└── style.css               # Application styles
-
-docs/                       # Documentation
-
-tests/                      # Test suites
-├── regression/            # Modern testing framework
-│   ├── test-regression.js
-│   ├── test-ui-integration.html
-│   └── generate-golden-masters.js
-├── legacy/                # Original tests (for reference)
-│   ├── test.js
-│   └── test-simple.html
-├── TESTING.md             # Detailed testing guide
-└── README-TESTING-SETUP.md # Quick start for testing
+index.html          Entry point; loads initializeUI() from src/ui.js
+src/
+├── cutup.js        Pure text transformations (tokenize, shuffle, foldIn, cutUp, smartWrap)
+├── ui.js           Event handlers and DOM updates
+├── state.js        Selected method and width
+├── history.js      Undo/redo stacks
+├── export.js       Download filename and content
+├── wikipedia.js    Random Wikipedia fetch and parsing
+├── constants.js    Shared constants
+└── style.css
+tests/
+├── run-tests.sh    Runs every Node suite
+├── regression/     Regression, Wikipedia and browser UI tests, golden masters
+├── legacy/         Original tests, kept for reference only
+└── TESTING.md      Testing guide
 ```
 
-## Technical Details
+## Testing
 
-The application implements each cut-up algorithm in JavaScript:
+```bash
+./tests/run-tests.sh                        # all Node suites
+node tests/regression/test-regression.js    # regression suite only
+```
 
-- **Tokenization**: Text is split into units (words, lines, sentences, or 2D grid)
-- **Shuffling**: Units are randomly rearranged using Fisher-Yates shuffle
-- **Reassembly**: Units are rejoined with appropriate delimiters
-- **Smart Wrapping**: A standalone tool that re-wraps text to the specified width on demand, independent of any cut-up method
+The browser UI tests are at `http://localhost:8000/tests/regression/test-ui-integration.html`
+while the local server is running. The Node suites run in CI on every pull request. See
+[`tests/TESTING.md`](tests/TESTING.md) for golden masters and the refactoring workflow.
 
-Each method produces different results on the same input, and running a method multiple times on its own output creates new variations.
+The tests check these rules for every technique:
 
-## Philosophy
+- Shuffles never lose or add words, lines or sentences.
+- Empty input returns empty output, and a single word comes back unchanged.
+- The original input is never changed in place.
 
-This tool is both a tribute to the original cut-up artists and an exploration of how algorithmic randomness can reveal unexpected patterns in language. As Burroughs himself wrote: "The cut-up method is a way of letting the future in."
+## Contributing
 
-## Development & Contributing
+`main` is deployed to GitHub Pages. Make changes on a branch and open a pull request, and each
+pull request gets its own preview site, linked in a comment. Run `./tests/run-tests.sh` before
+you open it. [`CLAUDE.md`](CLAUDE.md) has the detailed conventions, including how the quadrant
+method avoids splitting words.
 
-### For Contributors
+## Known issues
 
-1. **Run tests before submitting PRs:**
-   ```bash
-   cd tests/regression
-   node test-regression.js
-   ```
+- **Quadrant leaves extra spacing.** The quadrant cut always lands between words, but the padding
+  it adds stays in the output. Click **Wrap Text** afterward to tidy it.
+- **Quadrant can leave a blank row at narrow widths.** At a line width of about 15 or less, with
+  words of 7 or more letters, a row can come out blank. No words are lost.
+- **Sentence detection is simple.** It splits on punctuation, so abbreviations like "Dr." can
+  split a sentence in two.
 
-2. **Generate golden master baseline for refactoring:**
-   ```bash
-   cd tests/regression
-   node generate-golden-masters.js
-   cp golden-masters.json golden-masters.json.baseline
-   ```
+Found a bug or have an idea? [Open an issue](https://github.com/fireplacetv/cut-ups/issues).
 
-3. **Key requirements:**
-   - Data preservation (word/line/sentence counts)
-   - Edge case handling (empty input, single tokens)
-   - All regression tests must pass
-   - Document algorithm changes clearly
+## Credits
 
-### Testing Framework
+- **Brion Gysin**: came up with the cut-up technique
+- **William S. Burroughs**: used and championed it, and developed the fold-in
 
-Comprehensive multi-layer testing ensures code safety:
-- **Regression Tests** (`tests/regression/test-regression.js`) - Unit tests for core logic
-- **Golden Masters** - Baseline output comparison for refactoring safety
-- **UI Integration Tests** (`tests/regression/test-ui-integration.html`) - Browser-based tests
-- See `tests/TESTING.md` for detailed testing guide
-
-### Known Issues
-
-- **Quadrant method**: The cut column used to be able to fall in the middle of a word, splitting
-  it. This is now fixed - text is pre-wrapped to half the target line width so every line already
-  ends on a word boundary, then consecutive lines are paired and padded/joined so the cut always
-  lands between words instead of inside one (see CLAUDE.md for the detailed algorithm). This fix
-  does not clean up the padding whitespace it introduces - use the "Wrap Text" tool afterward
-  (it reflows the text and tidies whitespace) if you want a tidier result. A separate issue - uneven line counts between the top and bottom
-  halves causing dropped words - is not addressed by this fix and remains open.
-
-## Inspiration & Credits
-
-- **Brion Gysin** – Originator of the cut-up technique
-- **William S. Burroughs** – Pioneering practitioner and theorist
-- **Joe Dalton** – Collaborator who documented and refined the techniques
-
-## License
-
-This project is open source. Feel free to fork, modify, and use for your own creative projects.
-
-## Feedback
-
-Found a bug? Have ideas for improvements? Feel free to open an issue on the [GitHub repository](https://github.com/fireplacetv/cut-ups/issues).
-
----
-
-**Status:** Under active development with comprehensive testing framework
+> "When you cut into the present the future leaks out." — William S. Burroughs
