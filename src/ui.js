@@ -1,5 +1,5 @@
 import { cutUp, smartWrap, cleanWhitespace } from './cutup.js';
-import { DEFAULT_LINE_WIDTH, WIDTH_SLIDER_MIN, WIDTH_SLIDER_MAX, WIDTH_SLIDER_STEP, DEFAULT_INPUT_TEXT, HELP_CONTENT_URL } from './constants.js';
+import { DEFAULT_LINE_WIDTH, WIDTH_SLIDER_MIN, WIDTH_SLIDER_MAX, WIDTH_SLIDER_STEP, DEFAULT_INPUT_TEXT } from './constants.js';
 import { getSelectedMethod, setSelectedMethod, getSelectedWidth, setSelectedWidth } from './state.js';
 import { fetchRandomWikipediaText } from './wikipedia.js';
 import { buildExportPayload } from './export.js';
@@ -21,8 +21,6 @@ export function initializeUI() {
   const wikipediaButton = document.getElementById('wikipediaButton');
   const wikipediaStatus = document.getElementById('wikipediaStatus');
   const helpToggle = document.getElementById('helpToggle');
-  const helpDialog = document.getElementById('helpDialog');
-  const helpContent = helpDialog.querySelector('.help-content');
 
   // Initialize state
   const initialWidth = getSelectedWidth();
@@ -114,38 +112,6 @@ export function initializeUI() {
     }
   }
 
-  // Help content is fetched on first open and then stays in the dialog. A
-  // failed fetch is not cached, so the next open retries. The dialog opens
-  // only after the content (or the error message) is in place.
-  let helpLoaded = false;
-  let helpRequest = null;
-
-  async function performOpenHelp() {
-    if (!helpLoaded) {
-      helpRequest ??= fetch(HELP_CONTENT_URL).then(response => {
-        if (!response.ok) {
-          throw new Error(`HTTP ${response.status}`);
-        }
-        return response.text();
-      });
-
-      try {
-        helpContent.innerHTML = await helpRequest;
-        helpLoaded = true;
-      } catch (error) {
-        helpRequest = null;
-        console.error('Help content fetch error:', error.message);
-        helpContent.textContent = "Help couldn't be loaded.";
-      }
-    }
-
-    // Checked after the await: a double click queues two opens, and
-    // showModal() throws on a dialog that is already open.
-    if (!helpDialog.open) {
-      helpDialog.showModal();
-    }
-  }
-
   methodButtons.forEach(btn => {
     btn.addEventListener('click', () => {
       const method = btn.dataset.method;
@@ -165,8 +131,7 @@ export function initializeUI() {
   downloadButton.addEventListener('click', performDownload);
   wikipediaButton.addEventListener('click', performInsertWikipedia);
 
-  helpToggle.addEventListener('click', performOpenHelp);
-  // 'close' fires for both the Close button and Esc. Focus is returned
-  // explicitly because not every browser restores it to the opener.
-  helpDialog.addEventListener('close', () => helpToggle.focus());
+  helpToggle.addEventListener('click', () => {
+    window.location.href = 'help.html';
+  });
 }
