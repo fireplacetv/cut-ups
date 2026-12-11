@@ -1,4 +1,4 @@
-import { cutUp, smartWrap, cleanWhitespace } from './cutup.js';
+import { cutUp, smartWrap } from './cutup.js';
 import { DEFAULT_LINE_WIDTH, WIDTH_SLIDER_MIN, WIDTH_SLIDER_MAX, WIDTH_SLIDER_STEP, DEFAULT_INPUT_TEXT } from './constants.js';
 import { getSelectedMethod, setSelectedMethod, getSelectedWidth, setSelectedWidth } from './state.js';
 import { fetchRandomWikipediaText, appendSourceText } from './wikipedia.js';
@@ -17,7 +17,6 @@ export function initializeUI() {
   const widthSlider = document.getElementById('widthSlider');
   const widthValue = document.getElementById('widthValue');
   const wrapButton = document.getElementById('wrapButton');
-  const cleanWhitespaceButton = document.getElementById('cleanWhitespaceButton');
   const undoButton = document.getElementById('undoButton');
   const redoButton = document.getElementById('redoButton');
   const downloadButton = document.getElementById('downloadButton');
@@ -86,7 +85,8 @@ export function initializeUI() {
     }
   }
 
-  // Word-wraps the input textarea to the currently selected width, in place.
+  // Reflows the input textarea to the selected width and tidies its
+  // whitespace (e.g. after a quadrant cut), in place.
   function performWrap() {
     const text = inputEl.value;
     if (!text.trim()) {
@@ -94,17 +94,6 @@ export function initializeUI() {
     }
 
     setInputText(smartWrap(text, getSelectedWidth()));
-  }
-
-  // Cleans up sparse/ragged whitespace (e.g. after quadrant or shuffle
-  // methods) in the input textarea, in place.
-  function performCleanWhitespace() {
-    const text = inputEl.value;
-    if (!text.trim()) {
-      return;
-    }
-
-    setInputText(cleanWhitespace(text, getSelectedWidth()));
   }
 
   // Saves the input textarea's current content as a .txt file. The anchor
@@ -167,7 +156,6 @@ export function initializeUI() {
   });
 
   wrapButton.addEventListener('click', performWrap);
-  cleanWhitespaceButton.addEventListener('click', performCleanWhitespace);
   undoButton.addEventListener('click', () => restoreFrom(undo(history, inputEl.value)));
   redoButton.addEventListener('click', () => restoreFrom(redo(history, inputEl.value)));
   downloadButton.addEventListener('click', performDownload);
