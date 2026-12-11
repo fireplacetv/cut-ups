@@ -58,7 +58,7 @@ open tests/regression/test-ui-integration.html
 
 ### Test Framework
 
-- **Regression suite** (`tests/regression/test-regression.js`) validates data preservation: 17 PASS checks across four suites. Plus `test-wikipedia.js`. Both exit non-zero on failure.
+- **Regression suite** (`tests/regression/test-regression.js`) validates data preservation: 39 PASS checks across eight suites. Plus `test-wikipedia.js`. Both exit non-zero on failure.
 - **15 UI integration tests** verify browser interactions
 - **Golden masters** capture output baseline for comparison
 - Tests are designed to catch bugs and regressions immediately
@@ -136,8 +136,9 @@ The generator writes to the current working directory, so always run it from `te
 
   This intentionally does **not** include a whitespace cleanup pass afterward - the padding
   spaces from step 3 and any ragged gaps introduced by the quadrant shuffle are left in the
-  output as-is. Run `cleanWhitespace()` (or the "Wrap Text" tool) manually afterward if a
-  cleaner-looking result is wanted; it is not applied automatically.
+  output as-is. Use the "Wrap Text" tool (`smartWrap()`, which reflows the text and tidies its
+  whitespace) manually afterward if a cleaner-looking result is wanted; it is not applied
+  automatically.
 
   Verified with a regression test (`tests/regression/test-regression.js`, "quadrant never splits
   or glues words across a spread of widths") plus ad hoc randomized trials across hundreds of
