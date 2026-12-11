@@ -1,10 +1,15 @@
-import { parseWikipediaSections, filterUsableSections, pickRandomSection, appendSourceText } from '../../src/wikipedia.js';
+import {
+  parseWikipediaSections,
+  filterUsableSections,
+  pickRandomSection,
+  selectSectionsForMinimum,
+  fetchRandomWikipediaText,
+  appendSourceText,
+} from '../../src/wikipedia.js';
+import { WIKIPEDIA_MIN_WORDS } from '../../src/constants.js';
 
-// These cover the pure, network-free parsing logic in src/wikipedia.js.
-// fetchRandomWikipediaArticle/fetchRandomWikipediaText hit a live network
-// endpoint and are intentionally left untested here — parseWikipediaSections,
-// filterUsableSections, pickRandomSection, and appendSourceText are where the actual text
-// manipulation happens and can be tested deterministically.
+// These cover the network-free logic in src/wikipedia.js. fetchRandomWikipediaText
+// is tested with a fake fetchImpl and an injected RNG, so no network is used.
 
 const testCases = [
   {
@@ -265,12 +270,194 @@ function runAppendSourceTextTests() {
   return failed === 0;
 }
 
-export { runParseSectionsTests, runFilterUsableSectionsTests, runPickRandomSectionTests, runAppendSourceTextTests };
+// Builds a body of exactly `count` distinct words, e.g. words(3, 'a') -> 'a0 a1 a2.'
+function words(count, tag) {
+  return `${Array.from({ length: count }, (_, i) => `${tag}${i}`).join(' ')}.`;
+}
+
+function countWords(text) {
+  return text.split(/\s+/).filter(Boolean).length;
+}
+
+// Builds a plain-text extract (as the MediaWiki API returns it) from a lead
+// body and a list of [heading, body] pairs.
+function extract(lead, sections = []) {
+  return [lead, ...sections.map(([heading, body]) => `== ${heading} ==\n${body}`)].join('\n\n');
+}
+
+// Fake fetch that serves one article per call, in order, and records calls.
+function fakeFetch(articles) {
+  const fetchImpl = async () => {
+    const { title, extract: text } = articles[fetchImpl.calls++];
+    return { ok: true, json: async () => ({ query: { pages: { 1: { title, extract: text } } } }) };
+  };
+  fetchImpl.calls = 0;
+  return fetchImpl;
+}
+
+// Splits inserted text into its title line and the paragraphs after it.
+function splitInsert(text) {
+  const [label, ...paragraphs] = text.split('\n\n');
+  return { label, paragraphs, bodyWords: countWords(paragraphs.join(' ')) };
+}
+
+const fetchTextTests = [
+  {
+    name: 'a long section is returned alone',
+    run: async () => {
+      const lead = words(WIKIPEDIA_MIN_WORDS + 20, 'lead');
+      const fetchImpl = fakeFetch([{ title: 'Long', extract: extract(lead, [['History', words(200, 'h')]]) }]);
+      const result = await fetchRandomWikipediaText({ fetchImpl, random: () => 0 });
+      if (result.text !== `Long\n\n${lead}`) {
+        throw new Error(`Expected only the lead section, got ${JSON.stringify(result.text.slice(0, 80))}...`);
+      }
+      if (fetchImpl.calls !== 1) {
+        throw new Error(`Expected 1 fetch, got ${fetchImpl.calls}`);
+      }
+    },
+  },
+  {
+    name: 'short sections are combined in order until the minimum is reached',
+    run: async () => {
+      const bodies = [words(60, 'a'), words(60, 'b'), words(60, 'c'), words(60, 'd')];
+      const fetchImpl = fakeFetch([{ title: 'Short', extract: extract(bodies[0], [['B', bodies[1]], ['C', bodies[2]], ['D', bodies[3]]]) }]);
+      const result = await fetchRandomWikipediaText({ fetchImpl, random: () => 0 });
+      const { label, paragraphs, bodyWords } = splitInsert(result.text);
+      if (label !== 'Short' || JSON.stringify(paragraphs) !== JSON.stringify(bodies.slice(0, 3))) {
+        throw new Error(`Expected lead + B + C, got ${JSON.stringify(result.text.slice(0, 80))}...`);
+      }
+      if (bodyWords < WIKIPEDIA_MIN_WORDS) {
+        throw new Error(`Expected at least ${WIKIPEDIA_MIN_WORDS} words, got ${bodyWords}`);
+      }
+    },
+  },
+  {
+    name: 'a start near the end adds earlier sections, kept in article order',
+    run: async () => {
+      const bodies = [words(60, 'a'), words(60, 'b'), words(60, 'c'), words(60, 'd')];
+      const fetchImpl = fakeFetch([{ title: 'Short', extract: extract(bodies[0], [['B', bodies[1]], ['C', bodies[2]], ['D', bodies[3]]]) }]);
+      const result = await fetchRandomWikipediaText({ fetchImpl, random: () => 0.99 });
+      const { label, paragraphs } = splitInsert(result.text);
+      if (label !== 'Short — B' || JSON.stringify(paragraphs) !== JSON.stringify(bodies.slice(1))) {
+        throw new Error(`Expected B + C + D, got ${JSON.stringify(result.text.slice(0, 80))}...`);
+      }
+    },
+  },
+  {
+    name: 'a stub then a long article: the long article is used',
+    run: async () => {
+      const longLead = words(WIKIPEDIA_MIN_WORDS, 'long');
+      const fetchImpl = fakeFetch([
+        { title: 'Stub', extract: words(30, 'stub') },
+        { title: 'Long', extract: longLead },
+        { title: 'Unused', extract: words(300, 'unused') },
+      ]);
+      const result = await fetchRandomWikipediaText({ fetchImpl, random: () => 0 });
+      if (result.title !== 'Long' || result.text !== `Long\n\n${longLead}`) {
+        throw new Error(`Expected the long article alone, got ${JSON.stringify(result.text.slice(0, 80))}...`);
+      }
+      if (fetchImpl.calls !== 2) {
+        throw new Error(`Expected 2 fetches, got ${fetchImpl.calls}`);
+      }
+    },
+  },
+  {
+    name: 'three stubs: the longest is used and no error is thrown',
+    run: async () => {
+      const fetchImpl = fakeFetch([
+        { title: 'Stub A', extract: words(30, 'a') },
+        { title: 'Stub B', extract: extract(words(40, 'b'), [['More', words(40, 'bb')]]) },
+        { title: 'Stub C', extract: words(50, 'c') },
+      ]);
+      const result = await fetchRandomWikipediaText({ fetchImpl, random: () => 0.5 });
+      if (result.title !== 'Stub B' || result.text !== `Stub B\n\n${words(40, 'b')}\n\n${words(40, 'bb')}`) {
+        throw new Error(`Expected all of "Stub B" (80 words), got ${JSON.stringify(result.text)}`);
+      }
+      if (fetchImpl.calls !== 3) {
+        throw new Error(`Expected 3 fetches, got ${fetchImpl.calls}`);
+      }
+    },
+  },
+  {
+    name: 'sections are never cut mid-text and articles are never mixed',
+    run: async () => {
+      const bodies = [words(45, 'p'), words(70, 'q'), words(25, 'r'), words(90, 's'), words(20, 't')];
+      const article = extract(bodies[0], bodies.slice(1).map((body, i) => [`H${i + 1}`, body]));
+      for (const r of [0, 0.2, 0.4, 0.6, 0.8, 0.99]) {
+        const fetchImpl = fakeFetch([{ title: 'Mixed', extract: article }]);
+        const result = await fetchRandomWikipediaText({ fetchImpl, random: () => r });
+        const { paragraphs, bodyWords } = splitInsert(result.text);
+        const start = bodies.indexOf(paragraphs[0]);
+        const expected = bodies.slice(start, start + paragraphs.length);
+        if (start < 0 || JSON.stringify(paragraphs) !== JSON.stringify(expected)) {
+          throw new Error(`random=${r}: output is not a run of whole consecutive sections`);
+        }
+        if (bodyWords < WIKIPEDIA_MIN_WORDS) {
+          throw new Error(`random=${r}: expected at least ${WIKIPEDIA_MIN_WORDS} words, got ${bodyWords}`);
+        }
+      }
+    },
+  },
+  {
+    name: 'selectSectionsForMinimum: empty input gives [] and input is not mutated',
+    run: async () => {
+      if (selectSectionsForMinimum([], 150, () => 0).length !== 0) {
+        throw new Error('Expected [] for no sections');
+      }
+      const sections = [{ heading: null, level: 0, body: words(10, 'x') }, { heading: 'Y', level: 1, body: words(10, 'y') }];
+      const before = JSON.stringify(sections);
+      selectSectionsForMinimum(sections, 150, () => 0.99);
+      if (JSON.stringify(sections) !== before) {
+        throw new Error('Input sections were mutated');
+      }
+    },
+  },
+];
+
+/**
+ * Runs fetchRandomWikipediaText / selectSectionsForMinimum tests with a fake
+ * fetch (no network) and logs pass/fail per case plus a summary.
+ * @returns {Promise<boolean>} True if every test case passed.
+ */
+async function runFetchRandomWikipediaTextTests() {
+  console.log('\n=== RANDOM WIKIPEDIA TEXT MINIMUM-LENGTH TESTS ===\n');
+
+  let passed = 0;
+  let failed = 0;
+
+  for (const test of fetchTextTests) {
+    try {
+      await test.run();
+      console.log(`✓ PASS: ${test.name}`);
+      passed++;
+    } catch (err) {
+      console.log(`✗ FAIL: ${test.name}`);
+      console.log(`  Error: ${err.message}\n`);
+      failed++;
+    }
+  }
+
+  console.log(`\n=== SUMMARY ===`);
+  console.log(`Passed: ${passed}`);
+  console.log(`Failed: ${failed}`);
+  console.log(`Total: ${passed + failed}`);
+
+  return failed === 0;
+}
+
+export {
+  runParseSectionsTests,
+  runFilterUsableSectionsTests,
+  runPickRandomSectionTests,
+  runAppendSourceTextTests,
+  runFetchRandomWikipediaTextTests,
+};
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const parseSuccess = runParseSectionsTests();
   const filterSuccess = runFilterUsableSectionsTests();
   const pickSuccess = runPickRandomSectionTests();
   const appendSuccess = runAppendSourceTextTests();
-  process.exit(parseSuccess && filterSuccess && pickSuccess && appendSuccess ? 0 : 1);
+  const fetchTextSuccess = await runFetchRandomWikipediaTextTests();
+  process.exit(parseSuccess && filterSuccess && pickSuccess && appendSuccess && fetchTextSuccess ? 0 : 1);
 }

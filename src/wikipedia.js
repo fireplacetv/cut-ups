@@ -3,6 +3,9 @@
 // the API supports anonymous cross-origin requests via the `origin=*`
 // query param, so no backend or API key is needed.
 
+import { tokenize } from './cutup.js';
+import { WIKIPEDIA_MIN_WORDS, WIKIPEDIA_MAX_ARTICLES, WIKIPEDIA_MIN_SECTION_CHARS } from './constants.js';
+
 const WIKIPEDIA_API_BASE = 'https://en.wikipedia.org/w/api.php';
 
 // Section headings that are typically citation/link lists rather than
@@ -59,7 +62,7 @@ export function parseWikipediaSections(extractText) {
  */
 export function filterUsableSections(sections) {
   return sections.filter(section => {
-    if (section.body.length < 40) {
+    if (section.body.length < WIKIPEDIA_MIN_SECTION_CHARS) {
       return false;
     }
     if (section.heading && BOILERPLATE_HEADINGS.has(section.heading.toLowerCase())) {
@@ -80,6 +83,39 @@ export function pickRandomSection(sections, random = Math.random) {
     return null;
   }
   return sections[Math.floor(random() * sections.length)];
+}
+
+function countWords(section) {
+  return tokenize(section.body, 'word').length;
+}
+
+/**
+ * Picks a random starting section and grows a contiguous run of whole
+ * sections around it until the run has at least `minWords` words: first the
+ * sections after the start, in order, then (if the article ends first) the
+ * sections before it. Returns the run in article order; if the whole article
+ * is shorter than `minWords`, returns every section.
+ * @param {Array<{heading: string|null, level: number, body: string}>} sections
+ * @param {number} minWords
+ * @param {() => number} [random] - Injectable RNG for testing, defaults to Math.random.
+ * @returns {Array<object>} Selected sections (empty if `sections` is empty).
+ */
+export function selectSectionsForMinimum(sections, minWords, random = Math.random) {
+  if (sections.length === 0) {
+    return [];
+  }
+  let start = Math.floor(random() * sections.length);
+  let end = start + 1;
+  let words = countWords(sections[start]);
+  while (words < minWords && end < sections.length) {
+    words += countWords(sections[end]);
+    end++;
+  }
+  while (words < minWords && start > 0) {
+    start--;
+    words += countWords(sections[start]);
+  }
+  return sections.slice(start, end);
 }
 
 /**
@@ -125,35 +161,53 @@ export async function fetchRandomWikipediaArticle({ fetchImpl = fetch } = {}) {
 
 /**
  * Fetches a random Wikipedia article and returns ready-to-insert text: a
- * heading line naming the article (and section, if not the lead) followed
- * by a blank line and the section's prose. Retries a few times if an
- * article happens to have no usable sections (e.g. disambiguation pages).
+ * heading line naming the article (and the first section, if not the lead)
+ * followed by a blank line and the prose of whole, consecutive sections from
+ * that one article, with at least `minWords` words (see
+ * selectSectionsForMinimum). If an article is too short (or has no usable
+ * sections, e.g. disambiguation pages), another article is tried, up to
+ * `maxAttempts` articles; if none reaches the minimum, the longest is
+ * returned rather than throwing. Sections from different articles are never mixed.
  * @param {object} [options]
  * @param {typeof fetch} [options.fetchImpl] - Injectable fetch for testing.
  * @param {() => number} [options.random] - Injectable RNG for testing.
  * @param {number} [options.maxAttempts]
- * @returns {Promise<{title: string, pageUrl: string, heading: string|null, text: string}>}
+ * @param {number} [options.minWords]
+ * @returns {Promise<{title: string, pageUrl: string, heading: string|null, text: string, wordCount: number}>}
  */
-export async function fetchRandomWikipediaText({ fetchImpl = fetch, random = Math.random, maxAttempts = 3 } = {}) {
+export async function fetchRandomWikipediaText({
+  fetchImpl = fetch,
+  random = Math.random,
+  maxAttempts = WIKIPEDIA_MAX_ARTICLES,
+  minWords = WIKIPEDIA_MIN_WORDS,
+} = {}) {
   let lastError;
+  let longest = null;
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     try {
       const { title, pageUrl, sections } = await fetchRandomWikipediaArticle({ fetchImpl });
-      const section = pickRandomSection(sections, random);
-      if (!section) {
+      const selected = selectSectionsForMinimum(sections, minWords, random);
+      if (selected.length === 0) {
         lastError = new Error(`"${title}" had no usable text; trying another article`);
         continue;
       }
-      const label = section.heading ? `${title} — ${section.heading}` : title;
-      return {
-        title,
-        pageUrl,
-        heading: section.heading,
-        text: `${label}\n\n${section.body}`,
-      };
+      const wordCount = selected.reduce((total, section) => total + countWords(section), 0);
+      if (longest && wordCount <= longest.wordCount) {
+        continue;
+      }
+      const { heading } = selected[0];
+      const label = heading ? `${title} — ${heading}` : title;
+      const body = selected.map(section => section.body).join('\n\n');
+      longest = { title, pageUrl, heading, text: `${label}\n\n${body}`, wordCount };
+      if (wordCount >= minWords) {
+        return longest;
+      }
     } catch (error) {
       lastError = error;
     }
+  }
+  if (longest) {
+    return longest;
   }
   throw lastError || new Error('Could not fetch a random Wikipedia article');
 }
