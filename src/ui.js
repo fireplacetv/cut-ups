@@ -1,7 +1,7 @@
 import { cutUp, smartWrap, cleanWhitespace } from './cutup.js';
 import { DEFAULT_LINE_WIDTH, WIDTH_SLIDER_MIN, WIDTH_SLIDER_MAX, WIDTH_SLIDER_STEP, DEFAULT_INPUT_TEXT } from './constants.js';
 import { getSelectedMethod, setSelectedMethod, getSelectedWidth, setSelectedWidth } from './state.js';
-import { fetchRandomWikipediaText } from './wikipedia.js';
+import { fetchRandomWikipediaText, appendSourceText } from './wikipedia.js';
 import { buildExportPayload } from './export.js';
 
 /**
@@ -94,15 +94,16 @@ export function initializeUI() {
   }
 
   // Fetches a random Wikipedia article, picks a random section (lead or a
-  // heading), and replaces the input textarea with it as fresh cut-up
-  // source material. Entirely client-side via Wikipedia's public API.
+  // heading), and appends it to the input textarea so several sources can be
+  // built up and cut together. Entirely client-side via Wikipedia's public API.
   async function performInsertWikipedia() {
     wikipediaButton.disabled = true;
     wikipediaStatus.textContent = 'Loading random article…';
 
     try {
       const { text } = await fetchRandomWikipediaText();
-      inputEl.value = text;
+      inputEl.value = appendSourceText(inputEl.value, text);
+      inputEl.scrollTop = inputEl.scrollHeight;
       wikipediaStatus.textContent = '';
     } catch (error) {
       console.error('Wikipedia fetch error:', error.message);
