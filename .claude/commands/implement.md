@@ -19,8 +19,12 @@ the user picks what to work on: this command never chooses an issue itself.
    - It has the `epic` label or has sub-issues. An epic is never implemented directly: list
      its open sub-issues and ask which one to run.
    - It has the `blocked` label. Quote the latest comment explaining why.
-   - Any issue in `blockedBy` is still open. That work hasn't merged yet, even if its PR is
-     open. Name the blocking issues.
+   - Any issue it is blocked by is still open. That work hasn't merged yet, even if its PR is
+     open. A link stays after its blocker closes, so check each blocker's state, and name the
+     open ones:
+     ```bash
+     gh issue view <N> --json blockedBy --jq '[.blockedBy.nodes[] | select(.state == "OPEN") | .number]'
+     ```
    - Its body has no `### Acceptance check` section. The implementer builds to it and the
      reviewer gates on it, so suggest running `/backlog` to add one.
    - **Work is already in flight.** Check `git branch --list "claude/<N>-*"`,
