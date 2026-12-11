@@ -205,7 +205,8 @@ Feature and fix work is done by a repeatable loop of Claude Code agents:
   in CI.
 - **Run:** `/next-task` (or `/next-task B-00X`) takes the top open item.
 - **Agents:** `.claude/agents/implementer.md` implements one item on its own
-  `claude/<slug>` branch, and `.claude/agents/reviewer.md` reviews it read-only. When an item
+  `claude/<slug>` branch and runs a `/simplify` pass on its diff before committing, and
+  `.claude/agents/reviewer.md` reviews it read-only. When an item
   has manual UI checks, `.claude/agents/tester.md` runs them in a real browser and reports
   with screenshots. A tester FAIL opens the PR as a draft.
 - **Gate:** the test suites must pass. The golden-master diff must be explained by the item.

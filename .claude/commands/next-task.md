@@ -40,7 +40,7 @@ subagents cannot reliably spawn other subagents. The orchestrator never edits
      gh pr create --base main --title "<id>: <summary>" --body "<body>"   # add --draft on tester FAIL
      ```
      The body has: the backlog item verbatim (the branch deletes it from `docs/BACKLOG.md`,
-     so the PR is its record), what changed, the suite results,
+     so the PR is its record), what changed, what the simplify pass changed, the suite results,
      the golden-master comparison summary, the reviewer's notes, the tester's per-check
      results (or "not tested: <reason>" for any UI item it could not run), and ends with exactly:
      `🤖 Generated with [Claude Code](https://claude.com/claude-code)`
