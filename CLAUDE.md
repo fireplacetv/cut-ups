@@ -58,7 +58,7 @@ open tests/regression/test-ui-integration.html
 
 ### Test Framework
 
-- **Regression suite** (`tests/regression/test-regression.js`) validates data preservation: 16 PASS checks across four suites. Plus `test-wikipedia.js`. Both exit non-zero on failure.
+- **Regression suite** (`tests/regression/test-regression.js`) validates data preservation: 17 PASS checks across four suites. Plus `test-wikipedia.js`. Both exit non-zero on failure.
 - **15 UI integration tests** verify browser interactions
 - **Golden masters** capture output baseline for comparison
 - Tests are designed to catch bugs and regressions immediately
@@ -144,12 +144,23 @@ The generator writes to the current working directory, so always run it from `te
   width/input combinations, including deliberately overlong words - zero split or glued tokens
   observed.
 
-- **Quadrant method row-count mismatch** - a separate, still-open issue: when the top and bottom
-  halves end up with different numbers of lines, `quadrantCut2D()` pads the shorter side with
-  blank rows rather than preserving the extra lines from the longer side, which can still drop
-  words. The `prepareQuadrantLines()` fix above does not address this; it only fixes word-splitting
-  and word-gluing at the column cut.
-- Test framework intentionally catches the row-count mismatch bug to demonstrate value
+- **Quadrant method row-count mismatch - FIXED (B-001).** With an odd number N of composed lines,
+  `quadrantCut2D()` used to give the top half k lines and the bottom half k+1, then pad every
+  quadrant to k+1. The output had N+1 rows, a blank cell mid-block, and sometimes a fully blank
+  row. No words were dropped; the defect was the extra row and the blank space. For example,
+  `cutUp('a1 b2 c3 d4 e5 f6 g7 h8 i9 j10', 'quadrant', {lineWidth: 10})` composes 5 lines but
+  returned 6 rows. The fix: when N is odd, the last composed line is held out of the shuffle and
+  appended unchanged as the last output row. The four quadrants are built from the remaining
+  2k lines, so they all have k lines and need no padding rows. Even N is unchanged. The held-out
+  line keeps its trailing space from `prepareQuadrantLines()` and sits on its own row, so it
+  cannot glue onto anything.
+- The regression test "quadrant output has one row per composed line and no blank rows"
+  (`tests/regression/test-regression.js`) failed on the code before the fix (N+1 rows for every
+  odd N) and guards against this coming back.
+- **Still open (not B-001):** a single word of length `>= halfWidth` becomes a composed line with a
+  blank left half. When two of these blank halves are shuffled into the same row, that row is
+  fully blank. This only happens at narrow widths where such words exist (for example 15 or less
+  with words of 7 or more characters). No words are lost.
 
 ### High-Priority Refactoring
 
