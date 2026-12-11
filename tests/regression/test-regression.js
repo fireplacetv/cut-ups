@@ -1,4 +1,4 @@
-import { cutUp, tokenize, cleanWhitespace, reassemble } from '../../src/cutup.js';
+import { cutUp, tokenize, smartWrap, reassemble } from '../../src/cutup.js';
 import { buildExportFilename, buildExportPayload } from '../../src/export.js';
 import { createHistory, record, undo, redo } from '../../src/history.js';
 import { HISTORY_LIMIT } from '../../src/constants.js';
@@ -136,11 +136,11 @@ function runRegressionTests() {
   return failed === 0;
 }
 
-// Cases for cleanWhitespace(), exercised separately from the cutUp() suite
-// above since it isn't a cut-up method. Each case supplies a custom
+// Cases for smartWrap() (the "Wrap Text" tool), exercised separately from the
+// cutUp() suite above since it isn't a cut-up method. Each case supplies a custom
 // `check(result)` that throws on failure, mirroring the invariant checks
 // used for cutUp() cases.
-const cleanWhitespaceTestCases = [
+const smartWrapTestCases = [
   {
     name: 'collapses wide gaps between words',
     input: 'The     quick   brown      fox',
@@ -194,23 +194,65 @@ const cleanWhitespaceTestCases = [
       }
     },
   },
+  {
+    name: 'drops a paragraph made only of spaces',
+    input: 'a\n\n   \n\nb',
+    width: 80,
+    check: result => {
+      if (result !== 'a\n\nb') {
+        throw new Error(`Expected "a\\n\\nb", got: ${JSON.stringify(result)}`);
+      }
+    },
+  },
+  {
+    name: 'trims leading and trailing blank lines',
+    input: '\n\n \t\n\nalpha beta\n\ngamma\n\n\t \n\n\n',
+    width: 80,
+    check: result => {
+      if (result !== 'alpha beta\n\ngamma') {
+        throw new Error(`Expected "alpha beta\\n\\ngamma", got: ${JSON.stringify(result)}`);
+      }
+    },
+  },
+  {
+    // Quadrant pads with spaces, so its output is the main thing Wrap Text tidies.
+    name: 'wrapped quadrant output at width 40 has no whitespace-only line and keeps every word',
+    input: (() => {
+      const quadrantInput = 'The quick brown fox jumps over the lazy dog. A journey of a thousand miles ' +
+        'begins with a single step.\n\nTo be or not to be, that is the question. All that glitters is not gold.';
+      return cutUp(quadrantInput, 'quadrant', { lineWidth: 40 });
+    })(),
+    width: 40,
+    check: (result, input) => {
+      const blankLine = result.split('\n').find(line => line.length > 0 && line.trim() === '');
+      if (blankLine !== undefined) {
+        throw new Error(`Found a whitespace-only line in: ${JSON.stringify(result)}`);
+      }
+      if (/\n\s*\n\s*\n/.test(result)) {
+        throw new Error(`Found two blank lines in a row in: ${JSON.stringify(result)}`);
+      }
+      if (countWords(result) !== countWords(input)) {
+        throw new Error(`Word count mismatch: expected ${countWords(input)}, got ${countWords(result)}`);
+      }
+    },
+  },
 ];
 
 /**
- * Runs all cleanWhitespaceTestCases against cleanWhitespace() and logs
+ * Runs all smartWrapTestCases against smartWrap() and logs
  * pass/fail per case plus a summary.
  * @returns {boolean} True if every test case passed.
  */
-function runCleanWhitespaceTests() {
-  console.log('\n=== CLEAN WHITESPACE TESTS ===\n');
+function runSmartWrapTests() {
+  console.log('\n=== WRAP TEXT TESTS ===\n');
 
   let passed = 0;
   let failed = 0;
 
-  cleanWhitespaceTestCases.forEach(test => {
+  smartWrapTestCases.forEach(test => {
     try {
-      const result = cleanWhitespace(test.input, test.width);
-      test.check(result);
+      const result = smartWrap(test.input, test.width);
+      test.check(result, test.input);
       console.log(`✓ PASS: ${test.name}`);
       passed++;
     } catch (err) {
@@ -836,8 +878,7 @@ const styleTestCases = [
       const expected = {
         Technique: ['data-method="quadrant"', 'data-method="fold-in"', 'data-method="line-shuffle"',
           'data-method="sentence-shuffle"', 'data-method="word-scramble"'],
-        Format: ['id="widthSlider"', 'id="wrapButton"', 'id="cleanWhitespaceButton"', 'id="undoButton"',
-          'id="redoButton"'],
+        Format: ['id="widthSlider"', 'id="wrapButton"', 'id="undoButton"', 'id="redoButton"'],
         'Source &amp; export': ['id="wikipediaButton"', 'id="downloadButton"'],
       };
       // Each group runs from its opening tag to the next group or the end of the panel.
@@ -907,7 +948,7 @@ function runStyleTests() {
 
 export {
   runRegressionTests,
-  runCleanWhitespaceTests,
+  runSmartWrapTests,
   runReassembleTests,
   runQuadrantWordIntegrityTests,
   runExportTests,
@@ -920,7 +961,7 @@ export {
 // test-regression.js`), not when imported by another test module.
 if (import.meta.url === `file://${process.argv[1]}`) {
   const regressionSuccess = runRegressionTests();
-  const cleanWhitespaceSuccess = runCleanWhitespaceTests();
+  const smartWrapSuccess = runSmartWrapTests();
   const reassembleSuccess = runReassembleTests();
   const quadrantWordIntegritySuccess = runQuadrantWordIntegrityTests();
   const exportSuccess = runExportTests();
@@ -928,7 +969,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const helpDialogSuccess = runHelpDialogTests();
   const styleSuccess = runStyleTests();
   process.exit(
-    regressionSuccess && cleanWhitespaceSuccess && reassembleSuccess && quadrantWordIntegritySuccess &&
+    regressionSuccess && smartWrapSuccess && reassembleSuccess && quadrantWordIntegritySuccess &&
       exportSuccess && historySuccess && helpDialogSuccess && styleSuccess
       ? 0
       : 1
