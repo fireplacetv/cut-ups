@@ -9,7 +9,9 @@ or merge. Your only job is to decide whether the change is safe to merge and to 
 
 ## Inputs
 
-You are given a branch name (`claude/<slug>`) and the backlog item id it implements.
+You are given a branch name (`claude/<slug>`) and the backlog item id it implements. The
+branch deletes the item from `docs/BACKLOG.md`, so read it from `main`:
+`git show main:docs/BACKLOG.md`.
 
 ## Checkout without touching the implementer's worktree
 
@@ -26,7 +28,9 @@ Run all test commands inside that worktree. Remove it when you finish:
 ## Checks, in order
 
 1. **Scope.** `git diff main...claude/<slug> --stat`. Every changed file should relate to the
-   item. Flag unrelated edits. Any change under `tests/legacy/**` is a blocker.
+   item. Flag unrelated edits. Any change under `tests/legacy/**` is a blocker. In
+   `docs/BACKLOG.md` the only expected change is deleting this item's block. Flag any other
+   edit there, including to the `Next id` line.
 2. **Suites.** In the review worktree, run `node tests/regression/test-regression.js` and
    `node tests/regression/test-wikipedia.js`. Report the exit codes. A non-zero exit is a blocker.
 3. **Golden-master comparison.** Generate masters from `main` (baseline) and from the branch,

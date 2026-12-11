@@ -53,8 +53,10 @@ node tests/regression/compare-golden-masters.js <baseline.json> tests/regression
 7. **Record UI-only changes.** If the item changes anything only verifiable in a browser, put
    "needs manual UI check: <what to look at>" in your report. The Node suites do not cover
    `tests/regression/test-ui-integration.html`.
-8. **Update the backlog status.** In `docs/BACKLOG.md`, change this item's status to `review`
-   (edit only this item's lines).
+8. **Remove the item from the backlog.** In `docs/BACKLOG.md`, delete this item's whole block
+   (from its `###` heading to the next item). Touch nothing else in the file, including the
+   `Next id` line. Merging the PR is what takes the item off the queue. Copy the item's text,
+   verbatim, into your report so the PR body can carry it.
 9. **Commit locally.** Use a focused message ending with exactly:
    ```
    Co-Authored-By: Claude Haiku 5.5 <noreply@anthropic.com>
