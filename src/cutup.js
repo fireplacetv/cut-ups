@@ -147,11 +147,14 @@ function prepareQuadrantLines(text, lineWidth) {
  * plain smartWrap()+split('\n'), so the column cut at midCol lands on a word
  * boundary instead of splitting a word (see prepareQuadrantLines() for how).
  *
- * KNOWN ISSUE (tracked, intentionally left as-is per CLAUDE.md): when a
- * quadrant has fewer lines than its counterpart, the missing rows are
- * padded rather than preserved, which loses words. The regression suite
- * exercises this to demonstrate the bug rather than to hide it — do not
- * "fix" it here without updating the tests and CLAUDE.md.
+ * With an odd number of lines, the last line is held out of the shuffle and
+ * appended unchanged as the last row (B-001). Splitting all N lines would
+ * give the bottom half one more line than the top; every quadrant would
+ * then be padded to that length, producing N + 1 rows with a blank cell
+ * mid-block and sometimes a fully blank row. Holding the line out keeps all
+ * four quadrants the same height, so the output has exactly N rows. The
+ * held-out line keeps prepareQuadrantLines()'s trailing space, and it is
+ * its own row, so it cannot glue onto a neighbor.
  *
  * @param {string[]} lines - Text split into lines (see prepareQuadrantLines()).
  * @param {number} lineWidth - Character width used to find the column midpoint.
@@ -160,9 +163,12 @@ function prepareQuadrantLines(text, lineWidth) {
 function quadrantCut2D(lines, lineWidth) {
   if (lines.length < 2) return lines;
 
-  const midRow = Math.floor(lines.length / 2);
-  const topLines = lines.slice(0, midRow);
-  const bottomLines = lines.slice(midRow);
+  const heldOut = lines.length % 2 === 1 ? lines[lines.length - 1] : null;
+  const gridLines = heldOut === null ? lines : lines.slice(0, -1);
+
+  const midRow = Math.floor(gridLines.length / 2);
+  const topLines = gridLines.slice(0, midRow);
+  const bottomLines = gridLines.slice(midRow);
 
   const topLeft = [];
   const topRight = [];
@@ -200,6 +206,8 @@ function quadrantCut2D(lines, lineWidth) {
     row += (shuffled[3][i] || '').padEnd(midCol);
     result.push(row);
   }
+
+  if (heldOut !== null) result.push(heldOut);
 
   return result;
 }
