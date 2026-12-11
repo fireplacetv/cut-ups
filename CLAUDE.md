@@ -198,9 +198,11 @@ This tool explores creative writing techniques developed by William S. Burroughs
 Feature and fix work is done by a repeatable loop of Claude Code agents:
 
 - **Backlog:** `docs/BACKLOG.md`. Each item has an id, status and acceptance check.
-- **Intake:** `/backlog <changes in plain words>` adds, moves, blocks, unblocks, edits or drops
-  items and opens one PR for the user to merge. `/backlog` with no arguments reviews the
-  backlog and proposes changes. `tests/check-backlog.js` checks the format in CI.
+- **Intake:** `/backlog <idea or changes in plain words>` shapes items with the user in
+  conversation and opens one PR for them to merge once they say to file it. It splits big
+  features into sub-items linked by `Depends on:` and a `docs/plans/<slug>.md` plan doc.
+  `/backlog` with no arguments reviews the backlog. `tests/check-backlog.js` checks the format
+  in CI.
 - **Run:** `/next-task` (or `/next-task B-00X`) takes the top open item.
 - **Agents:** `.claude/agents/implementer.md` implements one item on its own
   `claude/<slug>` branch, and `.claude/agents/reviewer.md` reviews it read-only. When an item

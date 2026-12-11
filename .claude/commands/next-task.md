@@ -10,14 +10,18 @@ subagents cannot reliably spawn other subagents. The orchestrator never edits
 ## Steps
 
 1. **Pick the item.**
-   - If `$ARGUMENTS` names an id, use it. Stop if the item is not `open`.
+   - If `$ARGUMENTS` names an id, use it. Stop if the item is not `open`, or if any id in
+     its `Depends on:` line is still in `docs/BACKLOG.md`.
    - Otherwise take the first item in `docs/BACKLOG.md` with status `open`, in file order.
+   - **Skip any item whose dependencies aren't merged.** If an id in its `Depends on:` line
+     is still in `docs/BACKLOG.md` on `main`, that work hasn't merged yet, even if its PR is
+     open. An id that isn't listed has shipped or was dropped, so it doesn't block anything.
    - **Skip any item that already has a branch.** Check `git branch --list "claude/<id>*"`
      and `git branch -r --list "origin/claude/<id>*"`, and `gh pr list --search "<id>"`.
      A branch means the item is in progress or failed review and needs a human look.
    - If nothing is left, say so and stop.
 2. **Implement.** Launch the `implementer` subagent with the Agent tool, using
-   `isolation: "worktree"`. Pass the item id. It commits locally on `claude/<slug>` and does
+   `isolation: "worktree"`. Pass the item id, and its plan doc path if it has a `Plan:` line. It commits locally on `claude/<slug>` and does
    not push.
 3. **Review.** When the implementer reports back, launch the `reviewer` subagent with the
    branch name and item id. The reviewer works in a detached worktree and does not modify the branch.

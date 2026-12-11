@@ -2,14 +2,21 @@
 
 The queue the agent factory works from (see `.claude/commands/next-task.md`).
 
-**To change it, run `/backlog`** (see `.claude/commands/backlog.md`): add, move, block,
-unblock, edit or drop items in plain words, and it opens one PR for you to merge. Hand edits
+**To change it, run `/backlog`** (see `.claude/commands/backlog.md`). Describe an idea or a
+change in plain words. It shapes the item with you in conversation, splits big features into
+sub-items with a plan doc, and opens one PR for you to merge once you say to file it. Hand edits
 are fine too. Either way, `node tests/check-backlog.js` (part of `./tests/run-tests.sh` and CI)
 checks the format below.
 
 Each item is a `### B-NNN · Title` heading followed by `- **Status:**`, `- **Where:**`, an
 optional `- **Problem:**`, and an `- **Acceptance check:**`. The acceptance check is what the
 implementer builds to and the reviewer gates on, so it must be testable.
+
+Two optional lines tie sub-items of a bigger feature together:
+- `- **Depends on:** B-NNN, ...` lists items that must merge first. `/next-task` skips an item
+  while any of them is still listed here. A dependency still listed must sit above the item.
+- `- **Plan:** docs/plans/<slug>.md` points to the feature's design doc. The PR for the
+  last item that points to a plan deletes the plan.
 
 Statuses: `open` · `blocked`. A blocked item also carries a `- **Blocked:**` line saying why
 and what unblocks it.

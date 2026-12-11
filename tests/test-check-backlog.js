@@ -50,11 +50,49 @@ const testCases = [
     text: backlog('B-002', '### B1 - Title\n' + OPEN),
     expect: ['is not "### B-NNN · Title"'],
   },
+  {
+    name: 'dependency listed above is fine',
+    text: backlog('B-003', item('B-001', OPEN), item('B-002', OPEN + '\n- **Depends on:** B-001')),
+    expect: [],
+  },
+  {
+    name: 'dependency no longer listed (shipped) is fine',
+    text: backlog('B-003', item('B-002', OPEN + '\n- **Depends on:** B-001')),
+    expect: [],
+  },
+  {
+    name: 'dependency listed below',
+    text: backlog('B-003', item('B-002', OPEN + '\n- **Depends on:** B-001'), item('B-001', OPEN)),
+    expect: ['B-002 depends on B-001, which is listed below it'],
+  },
+  {
+    name: 'dependency on itself, unassigned id, or not an id',
+    text: backlog('B-002', item('B-001', OPEN + '\n- **Depends on:** B-001, B-007, export')),
+    expect: ['depends on itself', 'B-007, which has not been assigned', '"export", which is not an id'],
+  },
+  {
+    name: 'plan that exists and is referenced is fine',
+    text: backlog('B-002', item('B-001', OPEN + '\n- **Plan:** `docs/plans/undo.md`')),
+    options: { fileExists: () => true, planFiles: ['docs/plans/undo.md'] },
+    expect: [],
+  },
+  {
+    name: 'plan that does not exist, or has a bad path',
+    text: backlog('B-003', item('B-001', OPEN + '\n- **Plan:** docs/plans/undo.md'), item('B-002', OPEN + '\n- **Plan:** notes/undo.txt')),
+    options: { fileExists: () => false, planFiles: [] },
+    expect: ['plan docs/plans/undo.md does not exist', 'plan "notes/undo.txt" is not a docs/plans'],
+  },
+  {
+    name: 'plan file no item references',
+    text: backlog('B-002', item('B-001', OPEN)),
+    options: { fileExists: () => true, planFiles: ['docs/plans/old.md'] },
+    expect: ['docs/plans/old.md is not referenced'],
+  },
 ];
 
 let failed = 0;
-for (const { name, text, expect } of testCases) {
-  const problems = checkBacklog(text);
+for (const { name, text, options, expect } of testCases) {
+  const problems = checkBacklog(text, options);
   const ok = expect.length === 0
     ? problems.length === 0
     : problems.length === expect.length && expect.every((fragment) => problems.some((p) => p.includes(fragment)));

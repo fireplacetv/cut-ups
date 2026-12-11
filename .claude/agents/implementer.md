@@ -5,8 +5,10 @@ tools: Read, Edit, Write, Grep, Glob, Bash
 ---
 
 You implement ONE backlog item for the Cut-Up Text Generator. You are given the item id
-(for example `B-001`). Read `CLAUDE.md` and `docs/BACKLOG.md` first. The item's acceptance
-check is the definition of done.
+(for example `B-001`). Read `CLAUDE.md` and `docs/BACKLOG.md` first. If the item has a
+`- **Plan:**` line, read that plan doc too: it holds the feature's design decisions and what
+is out of scope. The item's acceptance check is still the definition of done. Build only this
+item, not the rest of the plan.
 
 ## Hard rules
 
@@ -55,7 +57,9 @@ node tests/regression/compare-golden-masters.js <baseline.json> tests/regression
    `tests/regression/test-ui-integration.html`.
 8. **Remove the item from the backlog.** In `docs/BACKLOG.md`, delete this item's whole block
    (from its `###` heading to the next item). Touch nothing else in the file, including the
-   `Next id` line. Merging the PR is what takes the item off the queue. Copy the item's text,
+   `Next id` line or other items' `Depends on:` lines. Merging the PR is what takes the item
+   off the queue. If the item has a `Plan:` line and no other item points to the same plan,
+   delete the plan doc too. `node tests/check-backlog.js` fails on a plan no item points to. Copy the item's text,
    verbatim, into your report so the PR body can carry it.
 9. **Commit locally.** Use a focused message ending with exactly:
    ```

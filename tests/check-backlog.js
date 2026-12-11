@@ -2,7 +2,7 @@
 // rely on it. Run from anywhere: node tests/check-backlog.js [path/to/BACKLOG.md]
 // Exits non-zero and lists every problem if the file is malformed.
 
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -10,9 +10,13 @@ export const STATUSES = ['open', 'blocked'];
 
 const NEXT_ID = /^\*\*Next id: B-(\d{3,})\.\*\*/;
 const ITEM_HEADING = /^### (B-(\d{3,})) · \S/;
+const ITEM_ID = /^B-\d{3,}$/;
+const PLAN_PATH = /^docs\/plans\/[a-z0-9-]+\.md$/;
 
 // Returns a list of problems; an empty list means the backlog is well formed.
-export function checkBacklog(text) {
+// fileExists(path) and planFiles (repo-relative paths of docs/plans/*.md) are optional, so the
+// pure format rules can be tested without a filesystem.
+export function checkBacklog(text, { fileExists, planFiles } = {}) {
   const lines = text.split('\n');
   const problems = [];
 
@@ -46,7 +50,9 @@ export function checkBacklog(text) {
   }
 
   const seen = new Map();
-  for (const item of items) {
+  const position = new Map(items.map((item, index) => [item.id, index]));
+  const referencedPlans = new Set();
+  for (const [index, item] of items.entries()) {
     if (seen.has(item.id)) {
       problems.push(`${item.id} is used twice (lines ${seen.get(item.id)} and ${item.line})`);
     }
@@ -72,6 +78,41 @@ export function checkBacklog(text) {
     if (status && status[1].trim() === 'blocked' && !/^- \*\*Blocked:\*\* \S/m.test(body)) {
       problems.push(`${item.id} is blocked but has no "- **Blocked:**" line saying why`);
     }
+
+    // A dependency that is no longer listed has shipped (or was dropped), so it is satisfied.
+    // One still listed must sit above, so file order never asks for work before its base.
+    const dependsOn = body.match(/^- \*\*Depends on:\*\* (.+)$/m);
+    if (dependsOn) {
+      for (const dep of dependsOn[1].split(',').map((d) => d.trim())) {
+        if (!ITEM_ID.test(dep)) {
+          problems.push(`${item.id} depends on "${dep}", which is not an id like B-012`);
+        } else if (dep === item.id) {
+          problems.push(`${item.id} depends on itself`);
+        } else if (nextId !== null && Number(dep.slice(2)) >= nextId) {
+          problems.push(`${item.id} depends on ${dep}, which has not been assigned yet`);
+        } else if (position.has(dep) && position.get(dep) > index) {
+          problems.push(`${item.id} depends on ${dep}, which is listed below it; move ${dep} up`);
+        }
+      }
+    }
+
+    const plan = body.match(/^- \*\*Plan:\*\* `?([^`\s]+)`?\s*$/m);
+    if (plan) {
+      const planPath = plan[1];
+      referencedPlans.add(planPath);
+      if (!PLAN_PATH.test(planPath)) {
+        problems.push(`${item.id} plan "${planPath}" is not a docs/plans/<slug>.md path`);
+      } else if (fileExists && !fileExists(planPath)) {
+        problems.push(`${item.id} plan ${planPath} does not exist`);
+      }
+    }
+  }
+
+  // A plan no item points to is left over from a shipped feature: the last item's PR deletes it.
+  for (const planPath of planFiles ?? []) {
+    if (!referencedPlans.has(planPath)) {
+      problems.push(`${planPath} is not referenced by any item's "- **Plan:**" line; delete it`);
+    }
   }
 
   return problems;
@@ -81,7 +122,15 @@ const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(imp
 if (isMain) {
   const here = dirname(fileURLToPath(import.meta.url));
   const path = process.argv[2] ?? join(here, '..', 'docs', 'BACKLOG.md');
-  const problems = checkBacklog(readFileSync(path, 'utf8'));
+  const repoRoot = join(dirname(path), '..');
+  const plansDir = join(repoRoot, 'docs', 'plans');
+  const planFiles = existsSync(plansDir)
+    ? readdirSync(plansDir).filter((f) => f.endsWith('.md')).map((f) => `docs/plans/${f}`)
+    : [];
+  const problems = checkBacklog(readFileSync(path, 'utf8'), {
+    fileExists: (relativePath) => existsSync(join(repoRoot, relativePath)),
+    planFiles,
+  });
   if (problems.length > 0) {
     console.error(`❌ ${path} has ${problems.length} problem(s):`);
     for (const problem of problems) console.error(`   - ${problem}`);
