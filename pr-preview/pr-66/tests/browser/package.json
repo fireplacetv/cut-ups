@@ -1,0 +1,12 @@
+{
+  "name": "cut-ups-browser-tests",
+  "private": true,
+  "type": "module",
+  "description": "Pins the browser test runner. The app itself has no dependencies or build step.",
+  "scripts": {
+    "test": "node test-browser.js"
+  },
+  "devDependencies": {
+    "playwright": "1.66.0"
+  }
+}

@@ -1,0 +1,222 @@
+# Claude Code Configuration
+
+Configuration and guidelines for Claude Code assistance in this project.
+
+## Project Overview
+
+**Cut-Up Text Generator** - A web-based tool for applying algorithmic text transformation techniques inspired by Burroughs & Gysin.
+
+- **Type:** Web Application (Vanilla JavaScript)
+- **Purpose:** Educational/experimental text manipulation
+- **Audience:** Writers, artists, students exploring algorithmic creativity
+- **Status:** Under active development with comprehensive testing
+
+## Code Style & Conventions
+
+### File Organization
+- **Application code:** `src/` directory only
+- **Tests:** `tests/` directory (regression tests in `regression/`, legacy tests in `legacy/`)
+- **Documentation:** `docs/` directory and root `.md` files
+
+### JavaScript Conventions
+
+#### Pure Functions (src/cutup.js)
+- All text transformation functions are pure (no side effects)
+- Accept text and options, return transformed text
+- Named clearly: `tokenize()`, `shuffle()`, `foldIn()`, `cutUp()`
+
+#### DOM Interaction (src/ui.js)
+- `index.html` (repo root) is the entry point and only imports `initializeUI()` from `src/ui.js`
+- UI event handlers and DOM manipulation live in `src/ui.js`
+- Selected method and width are held in `src/state.js`
+- Functions update the `#input` textarea with results
+
+#### Naming
+- Methods: camelCase for functions, kebab-case for data attributes
+- Variables: `selectedMethod`, `selectedWidth`, `textData`
+- Constants: UPPERCASE (to be standardized via constants file)
+
+### Comments
+- Only for non-obvious logic or workarounds
+- Document WHY, not WHAT (good names explain the what)
+- Link to related issues/commits if relevant
+
+## Testing
+
+### Running Tests
+
+```bash
+# Once per checkout or worktree: the browser test runner (node_modules is gitignored)
+npm ci --prefix tests/browser && tests/browser/node_modules/.bin/playwright install chromium-headless-shell
+
+# Everything: regression, Wikipedia and browser suites (what CI runs)
+./tests/run-tests.sh
+
+# One suite at a time
+node tests/regression/test-regression.js
+node tests/browser/test-browser.js
+```
+
+### Test Framework
+
+- **`tests/regression/`** (Node): pure functions in `src/` and the data-preservation
+  invariants below, plus golden masters for refactors. `test-regression.js` and
+  `test-wikipedia.js` exit non-zero on failure.
+- **`tests/browser/test-browser.js`** (Playwright, headless Chromium): the real page. Layout at
+  375-1600px (no sideways scrolling, a one-line status), controls, Undo/Redo, Copy, Help, and
+  `test-ui-integration.html`. Anything on the page a script can answer yes or no is tested
+  here, not by regex over `index.html`, `style.css` or `ui.js` source text.
+- Every bug found, by a person or an agent, becomes a test here once, so no later run has to
+  find it again.
+- Run `./tests/run-tests.sh` for current counts; they aren't recorded here because they
+  change with every PR.
+
+### Key Invariants (Always True)
+
+These properties must hold across ALL methods:
+- ✓ Word count preserved (shuffle methods)
+- ✓ Line count preserved (line-based methods)
+- ✓ Sentence count preserved (sentence methods)
+- ✓ Empty input returns empty output
+- ✓ Single token returns unchanged
+- ✓ No mutation of original input
+
+Violation of these = bug.
+
+## Refactoring Guidelines
+
+### Safe Refactoring Pattern
+
+1. **Before:** `(cd tests/regression && node generate-golden-masters.js) && cp tests/regression/golden-masters.json tests/regression/golden-masters.json.baseline`
+2. **Change:** Extract/consolidate/reorganize code
+3. **Test:** `./tests/run-tests.sh`
+4. **Compare:** `node tests/regression/compare-golden-masters.js tests/regression/golden-masters.json.baseline tests/regression/golden-masters.json`
+   (Use the comparison script, not `diff`: shuffle methods are random, so exact strings differ between runs. The script checks input keys, input text, word counts, and exact output for fold-in.)
+
+The generator writes to the current working directory, so always run it from `tests/regression`.
+
+### Quadrant method
+
+`prepareQuadrantLines()` and `quadrantCut2D()` in `src/cutup.js` have doc comments explaining
+their non-obvious choices: the reserved separator column, the trailing space on every composed
+line, and holding out the last line when the count is odd. Read them before changing either
+function. They fixed mid-word splits, glued words and an extra output row (PRs #21 and #28),
+and `test-regression.js` guards each fix.
+
+- **By design:** quadrant output keeps its padding spaces and ragged gaps. There is no
+  automatic whitespace cleanup; "Wrap Text" (`smartWrap()`) tidies it on request.
+- **Still open:** a single word of length `>= halfWidth` becomes a composed line with a blank
+  left half. When two of these blank halves are shuffled into the same row, that row is fully
+  blank. This only happens at narrow widths where such words exist (for example 15 or less
+  with words of 7 or more characters). No words are lost.
+
+Planned work, large or small, lives in the open GitHub issues, not in this file.
+
+## Project Context
+
+### Origin & Purpose
+
+This tool explores creative writing techniques developed by William S. Burroughs and Brion Gysin. The cut-up method is both a literary technique and a conceptual framework for thinking about rearrangement and emergence.
+
+### Current Development
+
+- **Branch:** `main` is the development branch. Feature work goes on `claude/<slug>` branches and merges by PR.
+- **Testing:** `./tests/run-tests.sh` (Node and browser suites) runs in CI on every PR
+  (`.github/workflows/tests.yml`). `main` has no branch protection, so a red check doesn't
+  stop a merge: look at it before merging.
+- **Deploy:** `main` is published to the root of the `gh-pages` branch (`.github/workflows/pages.yml`), which GitHub Pages serves. Each PR from this repo gets a preview at `<pages-url>/pr-preview/pr-<N>/` (`.github/workflows/pr-preview.yml`), linked in a PR comment and removed when the PR closes.
+- **Next:** whichever open GitHub issue the user picks (see Agent Workflow).
+
+## Agent Workflow
+
+Feature and fix work is done by a repeatable loop of Claude Code agents:
+
+- **Backlog:** the open GitHub issues. Each issue has `### Where`, `### Problem`,
+  `### Acceptance check` and `### Changes behavior?` sections
+  (`.github/ISSUE_TEMPLATE/backlog-item.yml`). Labels:
+  `needs-ui-check`, `blocked`, `epic`. Big features are an `epic` issue whose body is the plan,
+  with sub-issues, and "blocked by" links say what must merge first. Ids are issue numbers;
+  older items and PRs refer to `B-NNN` ids, and each migrated issue says which one it was.
+- **Priority:** the user's call, made outside the repo (for example on a project board). No
+  command picks the next item.
+- **Intake:** `/backlog <idea or changes in plain words>` shapes issues with the user in
+  conversation and files them only once they say to. It splits big features into an epic with
+  sub-issues. `/backlog` with no arguments reviews the open issues.
+- **Run:** `/implement <N>` implements issue `#N`. It refuses closed, `blocked` or `epic`
+  issues, issues still blocked by an open issue, and issues already in flight.
+- **Agents:** `.claude/agents/implementer.md` implements one issue on its own
+  `claude/<N>-<slug>` branch, writing the test for the acceptance check first.
+  `.claude/agents/reviewer.md` reviews it read-only. Only issues labeled `needs-ui-check`
+  (judgment calls no script can make, such as how a restyle looks) go to
+  `.claude/agents/tester.md`. A tester FAIL opens the PR as a draft.
+- **Gate:** for a behavior change, a test must cover the acceptance check, fail on `main` and
+  pass on the branch. For a refactor, no test is removed or weakened. In both cases the suites
+  pass and any golden-master diff is explained by the issue. The PR preview is the final look
+  before merging.
+- **Outside the loop:** docs, infrastructure and one-off fixes are fine in an ordinary
+  session on a `claude/<slug>` branch.
+- **Merge:** agents never merge and never push to `main`. The PR body says `Closes #N`, so the
+  issue closes when the user merges the PR. The closed issue and its merged PR are the record.
+- **Check-ins and PR watch:** `/implement` posts a status line every 2 minutes while an agent
+  runs (`.claude/scripts/heartbeat.sh`). After the PR opens it watches it
+  (`.claude/scripts/watch-pr.sh`) and reports failed checks, conflicts and comments. It fixes
+  nothing until the user asks. On merge it syncs `main` and removes the issue's worktrees and
+  local branch.
+
+### Team
+
+- **Primary Dev:** Derrick Low
+- **GitHub:** `@fireplacetv`
+
+## Claude Guidelines
+
+### When Reviewing Code
+
+- Prioritize data preservation over elegance
+- Test assumptions with regression tests
+- Check for unintended side effects
+- Verify all methods still pass invariant checks
+
+### When Suggesting Changes
+
+- Provide diff-friendly changes (small, focused edits)
+- Suggest test cases for new features
+- Consider LLM-readability: clear names, no implicit state
+- Explain WHY a change is better, not just that it works
+
+### When Stuck
+
+- Run regression tests to see what broke
+- Compare current output with `golden-masters.json.baseline`
+- Check test error messages for clues
+- Verify assumptions with actual test runs
+
+## Useful Commands
+
+```bash
+# Before refactoring: baseline the golden masters (the generator writes to its cwd)
+(cd tests/regression && node generate-golden-masters.js)
+cp tests/regression/golden-masters.json tests/regression/golden-masters.json.baseline
+
+# Before a PR: all suites, then the golden-master comparison
+./tests/run-tests.sh
+node tests/regression/compare-golden-masters.js tests/regression/golden-masters.json.baseline tests/regression/golden-masters.json
+
+# Look at the app locally
+python3 -m http.server 8000   # then open http://localhost:8000
+```
+
+## Files NOT to Touch Without Discussion
+
+- `tests/legacy/test.js` - Original tests (historical reference only)
+- `tests/legacy/test-simple.html` - Original UI test (historical reference)
+
+These are kept for reference and should not be modified or relied upon for validation.
+
+## Questions or Clarifications?
+
+When in doubt:
+1. Check `README.md` for project overview
+2. Read `tests/TESTING.md` for testing approach
+3. Run `./tests/run-tests.sh` to validate assumptions
+4. Look at recent commits for context on recent changes
