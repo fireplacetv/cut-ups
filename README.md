@@ -61,8 +61,9 @@ src/
 ├── constants.js    Shared constants
 └── style.css
 tests/
-├── run-tests.sh    Runs every Node suite
-├── regression/     Regression, Wikipedia and browser UI tests, golden masters
+├── run-tests.sh    Runs every suite (what CI runs)
+├── regression/     Regression and Wikipedia tests, golden masters
+├── browser/        Tests of the real page in headless Chromium (Playwright)
 ├── legacy/         Original tests, kept for reference only
 └── TESTING.md      Testing guide
 ```
@@ -70,12 +71,16 @@ tests/
 ## Testing
 
 ```bash
-./tests/run-tests.sh                        # all Node suites
+# Once: install the browser test runner (the app itself has no dependencies)
+npm ci --prefix tests/browser && tests/browser/node_modules/.bin/playwright install chromium-headless-shell
+
+./tests/run-tests.sh                        # all suites
 node tests/regression/test-regression.js    # regression suite only
+node tests/browser/test-browser.js          # browser suite only
 ```
 
-The browser UI tests are at `http://localhost:8000/tests/regression/test-ui-integration.html`
-while the local server is running. The Node suites run in CI on every pull request. See
+The browser suite loads the page at several widths and checks layout, controls, Undo/Redo,
+Copy and Help. All suites run in CI on every pull request. See
 [`tests/TESTING.md`](tests/TESTING.md) for golden masters and the refactoring workflow.
 
 The tests check these rules for every technique:

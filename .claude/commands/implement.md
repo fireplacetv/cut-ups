@@ -42,11 +42,13 @@ the user picks what to work on: this command never chooses an issue itself.
 3. **Review.** When the implementer reports back, stop its heartbeat and launch the `reviewer`
    subagent with the branch name and issue number. The reviewer works in a detached worktree,
    `.claude/worktrees/review-<slug>`, and does not modify the branch. Start its heartbeat.
-4. **Browser test (only if needed).** If the issue has the `needs-ui-check` label, or the
-   implementer or reviewer listed "needs manual UI check" items, launch the `tester` subagent
-   with the branch, issue number, and those checks. Its result goes into the PR body. A tester
-   `FAIL` does not block the PR, but it makes the PR a draft (see below). Otherwise skip this
-   step. Its worktree is `.claude/worktrees/test-<slug>`. Start its heartbeat.
+4. **Judgment-call test (only if labeled).** Only if the issue has the `needs-ui-check` label,
+   launch the `tester` subagent with the branch, issue number, and the implementer's "needs
+   manual UI check" items. Everything a script can check runs in CI (`tests/browser/`), and
+   the PR's preview site lets the user look, so most issues skip this step. If the implementer
+   or reviewer listed manual items on an unlabeled issue, put them in the PR body for the user
+   instead of running the tester. A tester `FAIL` makes the PR a draft (see below). Its
+   worktree is `.claude/worktrees/test-<slug>`. Start its heartbeat.
 5. **Decide.**
    - `PASS` or `PASS WITH NOTES`: push and open the PR from here. Use `--draft` if the tester
      returned `FAIL`.
@@ -55,9 +57,15 @@ the user picks what to work on: this command never chooses an issue itself.
      gh pr create --base main --title "#<N>: <summary>" --body "<body>"   # add --draft on tester FAIL
      ```
      The body starts with `Closes #<N>` on its own line, so merging the PR closes the issue.
-     Then: what changed, what the simplify pass changed, the suite results, the golden-master
-     comparison summary, the reviewer's notes, the tester's per-check results (or
-     "not tested: <reason>" for any UI item it could not run). It ends with exactly:
+     Keep it short; the preview site is what gets looked at. Then:
+     - **What changed:** a few bullets.
+     - **Tests:** the new test's name, that it fails on `main` (from the reviewer), and one line
+       for the suite result. Mention the golden masters only if they changed.
+     - **Worth knowing:** only the reviewer's or tester's findings that aren't a plain PASS, any
+       test removed and why, and any "needs manual UI check" item still open. Leave out
+       all-PASS tables and anything that repeats on every PR.
+
+     It ends with exactly:
      `🤖 Generated with [Claude Code](https://claude.com/claude-code)`
    - `FAIL`, or the implementer stopped: do NOT push or open a PR. Leave the local branch for
      inspection and report the blocker with the failing output. Stop here; there is no PR to watch.

@@ -26,9 +26,23 @@ body:
     attributes:
       label: Acceptance check
       description: |
-        What the implementer builds to and the reviewer gates on, so it must be testable. Cover
-        the observable behavior, the golden masters ("no diff" or "may change only for inputs
-        that ..."), the regression tests to add, and "Manual UI check required: <what to look at>"
-        if any part can only be seen in a browser (those items also get the needs-ui-check label).
+        What the implementer builds to and the reviewer gates on, so a test must be able to
+        assert it. Cover the observable behavior, the golden masters ("no diff" or "may change
+        only for inputs that ..."), and the tests to add: Node tests for pure functions, browser
+        tests (tests/browser/test-browser.js) for anything on the page a script can answer yes
+        or no. Add "Manual UI check required: <what to look at>" only for judgment calls a
+        script can't make, such as how a restyle looks; those issues get the needs-ui-check label.
+    validations:
+      required: true
+  - type: dropdown
+    id: changes-behavior
+    attributes:
+      label: Changes behavior?
+      description: |
+        Yes: a test must fail on main and pass on the branch. No (refactor, docs, config): the
+        existing tests and golden masters must stay green, with no test removed or weakened.
+      options:
+        - "Yes"
+        - "No"
     validations:
       required: true

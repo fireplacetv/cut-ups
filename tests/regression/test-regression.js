@@ -2,8 +2,7 @@ import { cutUp, tokenize, smartWrap, reassemble } from '../../src/cutup.js';
 import { buildExportFilename, buildExportPayload } from '../../src/export.js';
 import { createHistory, record, undo, redo } from '../../src/history.js';
 import { HISTORY_LIMIT } from '../../src/constants.js';
-import { existsSync, readFileSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 
 // Each case exercises one method against the invariants documented in
 // CLAUDE.md ("Key Invariants"): word/sentence count preservation, and
@@ -575,8 +574,8 @@ function runExportTests() {
 }
 
 // Undo/redo history (#45, src/history.js). Written against HISTORY_LIMIT, not
-// a literal 1, so they still hold if the limit is raised. Button clicks and
-// the disabled states in a real page are browser-only.
+// a literal 1, so they still hold if the limit is raised. The Undo and Redo
+// buttons are checked in tests/browser/test-browser.js.
 const historyTestCases = [
   {
     name: 'record, undo and redo round-trip the text',
@@ -665,25 +664,6 @@ const historyTestCases = [
       }
     },
   },
-  {
-    name: 'Undo and Redo buttons start disabled and are wired in src/ui.js',
-    check: () => {
-      const html = readRepoFile('index.html');
-      ['undoButton', 'redoButton'].forEach(id => {
-        const tag = html.match(new RegExp(`<button id="${id}"[^>]*>`))?.[0];
-        if (!tag || !/\sdisabled[\s>]/.test(tag)) {
-          throw new Error(`#${id} is missing or not disabled on load`);
-        }
-      });
-      const ui = readRepoFile('src/ui.js');
-      if (!/from '\.\/history\.js'/.test(ui)) {
-        throw new Error('src/ui.js does not use src/history.js');
-      }
-      if (/\bHISTORY_LIMIT\b/.test(ui)) {
-        throw new Error('src/ui.js should not depend on HISTORY_LIMIT');
-      }
-    },
-  },
 ];
 
 /**
@@ -716,142 +696,12 @@ function runHistoryTests() {
   return failed === 0;
 }
 
-// Static checks for help living in a <dialog> in index.html (issue #39)
-// instead of a separate help page. Opening, closing, Esc and focus
-// return are browser-only and need a manual check in a real browser.
 const REPO_ROOT = new URL('../../', import.meta.url);
 const readRepoFile = path => readFileSync(new URL(path, REPO_ROOT), 'utf8');
-// Split so this file doesn't match its own search for the old page.
-const OLD_HELP_PAGE = 'help' + '.html';
-const HELP_SECTION_HEADINGS = [
-  '<h2>About Cut-Up Techniques</h2>',
-  '<h3>Quadrant Cut (2D)</h3>',
-  '<h3>Fold-In</h3>',
-  '<h3>Line Shuffle</h3>',
-  '<h3>Sentence Shuffle</h3>',
-  '<h3>Word Scramble</h3>',
-  '<h3>Tips</h3>',
-];
-const HELP_WORDS_BEFORE_TRIM = 621;
 
-const helpDialogTestCases = [
-  {
-    name: 'the separate help page is gone',
-    check: () => {
-      if (existsSync(new URL(OLD_HELP_PAGE, REPO_ROOT))) {
-        throw new Error(`${OLD_HELP_PAGE} still exists`);
-      }
-    },
-  },
-  {
-    name: 'index.html has a help dialog holding every help section',
-    check: () => {
-      const html = readRepoFile('index.html');
-      const dialog = html.match(/<dialog id="helpDialog"[\s\S]*?<\/dialog>/);
-      if (!dialog) {
-        throw new Error('no <dialog id="helpDialog"> in index.html');
-      }
-      if (!dialog[0].includes('<form method="dialog">')) {
-        throw new Error('help dialog has no <form method="dialog"> close button');
-      }
-      const missing = HELP_SECTION_HEADINGS.filter(heading => !dialog[0].includes(heading));
-      if (missing.length > 0) {
-        throw new Error(`help dialog is missing: ${missing.join(', ')}`);
-      }
-      if ((dialog[0].match(/class="method-help"/g) || []).length !== 5) {
-        throw new Error('help dialog should have exactly five method sections');
-      }
-    },
-  },
-  {
-    // Issue #57: the help must stay at most half its word count before the trim.
-    name: 'help text is trimmed and does not mention Clean Whitespace',
-    check: () => {
-      const content = readRepoFile('index.html').match(/<div class="help-content">([\s\S]*?)<\/dialog>/)[1];
-      const words = content.replace(/<[^>]+>/g, ' ').split(/\s+/).filter(Boolean);
-      if (words.length > HELP_WORDS_BEFORE_TRIM / 2) {
-        throw new Error(`help has ${words.length} words, expected at most ${HELP_WORDS_BEFORE_TRIM / 2}`);
-      }
-      if (/clean whitespace/i.test(content)) {
-        throw new Error('help still mentions Clean Whitespace');
-      }
-    },
-  },
-  {
-    // Issue #57: the old example only reordered whole lines.
-    name: 'the Quadrant help example moves whole quarters of the input',
-    check: () => {
-      const section = readRepoFile('index.html').match(/<h3>Quadrant Cut \(2D\)<\/h3>[\s\S]*?<\/div>\s*<\/div>\s*<\/div>/)[0];
-      const [input, output] = [...section.matchAll(/<pre>([\s\S]*?)<\/pre>/g)].map(m => m[1].split('\n'));
-      const midCol = Math.floor(Number(section.match(/width (\d+)/)[1]) / 2);
-      const quarters = lines => {
-        const half = lines.length / 2;
-        const cut = rows => [rows.map(l => l.slice(0, midCol).trim()), rows.map(l => l.slice(midCol).trim())];
-        return [...cut(lines.slice(0, half)), ...cut(lines.slice(half))].map(q => q.join('|'));
-      };
-      const before = quarters(input);
-      const after = quarters(output);
-      if ([...before].sort().join('/') !== [...after].sort().join('/')) {
-        throw new Error('output is not the four input quarters rearranged');
-      }
-      if (before.some((quarter, i) => quarter === after[i])) {
-        throw new Error('example should move every quarter');
-      }
-    },
-  },
-  {
-    name: 'the Help button opens the dialog as a modal',
-    check: () => {
-      const ui = readRepoFile('src/ui.js');
-      if (!ui.includes('helpDialog.showModal()')) {
-        throw new Error('src/ui.js does not call helpDialog.showModal()');
-      }
-    },
-  },
-  {
-    name: 'no tracked file links to the old help page',
-    check: () => {
-      const grep = spawnSync('git', ['grep', '-l', '-F', OLD_HELP_PAGE], { cwd: REPO_ROOT, encoding: 'utf8' });
-      // git grep exits 1 when nothing matches; anything else is a match or an error.
-      if (grep.status !== 1) {
-        throw new Error(`still referenced in: ${grep.stdout.trim() || grep.stderr.trim()}`);
-      }
-    },
-  },
-];
-
-/**
- * Runs all helpDialogTestCases and logs pass/fail per case plus a summary.
- * @returns {boolean} True if every test case passed.
- */
-function runHelpDialogTests() {
-  console.log('\n=== HELP DIALOG TESTS ===\n');
-
-  let passed = 0;
-  let failed = 0;
-
-  helpDialogTestCases.forEach(test => {
-    try {
-      test.check();
-      console.log(`✓ PASS: ${test.name}`);
-      passed++;
-    } catch (err) {
-      console.log(`✗ FAIL: ${test.name}`);
-      console.log(`  Error: ${err.message}\n`);
-      failed++;
-    }
-  });
-
-  console.log(`\n=== SUMMARY ===`);
-  console.log(`Passed: ${passed}`);
-  console.log(`Failed: ${failed}`);
-  console.log(`Total: ${passed + failed}`);
-
-  return failed === 0;
-}
-
-// Static checks on the restyle (#40). Contrast, focus rings and sideways
-// scrolling are browser-only and need a manual check in a real browser.
+// Design-token rules from the restyle (#40): colors, fonts and radii are set
+// once in :root. How the page looks and behaves is checked in a real browser
+// by tests/browser/test-browser.js, not by matching source text.
 const COLOR_LITERAL = /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\(|\b(?:white|black|red|green|blue|gray|grey|silver|navy|maroon|orange|yellow|purple|transparent|currentcolor)\b(?!-)/i;
 
 // The stylesheet with its :root block and comments removed.
@@ -860,16 +710,6 @@ function stylesOutsideRoot() {
     .replace(/\/\*[\s\S]*?\*\//g, '')
     .replace(/:root\s*\{[^}]*\}/, '');
 }
-
-// The icon-only text actions (#63), in toolbar order, with the name each
-// button's title and aria-label must carry.
-const TEXT_ACTION_BUTTONS = [
-  ['undoButton', 'Undo'],
-  ['redoButton', 'Redo'],
-  ['copyButton', 'Copy'],
-  ['clearButton', 'Clear'],
-  ['downloadButton', 'Download .txt'],
-];
 
 const styleTestCases = [
   {
@@ -888,113 +728,6 @@ const styleTestCases = [
         ?.filter(decl => !/:\s*var\(--[\w-]+\)\s*;/.test(decl)) ?? [];
       if (hits.length > 0) {
         throw new Error(`not a custom property: ${hits.join(' | ')}`);
-      }
-    },
-  },
-  {
-    name: 'the textarea stays monospace and the stylesheet loads nothing external',
-    check: () => {
-      const css = readRepoFile('src/style.css');
-      if (!/--font-mono:[^;]*\bmonospace;/.test(css)) {
-        throw new Error('--font-mono does not end in the generic monospace family');
-      }
-      if (!/textarea\s*\{[^}]*font-family:\s*var\(--font-mono\)/.test(css)) {
-        throw new Error('textarea does not use var(--font-mono)');
-      }
-      if (/@import|@font-face|url\(/.test(css)) {
-        throw new Error('src/style.css loads an external resource');
-      }
-    },
-  },
-  {
-    name: 'every element id src/ui.js looks up exists in index.html',
-    check: () => {
-      const html = readRepoFile('index.html');
-      const ids = [...readRepoFile('src/ui.js').matchAll(/getElementById\('([^']+)'\)/g)].map(m => m[1]);
-      const missing = ids.filter(id => !html.includes(`id="${id}"`));
-      if (ids.length === 0 || missing.length > 0) {
-        throw new Error(`missing ids: ${missing.join(', ') || '(no lookups found)'}`);
-      }
-    },
-  },
-  // Toolbar groups (#41, #63). Layout at 375px and 1280px is browser-only.
-  {
-    name: 'the controls form four labeled groups holding the right controls',
-    check: () => {
-      const html = readRepoFile('index.html');
-      const expected = {
-        Technique: ['data-method="quadrant"', 'data-method="fold-in"', 'data-method="line-shuffle"',
-          'data-method="sentence-shuffle"', 'data-method="word-scramble"'],
-        Format: ['id="widthSlider"', 'id="wrapButton"'],
-        Source: ['id="wikipediaButton"'],
-        Text: TEXT_ACTION_BUTTONS.map(([id]) => `id="${id}"`),
-      };
-      // Each group runs from its opening tag to the next group or the end of the panel.
-      const groups = [...html.matchAll(/role="group" aria-labelledby="(\w+)"([\s\S]*?)(?=role="group"|<div class="input-panel)/g)];
-      if (groups.length !== 4) {
-        throw new Error(`expected 4 role="group" elements, found ${groups.length}`);
-      }
-      groups.forEach(([, labelId, body], index) => {
-        const label = body.match(new RegExp(`id="${labelId}"[^>]*>([^<]+)<`))?.[1];
-        const wanted = Object.keys(expected)[index];
-        if (label !== wanted) {
-          throw new Error(`group ${index + 1} is named "${label}", expected "${wanted}"`);
-        }
-        const missing = expected[wanted].filter(attr => !body.includes(attr));
-        if (missing.length > 0) {
-          throw new Error(`${wanted} group is missing: ${missing.join(', ')}`);
-        }
-      });
-      // The Text group's buttons appear in the listed order.
-      const textGroup = groups[3][2];
-      const order = [...textGroup.matchAll(/<button id="(\w+)"/g)].map(m => m[1]);
-      const wantedOrder = TEXT_ACTION_BUTTONS.map(([id]) => id);
-      if (order.join() !== wantedOrder.join()) {
-        throw new Error(`Text group buttons are ${order.join(', ')}, expected ${wantedOrder.join(', ')}`);
-      }
-    },
-  },
-  // Icon-only text actions (#63). Tooltips, clipboard and 44px targets are browser-only.
-  {
-    name: 'each text action is an icon button named by title and aria-label, and Copy and Clear are wired',
-    check: () => {
-      const html = readRepoFile('index.html');
-      TEXT_ACTION_BUTTONS.forEach(([id, name]) => {
-        const [, tag, inner] = html.match(new RegExp(`(<button id="${id}"[^>]*>)([\\s\\S]*?)</button>`)) ?? [];
-        if (!tag) {
-          throw new Error(`#${id} is missing`);
-        }
-        if (!tag.includes(`title="${name}"`) || !tag.includes(`aria-label="${name}"`)) {
-          throw new Error(`#${id} needs title and aria-label "${name}"`);
-        }
-        if (!/<svg[^>]*currentColor/.test(inner) || inner.replace(/<svg[\s\S]*?<\/svg>/g, '').trim() !== '') {
-          throw new Error(`#${id} should hold only an inline currentColor <svg>`);
-        }
-      });
-      const ui = readRepoFile('src/ui.js');
-      if (!/copyButton\.addEventListener\('click'/.test(ui) || !/navigator\.clipboard\.writeText\(/.test(ui)) {
-        throw new Error('src/ui.js does not wire copyButton to navigator.clipboard.writeText');
-      }
-      if (!/clearButton\.addEventListener\('click', \(\) => setInputText\(''\)\)/.test(ui)) {
-        throw new Error("src/ui.js does not wire clearButton to setInputText('')");
-      }
-      if (!/id="copyStatus"[^>]*role="status"/.test(html)) {
-        throw new Error('#copyStatus is missing or not a role="status" live region');
-      }
-    },
-  },
-  {
-    name: 'no method button is pressed on load and a click marks only the clicked one',
-    check: () => {
-      const buttons = readRepoFile('index.html').match(/<button class="btn btn-method"[^>]*>/g) ?? [];
-      if (buttons.length !== 5 || !buttons.every(tag => tag.includes('aria-pressed="false"'))) {
-        throw new Error('every method button should start with aria-pressed="false"');
-      }
-      if (!/setAttribute\('aria-pressed'/.test(readRepoFile('src/ui.js'))) {
-        throw new Error('src/ui.js does not set aria-pressed on the method buttons after a click');
-      }
-      if (!/\.btn-method\[aria-pressed="true"\]\s*\{/.test(readRepoFile('src/style.css'))) {
-        throw new Error('src/style.css has no distinct style for the pressed method button');
       }
     },
   },
@@ -1037,7 +770,6 @@ export {
   runQuadrantWordIntegrityTests,
   runExportTests,
   runHistoryTests,
-  runHelpDialogTests,
   runStyleTests,
 };
 
@@ -1050,11 +782,10 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const quadrantWordIntegritySuccess = runQuadrantWordIntegrityTests();
   const exportSuccess = runExportTests();
   const historySuccess = runHistoryTests();
-  const helpDialogSuccess = runHelpDialogTests();
   const styleSuccess = runStyleTests();
   process.exit(
     regressionSuccess && smartWrapSuccess && reassembleSuccess && quadrantWordIntegritySuccess &&
-      exportSuccess && historySuccess && helpDialogSuccess && styleSuccess
+      exportSuccess && historySuccess && styleSuccess
       ? 0
       : 1
   );

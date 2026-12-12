@@ -34,15 +34,17 @@ echo "🧪 Running Wikipedia parsing tests..."
 node test-wikipedia.js
 echo ""
 
-# Print UI test instructions
-echo "🌐 UI Integration Tests:"
-echo "   From project root, run: python -m http.server 8000"
-echo "   Then open: http://localhost:8000/tests/regression/test-ui-integration.html"
+# Run browser tests (the real page in headless Chromium)
+echo "🌐 Running browser tests..."
+if [ ! -d ../browser/node_modules/playwright ]; then
+    echo "❌ Playwright is not installed. From the project root, run once:"
+    echo "   npm ci --prefix tests/browser && tests/browser/node_modules/.bin/playwright install chromium-headless-shell"
+    exit 1
+fi
+node ../browser/test-browser.js
 echo ""
 
 echo "✅ Test suite complete!"
 echo ""
-echo "Next steps:"
-echo "  1. Make your refactoring changes"
-echo "  2. Run this script again: ./tests/run-tests.sh"
-echo "  3. Compare output with baseline: diff regression/golden-masters.json.baseline regression/golden-masters.json"
+echo "To check a refactor against a baseline:"
+echo "  node tests/regression/compare-golden-masters.js tests/regression/golden-masters.json.baseline tests/regression/golden-masters.json"

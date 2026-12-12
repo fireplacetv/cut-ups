@@ -18,7 +18,7 @@ priority. Don't reorder, rank or add issues to a project board unless asked.
 ## The issue format
 
 - **Title:** a short imperative phrase, with no id prefix. GitHub's `#N` is the id.
-- **Body:** these three sections, with these exact headings. The issue form
+- **Body:** these four sections, with these exact headings. The issue form
   (`.github/ISSUE_TEMPLATE/backlog-item.yml`) produces the same headings, so `/implement` and
   the agents can read issues filed either way.
   ```markdown
@@ -30,10 +30,18 @@ priority. Don't reorder, rank or add issues to a project board unless asked.
 
   ### Acceptance check
   ...
+
+  ### Changes behavior?
+  Yes
   ```
+  `Yes` when the issue changes what the app does: a test must fail on `main` and pass after.
+  `No` for refactors, docs and config: the existing tests and golden masters must stay green.
+  The reviewer gates differently on each.
 - **Labels:**
-  - `needs-ui-check`: some part of the acceptance check can only be seen in a browser.
-    `/implement` sends these issues to the tester agent.
+  - `needs-ui-check`: some part of the acceptance check is a judgment call that no script can
+    answer yes or no, such as whether a restyle looks right. `/implement` sends only these
+    issues to the tester agent. Layout, overflow, elements, clicks and focus are not judgment
+    calls: they go in `tests/browser/test-browser.js`, and the issue doesn't get the label.
   - `blocked`: waiting on something outside the backlog. The latest comment says why and what
     unblocks it.
   - `epic`: a parent issue that holds a plan. It is never implemented directly.
@@ -99,9 +107,13 @@ The acceptance check must be testable. Write it in the style of the existing iss
 - the observable behavior that proves the issue is done;
 - the golden masters: "no diff", or "may change only for inputs that ...", and how the diff
   must show it;
-- which regression tests to add, if the behavior is testable in Node;
-- `Manual UI check required: <what to look at>` if any part can only be seen in the browser.
-  Such an issue also gets the `needs-ui-check` label.
+- which tests to add: Node tests in `tests/regression/` for pure functions, browser tests in
+  `tests/browser/test-browser.js` for anything on the page that can be answered yes or no
+  (an element exists, no sideways scrolling, a click does X). Phrase each as something a test
+  can assert;
+- `Manual UI check required: <what to look at>` only for judgment calls a script can't make.
+  Such an issue also gets the `needs-ui-check` label. The PR preview covers "let me look at
+  it", so most UI issues need neither.
 
 Any change to cut-up output must respect the invariants in `CLAUDE.md`. Say so in the check
 when it's relevant. Don't invent scope the user didn't agree to.
@@ -163,8 +175,8 @@ gh issue list --state open --limit 200 --json number,title,labels,body,parent,bl
 ```
 
 Then report:
-- issues missing a `### Acceptance check` section, or whose check isn't testable or says
-  nothing about golden masters or manual UI checks;
+- issues missing a `### Acceptance check` or `### Changes behavior?` section, or whose check
+  isn't testable or says nothing about golden masters;
 - issues whose acceptance check mentions a manual UI check but which lack the
   `needs-ui-check` label, or the reverse;
 - issues whose `Where` names files or functions that no longer exist;
