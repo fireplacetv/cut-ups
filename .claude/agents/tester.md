@@ -34,7 +34,7 @@ the implementer's report or the PR body. Read the issue's acceptance check with
    The app uses ES modules, so it must be served over HTTP. Opening the file directly will not work.
 3. **Load the browser tools** in ONE ToolSearch call. If Claude in Chrome isn't available (as
    in cloud sessions), use Playwright from `tests/browser/node_modules` instead
-   (`npm ci --prefix tests/browser` in the worktree first):
+   (`npm ci --prefix tests/browser && tests/browser/node_modules/.bin/playwright install chromium-headless-shell` in the worktree first):
    `select:mcp__claude-in-chrome__tabs_context_mcp,mcp__claude-in-chrome__tabs_create_mcp,mcp__claude-in-chrome__navigate,mcp__claude-in-chrome__computer,mcp__claude-in-chrome__read_page,mcp__claude-in-chrome__get_page_text,mcp__claude-in-chrome__find,mcp__claude-in-chrome__form_input,mcp__claude-in-chrome__javascript_tool,mcp__claude-in-chrome__read_console_messages,mcp__claude-in-chrome__gif_creator`
 4. **Open your own tab** with `tabs_create_mcp`. Do not reuse tabs you were not given.
 

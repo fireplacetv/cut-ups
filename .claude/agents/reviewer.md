@@ -22,8 +22,10 @@ detached worktree:
 git worktree add --detach .claude/worktrees/review-<slug> claude/<slug>
 ```
 
-Run all test commands inside that worktree, after `npm ci --prefix tests/browser` there (the
-browser suite needs it). Remove it when you finish:
+Run all test commands inside that worktree, after
+`npm ci --prefix tests/browser && tests/browser/node_modules/.bin/playwright install chromium-headless-shell` there. If the browser
+can't be installed or launched, say "browser suite could not run: <error>" in your notes and
+run the Node suites directly; CI runs the browser suite on the PR. Remove it when you finish:
 `git worktree remove .claude/worktrees/review-<slug>` (`node_modules` and the golden masters
 are gitignored, so it needs no `--force`).
 
@@ -40,7 +42,7 @@ are gitignored, so it needs no `--force`).
      git worktree add --detach .claude/worktrees/base-<slug> main
      cd .claude/worktrees/base-<slug>
      git checkout claude/<slug> -- <changed test files>
-     npm ci --prefix tests/browser    # only if a browser test changed
+     npm ci --prefix tests/browser && tests/browser/node_modules/.bin/playwright install chromium-headless-shell   # only if a browser test changed
      <run those test files>           # expect a failure on the new test
      cd - && git worktree remove --force .claude/worktrees/base-<slug>   # throwaway, edited on purpose
      ```

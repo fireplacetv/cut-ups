@@ -40,14 +40,17 @@ node tests/regression/compare-golden-masters.js <baseline.json> tests/regression
 
 1. **Branch.** `git checkout -b claude/<N>-<slug>` from an up-to-date `main`.
 2. **Baseline before any edit.** Your worktree has no `node_modules`, so install the browser
-   test runner first (the browser itself is cached outside the repo):
+   test runner first. The install is a no-op when the browser is already cached:
    ```bash
-   npm ci --prefix tests/browser
+   npm ci --prefix tests/browser && tests/browser/node_modules/.bin/playwright install chromium-headless-shell
    (cd tests/regression && node generate-golden-masters.js)
    cp tests/regression/golden-masters.json tests/regression/golden-masters.json.baseline
    ./tests/run-tests.sh
    ```
-   If the baseline is red, stop and report it. Do not start a change on a red base.
+   If the baseline is red, stop and report it. Do not start a change on a red base. If the
+   browser can't be installed or launched (a sandbox may block the download), that is a setup
+   problem, not a red baseline: report "browser suite could not run: <error>", run the Node
+   suites directly, and carry on. CI runs the browser suite on the PR.
 3. **Test first, if the issue changes behavior** (the issue's "Changes behavior?" answer, or
    judge from the acceptance check). Write the test for the acceptance check before any code,
    run it, and confirm it fails. A test that already passes doesn't prove the change, and the

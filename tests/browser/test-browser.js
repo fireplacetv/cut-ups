@@ -145,13 +145,17 @@ const tests = [
     },
   },
   {
-    name: 'no method is pressed on load and a click presses only the clicked one',
+    name: 'no method is pressed on load; a click presses only the clicked one, and it looks pressed',
     run: async ({ page }) => {
       const pressed = () => page.$$eval('.btn-method[aria-pressed="true"]', els => els.map(el => el.dataset.method));
+      const background = method => page.$eval(`[data-method="${method}"]`, el => getComputedStyle(el).backgroundColor);
       assert((await pressed()).length === 0, `pressed on load: ${await pressed()}`);
+      const unpressed = await background('quadrant');
       for (const method of ['quadrant', 'word-scramble']) {
         await page.click(`[data-method="${method}"]`);
+        await page.mouse.move(0, 0); // so :hover doesn't decide the color
         assert((await pressed()).join() === method, `after clicking ${method}: ${await pressed()}`);
+        assert(await background(method) !== unpressed, `pressed ${method} looks the same as unpressed`);
       }
     },
   },
@@ -197,6 +201,7 @@ const tests = [
       const text = await page.inputValue('#input');
       await page.click('#copyButton');
       await page.waitForFunction(() => document.getElementById('copyStatus').textContent === 'Copied');
+      assert(await page.getAttribute('#copyStatus', 'role') === 'status', '#copyStatus is not a role="status" live region');
       assert(await page.evaluate(() => navigator.clipboard.readText()) === text, 'clipboard differs from the text');
       assert(await page.inputValue('#input') === text, 'Copy changed the text');
       assert(await page.isDisabled('#undoButton'), 'Copy recorded history');
