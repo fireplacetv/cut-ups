@@ -1,8 +1,10 @@
 import { cutUp, tokenize, smartWrap, reassemble } from '../../src/cutup.js';
 import { buildExportFilename, buildExportPayload } from '../../src/export.js';
 import { createHistory, record, undo, redo } from '../../src/history.js';
-import { HISTORY_LIMIT } from '../../src/constants.js';
-import { readFileSync } from 'node:fs';
+import { HISTORY_LIMIT, DEFAULT_INPUT_TEXT, METHODS } from '../../src/constants.js';
+import { readFileSync, readdirSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import assert from 'node:assert/strict';
 
 // Each case exercises one method against the invariants documented in
 // CLAUDE.md ("Key Invariants"): word/sentence count preservation, and
@@ -760,6 +762,115 @@ function runStyleTests() {
   return failed === 0;
 }
 
+// Guards the large-input benchmark (#46). The full timed run is too slow and
+// machine-dependent for this suite, so these checks load benchmark.js's
+// pieces and run it once on a small input instead. Imported dynamically so a
+// missing or broken benchmark.js is reported as a failure, not a crash.
+const BENCHMARK_PATH = new URL('./benchmark.js', import.meta.url);
+
+const benchmarkTestCases = [
+  {
+    name: 'benchmark input is at least 1,000,000 characters built only from DEFAULT_INPUT_TEXT',
+    check: ({ buildBenchmarkInput }) => {
+      const input = buildBenchmarkInput();
+      assert(input.length >= 1000000, `input is only ${input.length} characters`);
+      assert(input.startsWith(DEFAULT_INPUT_TEXT), 'input does not start with DEFAULT_INPUT_TEXT');
+      const leftovers = input.split(DEFAULT_INPUT_TEXT).filter(piece => piece.trim().length > 0);
+      assert(leftovers.length === 0, `input holds text other than DEFAULT_INPUT_TEXT: ${JSON.stringify(leftovers[0])}`);
+    },
+  },
+  {
+    name: 'benchmark times every cut-up method plus smartWrap() at width 80',
+    check: ({ BENCHMARK_TARGETS, BENCHMARK_WIDTH }) => {
+      assert(BENCHMARK_WIDTH === 80, `width is ${BENCHMARK_WIDTH}`);
+      const names = BENCHMARK_TARGETS.map(target => target.name);
+      const expected = [...METHODS.map(method => `cutUp ${method}`), 'smartWrap'];
+      assert(
+        JSON.stringify(names) === JSON.stringify(expected),
+        `targets are ${JSON.stringify(names)}, expected ${JSON.stringify(expected)}`
+      );
+      BENCHMARK_TARGETS.forEach(target => {
+        const output = target.run(DEFAULT_INPUT_TEXT);
+        assert(typeof output === 'string' && output.length > 0, `${target.name} returned ${JSON.stringify(output)}`);
+      });
+    },
+  },
+  {
+    name: 'benchmark takes the median of 3 runs without reordering the timings',
+    check: ({ median, BENCHMARK_RUNS }) => {
+      assert(BENCHMARK_RUNS === 3, `runs is ${BENCHMARK_RUNS}`);
+      const timings = [30, 10, 20];
+      assert(median(timings) === 20, `median of [30, 10, 20] is ${median(timings)}`);
+      assert(JSON.stringify(timings) === '[30,10,20]', 'median() reordered its input');
+      assert(median([4, 1, 3, 2]) === 2.5, `median of [4, 1, 3, 2] is ${median([4, 1, 3, 2])}`);
+    },
+  },
+  {
+    name: 'node benchmark.js exits 0 and prints a median-ms row per function (small input)',
+    check: ({ BENCHMARK_TARGETS }) => {
+      const run = spawnSync(process.execPath, [BENCHMARK_PATH.pathname, '--min-chars', '2000'], { encoding: 'utf8' });
+      assert(run.status === 0, `exit ${run.status}: ${run.stderr}`);
+      assert(/median ms/i.test(run.stdout), 'table has no "median ms" column');
+      BENCHMARK_TARGETS.forEach(target => {
+        const row = new RegExp(`^\\|?\\s*${target.name}\\s*\\|\\s*\\d+(\\.\\d+)?\\s*\\|?\\s*$`, 'm');
+        assert(row.test(run.stdout), `no timing row for ${target.name} in:\n${run.stdout}`);
+      });
+    },
+  },
+  {
+    name: 'benchmark is not run by run-tests.sh or CI',
+    check: () => {
+      const workflowDir = new URL('../../.github/workflows/', import.meta.url);
+      const files = [
+        new URL('../run-tests.sh', import.meta.url),
+        ...readdirSync(workflowDir).map(file => new URL(file, workflowDir)),
+      ];
+      files.forEach(file => {
+        assert(!/benchmark/i.test(readFileSync(file, 'utf8')), `${file.pathname} mentions the benchmark`);
+      });
+    },
+  },
+];
+
+/**
+ * Runs benchmarkTestCases against the exports of benchmark.js and logs
+ * pass/fail per case plus a summary.
+ * @returns {Promise<boolean>} True if every test case passed.
+ */
+async function runBenchmarkTests() {
+  console.log('\n=== BENCHMARK TESTS ===\n');
+
+  let passed = 0;
+  let failed = 0;
+  let benchmark = null;
+  let importError = null;
+  try {
+    benchmark = await import(BENCHMARK_PATH.href);
+  } catch (err) {
+    importError = err;
+  }
+
+  benchmarkTestCases.forEach(test => {
+    try {
+      if (!benchmark) throw new Error(`could not load benchmark.js: ${importError.message}`);
+      test.check(benchmark);
+      console.log(`✓ PASS: ${test.name}`);
+      passed++;
+    } catch (err) {
+      console.log(`✗ FAIL: ${test.name}`);
+      console.log(`  Error: ${err.message}\n`);
+      failed++;
+    }
+  });
+
+  console.log(`\n=== SUMMARY ===`);
+  console.log(`Passed: ${passed}`);
+  console.log(`Failed: ${failed}`);
+  console.log(`Total: ${passed + failed}`);
+
+  return failed === 0;
+}
+
 export {
   runRegressionTests,
   runSmartWrapTests,
@@ -768,6 +879,7 @@ export {
   runExportTests,
   runHistoryTests,
   runStyleTests,
+  runBenchmarkTests,
 };
 
 // Only auto-run when this file is executed directly (e.g. `node
@@ -780,9 +892,10 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const exportSuccess = runExportTests();
   const historySuccess = runHistoryTests();
   const styleSuccess = runStyleTests();
+  const benchmarkSuccess = await runBenchmarkTests();
   process.exit(
     regressionSuccess && smartWrapSuccess && reassembleSuccess && quadrantWordIntegritySuccess &&
-      exportSuccess && historySuccess && styleSuccess
+      exportSuccess && historySuccess && styleSuccess && benchmarkSuccess
       ? 0
       : 1
   );
