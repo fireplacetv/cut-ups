@@ -16,9 +16,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
+          cache: npm
+          cache-dependency-path: tests/browser/package-lock.json
       - name: Install the browser test runner
-        run: |
-          npm ci --prefix tests/browser
-          tests/browser/node_modules/.bin/playwright install --with-deps chromium-headless-shell
+        run: npm run setup --prefix tests/browser -- --with-deps
       - name: Regression, Wikipedia and browser suites
         run: ./tests/run-tests.sh

@@ -38,7 +38,7 @@ echo ""
 echo "🌐 Running browser tests..."
 if [ ! -d ../browser/node_modules/playwright ]; then
     echo "❌ Playwright is not installed. From the project root, run once:"
-    echo "   npm ci --prefix tests/browser && tests/browser/node_modules/.bin/playwright install chromium-headless-shell"
+    echo "   npm run setup --prefix tests/browser"
     exit 1
 fi
 node ../browser/test-browser.js

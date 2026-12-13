@@ -42,7 +42,7 @@ node tests/regression/compare-golden-masters.js <baseline.json> tests/regression
 2. **Baseline before any edit.** Your worktree has no `node_modules`, so install the browser
    test runner first. The install is a no-op when the browser is already cached:
    ```bash
-   npm ci --prefix tests/browser && tests/browser/node_modules/.bin/playwright install chromium-headless-shell
+   npm run setup --prefix tests/browser
    (cd tests/regression && node generate-golden-masters.js)
    cp tests/regression/golden-masters.json tests/regression/golden-masters.json.baseline
    ./tests/run-tests.sh

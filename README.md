@@ -72,7 +72,7 @@ tests/
 
 ```bash
 # Once: install the browser test runner (the app itself has no dependencies)
-npm ci --prefix tests/browser && tests/browser/node_modules/.bin/playwright install chromium-headless-shell
+npm run setup --prefix tests/browser
 
 ./tests/run-tests.sh                        # all suites
 node tests/regression/test-regression.js    # regression suite only
