@@ -34,10 +34,19 @@ echo "🧪 Running Wikipedia parsing tests..."
 node test-wikipedia.js
 echo ""
 
+# Check the Docker image matches the Playwright pin
+echo "🧪 Running Docker image tests..."
+node test-docker-image.js
+echo ""
+
 # Run browser tests (the real page in headless Chromium)
 echo "🌐 Running browser tests..."
-if [ ! -d ../browser/node_modules/playwright ]; then
-    echo "❌ Playwright is not installed. From the project root, run once:"
+# Resolve it as test-browser.js's ESM import will: tests/docker-tests.sh installs it in a
+# parent of the checkout. (require.resolve would also follow NODE_PATH, which import ignores.)
+if ! (cd ../browser && node --input-type=module -e "import.meta.resolve('playwright')" &> /dev/null); then
+    echo "❌ Playwright is not installed. From the project root, run the suites in Docker:"
+    echo "   ./tests/docker-tests.sh"
+    echo "   or, without Docker, install it once and rerun this script:"
     echo "   npm run setup --prefix tests/browser"
     exit 1
 fi
