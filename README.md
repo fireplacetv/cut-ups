@@ -113,8 +113,9 @@ method avoids splitting words.
   it adds stays in the output. Click **Wrap Text** afterward to tidy it.
 - **Quadrant can leave a blank row at narrow widths.** At a line width of about 15 or less, with
   words of 7 or more letters, a row can come out blank. No words are lost.
-- **Sentence detection is simple.** It splits on punctuation, so abbreviations like "Dr." can
-  split a sentence in two.
+- **Sentence detection knows only a few abbreviations.** "Dr.", "Mr.", "Mrs.", "Ms.", "St.",
+  "e.g.", "i.e." and "vs." don't end a sentence, but others followed by a capital letter (like
+  "Prof. Lee") still split a sentence in two.
 
 Found a bug or have an idea? [Open an issue](https://github.com/fireplacetv/cut-ups/issues).
 
