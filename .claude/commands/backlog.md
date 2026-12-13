@@ -3,8 +3,8 @@ description: Shape ideas into GitHub issues with the user, in conversation, then
 argument-hint: "[an idea or changes in plain words, e.g. add \"export as markdown\"; block #42 until ...]"
 ---
 
-You maintain the backlog: the open issues in `fireplacetv/cut-ups`. `/implement <N>` works
-on one issue at a time, and the user chooses which one. Read `CLAUDE.md` first.
+You maintain the backlog: the open issues in `fireplacetv/cut-ups`. `/implement` works on
+the issues the user names, one or several together in one PR. Read `CLAUDE.md` first.
 
 The request is: `$ARGUMENTS`
 
@@ -90,12 +90,13 @@ closes the issue. Say so.
 Refuse **reprioritizing**: ordering is the user's (see above). Say so, and offer to note the
 reasoning in a comment if that helps.
 
-Refuse edit, block or drop for an issue that is **in flight**: it has a `claude/<N>-*` branch
-(`git branch -r --list "origin/claude/<N>-*"`) or an open PR that closes it:
+Refuse edit, block or drop for an issue that is **in flight**: it has a branch with `<N>`
+among the numbers in its name (`git branch -r --list "origin/claude/*" | grep -E
+"claude/([0-9]+-)*<N>-"`) or an open PR that closes it:
 
 ```bash
 gh pr list --state open --json number,headRefName,body --jq \
-  '.[] | select((.headRefName | startswith("claude/<N>-")) or (.body | test("(?i)\\b(close[sd]?|fix(e[sd])?|resolve[sd]?) #<N>\\b")))'
+  '.[] | select((.headRefName | test("^claude/([0-9]+-)*<N>-")) or (.body | test("(?i)\\b(close[sd]?|fix(e[sd])?|resolve[sd]?) #<N>\\b")))'
 ```
 
 Changing the spec under an open PR would make the PR and the issue disagree. Say so and carry
@@ -123,8 +124,8 @@ placeholder such as `(sub-issue 2)`, replaced with the real number when filing.
 
 ## Big features: an epic with sub-issues
 
-One issue = one `/implement` run = one PR that passes the suites on its own. A feature
-bigger than that becomes an epic:
+Each issue must be small enough to be one PR that passes the suites on its own, even though
+`/implement` can combine several in one run. A feature bigger than that becomes an epic:
 
 1. **Plan it with the user.** Settle the goal, the design decisions, what's out of scope, and
    how the work splits into steps that each leave `main` working.

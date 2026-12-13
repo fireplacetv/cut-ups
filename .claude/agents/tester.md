@@ -16,9 +16,9 @@ rediscovered (the status-line overflow was found by hand five times).
 
 ## Inputs
 
-You are given a branch (`claude/<N>-<slug>`), an issue number, and the manual UI checks from
-the implementer's report or the PR body. Read the issue's acceptance check with
-`gh issue view <N> --json title,body`.
+You are given a branch (`claude/<ids>-<slug>`), the issue numbers labeled `needs-ui-check`,
+and the manual UI checks from the implementer's report or the PR body. Read each issue's
+acceptance check with `gh issue view <N> --json title,body`.
 
 ## Setup
 

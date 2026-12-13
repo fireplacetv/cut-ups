@@ -142,21 +142,24 @@ Feature and fix work is done by a repeatable loop of Claude Code agents:
 - **Intake:** `/backlog <idea or changes in plain words>` shapes issues with the user in
   conversation and files them only once they say to. It splits big features into an epic with
   sub-issues. `/backlog` with no arguments reviews the open issues.
-- **Run:** `/implement <N>` implements issue `#N`. It refuses closed, `blocked` or `epic`
-  issues, issues still blocked by an open issue, and issues already in flight.
-- **Agents:** `.claude/agents/implementer.md` implements one issue on its own
-  `claude/<N>-<slug>` branch, writing the test for the acceptance check first.
+- **Run:** `/implement <N> [<M> ...]` implements issue `#N`, or several issues together on
+  one branch and one PR. It refuses closed, `blocked` or `epic` issues, issues still blocked by
+  an open issue outside the run, and issues already in flight.
+- **Agents:** `.claude/agents/implementer.md` implements the issues on one
+  `claude/<ids>-<slug>` branch (for example `claude/42-43-<slug>`), writing the test for each
+  acceptance check first.
   `.claude/agents/reviewer.md` reviews it read-only. Only issues labeled `needs-ui-check`
   (judgment calls no script can make, such as how a restyle looks) go to
   `.claude/agents/tester.md`. A tester FAIL opens the PR as a draft.
 - **Gate:** for a behavior change, a test must cover the acceptance check, fail on `main` and
   pass on the branch. For a refactor, no test is removed or weakened. In both cases the suites
-  pass and any golden-master diff is explained by the issue. The PR preview is the final look
+  pass and any golden-master diff is explained by the issues. The PR preview is the final look
   before merging.
 - **Outside the loop:** docs, infrastructure and one-off fixes are fine in an ordinary
   session on a `claude/<slug>` branch.
-- **Merge:** agents never merge and never push to `main`. The PR body says `Closes #N`, so the
-  issue closes when the user merges the PR. The closed issue and its merged PR are the record.
+- **Merge:** agents never merge and never push to `main`. The PR body says `Closes #N` for each
+  issue, so they close when the user merges the PR. The closed issues and their merged PR are
+  the record.
 - **Check-ins and PR watch:** `/implement` posts a status line every 2 minutes while an agent
   runs (`.claude/scripts/heartbeat.sh`). After the PR opens it watches it
   (`.claude/scripts/watch-pr.sh`) and reports failed checks, conflicts and comments. It fixes
