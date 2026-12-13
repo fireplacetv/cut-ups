@@ -8,8 +8,11 @@ The testing strategy consists of four layers:
 
 1. **Regression Tests** - Verify core logic preserves data
 2. **Golden Masters** - Capture baseline output for comparison
-3. **UI Integration Tests** - Test browser interactions
-4. **Visual Regression** - Manual verification of results
+3. **Browser Tests** - `../browser/test-browser.js` drives the real page in headless
+   Chromium (layout at 375-1600px, controls, Undo/Redo, Copy, Help) and also runs
+   `test-ui-integration.html`. Anything on the page a script can answer yes or no is tested
+   there, not by matching source text.
+4. **Visual Regression** - Manual verification of results, on the PR's preview site
 
 ## Files
 
