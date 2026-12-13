@@ -47,7 +47,7 @@ Configuration and guidelines for Claude Code assistance in this project.
 
 ```bash
 # Once per checkout or worktree: the browser test runner (node_modules is gitignored)
-npm ci --prefix tests/browser && tests/browser/node_modules/.bin/playwright install chromium-headless-shell
+npm run setup --prefix tests/browser
 
 # Everything: regression, Wikipedia and browser suites (what CI runs)
 ./tests/run-tests.sh

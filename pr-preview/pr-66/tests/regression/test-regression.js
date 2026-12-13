@@ -696,9 +696,6 @@ function runHistoryTests() {
   return failed === 0;
 }
 
-const REPO_ROOT = new URL('../../', import.meta.url);
-const readRepoFile = path => readFileSync(new URL(path, REPO_ROOT), 'utf8');
-
 // Design-token rules from the restyle (#40): colors, fonts and radii are set
 // once in :root. How the page looks and behaves is checked in a real browser
 // by tests/browser/test-browser.js, not by matching source text.
@@ -706,7 +703,7 @@ const COLOR_LITERAL = /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch
 
 // The stylesheet with its :root block and comments removed.
 function stylesOutsideRoot() {
-  return readRepoFile('src/style.css')
+  return readFileSync(new URL('../../src/style.css', import.meta.url), 'utf8')
     .replace(/\/\*[\s\S]*?\*\//g, '')
     .replace(/:root\s*\{[^}]*\}/, '');
 }
