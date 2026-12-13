@@ -9,12 +9,16 @@ permissions:
   contents: read
 
 jobs:
-  node-suites:
+  suites:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - name: Regression and Wikipedia suites
+          cache: npm
+          cache-dependency-path: tests/browser/package-lock.json
+      - name: Install the browser test runner
+        run: npm run setup --prefix tests/browser -- --with-deps
+      - name: Regression, Wikipedia and browser suites
         run: ./tests/run-tests.sh

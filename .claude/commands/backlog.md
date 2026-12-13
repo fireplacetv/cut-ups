@@ -3,8 +3,8 @@ description: Shape ideas into GitHub issues with the user, in conversation, then
 argument-hint: "[an idea or changes in plain words, e.g. add \"export as markdown\"; block #42 until ...]"
 ---
 
-You maintain the backlog: the open issues in `fireplacetv/cut-ups`. `/implement <N>` works
-on one issue at a time, and the user chooses which one. Read `CLAUDE.md` first.
+You maintain the backlog: the open issues in `fireplacetv/cut-ups`. `/implement` works on
+the issues the user names, one or several together in one PR. Read `CLAUDE.md` first.
 
 The request is: `$ARGUMENTS`
 
@@ -18,7 +18,7 @@ priority. Don't reorder, rank or add issues to a project board unless asked.
 ## The issue format
 
 - **Title:** a short imperative phrase, with no id prefix. GitHub's `#N` is the id.
-- **Body:** these three sections, with these exact headings. The issue form
+- **Body:** these four sections, with these exact headings. The issue form
   (`.github/ISSUE_TEMPLATE/backlog-item.yml`) produces the same headings, so `/implement` and
   the agents can read issues filed either way.
   ```markdown
@@ -30,10 +30,18 @@ priority. Don't reorder, rank or add issues to a project board unless asked.
 
   ### Acceptance check
   ...
+
+  ### Changes behavior?
+  Yes
   ```
+  `Yes` when the issue changes what the app does: a test must fail on `main` and pass after.
+  `No` for refactors, docs and config: the existing tests and golden masters must stay green.
+  The reviewer gates differently on each.
 - **Labels:**
-  - `needs-ui-check`: some part of the acceptance check can only be seen in a browser.
-    `/implement` sends these issues to the tester agent.
+  - `needs-ui-check`: some part of the acceptance check is a judgment call that no script can
+    answer yes or no, such as whether a restyle looks right. `/implement` sends only these
+    issues to the tester agent. Layout, overflow, elements, clicks and focus are not judgment
+    calls: they go in `tests/browser/test-browser.js`, and the issue doesn't get the label.
   - `blocked`: waiting on something outside the backlog. The latest comment says why and what
     unblocks it.
   - `epic`: a parent issue that holds a plan. It is never implemented directly.
@@ -82,12 +90,13 @@ closes the issue. Say so.
 Refuse **reprioritizing**: ordering is the user's (see above). Say so, and offer to note the
 reasoning in a comment if that helps.
 
-Refuse edit, block or drop for an issue that is **in flight**: it has a `claude/<N>-*` branch
-(`git branch -r --list "origin/claude/<N>-*"`) or an open PR that closes it:
+Refuse edit, block or drop for an issue that is **in flight**: it has a branch with `<N>`
+among the numbers in its name (`git branch -r --list "origin/claude/*" | grep -E
+"claude/([0-9]+-)*<N>-"`) or an open PR that closes it:
 
 ```bash
 gh pr list --state open --json number,headRefName,body --jq \
-  '.[] | select((.headRefName | startswith("claude/<N>-")) or (.body | test("(?i)\\b(close[sd]?|fix(e[sd])?|resolve[sd]?) #<N>\\b")))'
+  '.[] | select((.headRefName | test("^claude/([0-9]+-)*<N>-")) or (.body | test("(?i)\\b(close[sd]?|fix(e[sd])?|resolve[sd]?) #<N>\\b")))'
 ```
 
 Changing the spec under an open PR would make the PR and the issue disagree. Say so and carry
@@ -99,9 +108,13 @@ The acceptance check must be testable. Write it in the style of the existing iss
 - the observable behavior that proves the issue is done;
 - the golden masters: "no diff", or "may change only for inputs that ...", and how the diff
   must show it;
-- which regression tests to add, if the behavior is testable in Node;
-- `Manual UI check required: <what to look at>` if any part can only be seen in the browser.
-  Such an issue also gets the `needs-ui-check` label.
+- which tests to add: Node tests in `tests/regression/` for pure functions, browser tests in
+  `tests/browser/test-browser.js` for anything on the page that can be answered yes or no
+  (an element exists, no sideways scrolling, a click does X). Phrase each as something a test
+  can assert;
+- `Manual UI check required: <what to look at>` only for judgment calls a script can't make.
+  Such an issue also gets the `needs-ui-check` label. The PR preview covers "let me look at
+  it", so most UI issues need neither.
 
 Any change to cut-up output must respect the invariants in `CLAUDE.md`. Say so in the check
 when it's relevant. Don't invent scope the user didn't agree to.
@@ -111,8 +124,8 @@ placeholder such as `(sub-issue 2)`, replaced with the real number when filing.
 
 ## Big features: an epic with sub-issues
 
-One issue = one `/implement` run = one PR that passes the suites on its own. A feature
-bigger than that becomes an epic:
+Each issue must be small enough to be one PR that passes the suites on its own, even though
+`/implement` can combine several in one run. A feature bigger than that becomes an epic:
 
 1. **Plan it with the user.** Settle the goal, the design decisions, what's out of scope, and
    how the work splits into steps that each leave `main` working.
@@ -163,8 +176,8 @@ gh issue list --state open --limit 200 --json number,title,labels,body,parent,bl
 ```
 
 Then report:
-- issues missing a `### Acceptance check` section, or whose check isn't testable or says
-  nothing about golden masters or manual UI checks;
+- issues missing a `### Acceptance check` or `### Changes behavior?` section, or whose check
+  isn't testable or says nothing about golden masters;
 - issues whose acceptance check mentions a manual UI check but which lack the
   `needs-ui-check` label, or the reverse;
 - issues whose `Where` names files or functions that no longer exist;
