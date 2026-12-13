@@ -20,9 +20,37 @@ The testing strategy consists of four layers:
 - `generate-golden-masters.js` - Captures current behavior as baseline
 - `test-ui-integration.html` - Browser-based UI tests
 - `golden-masters.json` - Baseline outputs (generated)
-- `run-tests.sh` - Test runner script
+- `test-docker-image.js` - Checks that `tests/Dockerfile`'s Playwright image matches the
+  `playwright` pin in `tests/browser/package.json`
+- `../run-tests.sh` - Test runner script: every suite
+- `../docker-tests.sh` - Runs `run-tests.sh` inside the `../Dockerfile` image
 
 ## Quick Start
+
+### Running every suite
+
+From the project root, with only Docker installed:
+
+```bash
+./tests/docker-tests.sh
+```
+
+It builds the test image on the first run (Node, the pinned Playwright and its Chromium) and
+reuses it after that, runs `./tests/run-tests.sh` inside it, and exits with the suites' exit
+code. Nothing is installed on the host: the only files it leaves in the checkout are the
+gitignored golden masters in `tests/regression/`. CI runs the same script.
+
+Without Docker (for example in a cloud sandbox with no Docker daemon), install the browser
+test runner on the host once, then run the suites directly:
+
+```bash
+npm run setup --prefix tests/browser
+./tests/run-tests.sh
+```
+
+To move to a new Playwright version, change the pin in `tests/browser/package.json` (and
+its lockfile) and the `FROM` tag in `tests/Dockerfile` together: `test-docker-image.js`
+fails when they differ.
 
 ### 1. Generate Baseline (Before Refactoring)
 
@@ -39,12 +67,11 @@ This captures the current behavior across all methods with various inputs.
 ### 2. Run Regression Tests
 
 ```bash
-# Run all automated tests
+# Run the regression suite on its own
 node test-regression.js
 
-# Or use the test runner
-chmod +x run-tests.sh
-./run-tests.sh
+# Or every suite, from the project root
+./tests/docker-tests.sh
 ```
 
 Expected output:
@@ -95,7 +122,7 @@ The page will display results for 15+ UI-focused tests:
 3. **After Component Refactoring**
    - Update only that component's test cases if logic changed
    - Ensure tests still pass
-   - Run full test suite: `./run-tests.sh`
+   - Run full test suite, from the project root: `./tests/docker-tests.sh`
 
 4. **Final Validation**
    ```bash
@@ -224,19 +251,8 @@ const time = performance.now() - start;
 
 ## CI/CD Integration
 
-To add to CI pipeline:
-
-```yaml
-# Example GitHub Actions
-- name: Run Regression Tests
-  run: node test-regression.js
-
-- name: Generate Golden Masters
-  run: node generate-golden-masters.js
-
-- name: Check for Unexpected Changes
-  run: diff golden-masters.json golden-masters.json.baseline || true
-```
+`.github/workflows/tests.yml` runs every suite on each pull request and push to `main`
+with `./tests/docker-tests.sh`, so CI and your machine use the same image.
 
 ## When Tests Pass
 

@@ -46,16 +46,26 @@ Configuration and guidelines for Claude Code assistance in this project.
 ### Running Tests
 
 ```bash
-# Once per checkout or worktree: the browser test runner (node_modules is gitignored)
+# Everything: regression, Wikipedia and browser suites, in Docker (what CI runs).
+# Needs only Docker; the image is built on the first run and reused after that.
+./tests/docker-tests.sh
+```
+
+Without Docker (for example in a cloud sandbox that has no Docker daemon), install the
+browser test runner on the host instead and run the same suites directly:
+
+```bash
+# Once per checkout or worktree (node_modules is gitignored)
 npm run setup --prefix tests/browser
 
-# Everything: regression, Wikipedia and browser suites (what CI runs)
-./tests/run-tests.sh
-
-# One suite at a time
-node tests/regression/test-regression.js
+./tests/run-tests.sh                        # everything
+node tests/regression/test-regression.js    # one suite at a time
 node tests/browser/test-browser.js
 ```
+
+`tests/Dockerfile` is based on the official Playwright image. Its tag must match the
+`playwright` pin in `tests/browser/package.json`; `tests/regression/test-docker-image.js`
+fails when they differ, so bump both together.
 
 ### Test Framework
 
@@ -68,7 +78,7 @@ node tests/browser/test-browser.js
   here, not by regex over `index.html`, `style.css` or `ui.js` source text.
 - Every bug found, by a person or an agent, becomes a test here once, so no later run has to
   find it again.
-- Run `./tests/run-tests.sh` for current counts; they aren't recorded here because they
+- Run `./tests/docker-tests.sh` for current counts; they aren't recorded here because they
   change with every PR.
 
 ### Key Invariants (Always True)
@@ -89,7 +99,7 @@ Violation of these = bug.
 
 1. **Before:** `(cd tests/regression && node generate-golden-masters.js) && cp tests/regression/golden-masters.json tests/regression/golden-masters.json.baseline`
 2. **Change:** Extract/consolidate/reorganize code
-3. **Test:** `./tests/run-tests.sh`
+3. **Test:** `./tests/docker-tests.sh` (without Docker: `./tests/run-tests.sh`, see Running Tests)
 4. **Compare:** `node tests/regression/compare-golden-masters.js tests/regression/golden-masters.json.baseline tests/regression/golden-masters.json`
    (Use the comparison script, not `diff`: shuffle methods are random, so exact strings differ between runs. The script checks input keys, input text, word counts, and exact output for fold-in.)
 
@@ -121,7 +131,7 @@ This tool explores creative writing techniques developed by William S. Burroughs
 ### Current Development
 
 - **Branch:** `main` is the development branch. Feature work goes on `claude/<slug>` branches and merges by PR.
-- **Testing:** `./tests/run-tests.sh` (Node and browser suites) runs in CI on every PR
+- **Testing:** `./tests/docker-tests.sh` (Node and browser suites) runs in CI on every PR
   (`.github/workflows/tests.yml`). `main` has no branch protection, so a red check doesn't
   stop a merge: look at it before merging.
 - **Deploy:** `main` is published to the root of the `gh-pages` branch (`.github/workflows/pages.yml`), which GitHub Pages serves. Each PR from this repo gets a preview at `<pages-url>/pr-preview/pr-<N>/` (`.github/workflows/pr-preview.yml`), linked in a PR comment and removed when the PR closes.
@@ -201,8 +211,8 @@ Feature and fix work is done by a repeatable loop of Claude Code agents:
 (cd tests/regression && node generate-golden-masters.js)
 cp tests/regression/golden-masters.json tests/regression/golden-masters.json.baseline
 
-# Before a PR: all suites, then the golden-master comparison
-./tests/run-tests.sh
+# Before a PR: all suites (without Docker: ./tests/run-tests.sh), then the golden-master comparison
+./tests/docker-tests.sh
 node tests/regression/compare-golden-masters.js tests/regression/golden-masters.json.baseline tests/regression/golden-masters.json
 
 # Look at the app locally
@@ -221,5 +231,5 @@ These are kept for reference and should not be modified or relied upon for valid
 When in doubt:
 1. Check `README.md` for project overview
 2. Read `tests/TESTING.md` for testing approach
-3. Run `./tests/run-tests.sh` to validate assumptions
+3. Run `./tests/docker-tests.sh` to validate assumptions
 4. Look at recent commits for context on recent changes

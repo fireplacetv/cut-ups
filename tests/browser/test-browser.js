@@ -1,8 +1,9 @@
 // Browser checks for the real page, run headless in CI on every PR.
 // Every request to another site is aborted, so no test depends on the network.
 //
-// Setup, once: npm run setup --prefix tests/browser
-// Run:         node tests/browser/test-browser.js
+// Run with every suite, in Docker: ./tests/docker-tests.sh
+// Without Docker, setup once: npm run setup --prefix tests/browser
+//                 then run:   node tests/browser/test-browser.js
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
