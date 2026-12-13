@@ -23,8 +23,10 @@ detached worktree:
 git worktree add --detach .claude/worktrees/review-<slug> claude/<slug>
 ```
 
-Run all test commands inside that worktree, after
-`npm run setup --prefix tests/browser` there. If the browser
+Run all test commands inside that worktree. Run the suites with `./tests/docker-tests.sh`,
+which needs nothing installed in the worktree. If Docker isn't available (a cloud sandbox
+often has the `docker` CLI but no daemon), fall back to `npm run setup --prefix tests/browser`
+in the worktree, then `./tests/run-tests.sh`. If the browser
 can't be installed or launched, say "browser suite could not run: <error>" in your notes and
 run the Node suites directly; CI runs the browser suite on the PR. Remove it when you finish:
 `git worktree remove .claude/worktrees/review-<slug>` (`node_modules` and the golden masters
@@ -43,8 +45,9 @@ are gitignored, so it needs no `--force`).
      git worktree add --detach .claude/worktrees/base-<slug> main
      cd .claude/worktrees/base-<slug>
      git checkout claude/<slug> -- <changed test files>
-     npm run setup --prefix tests/browser   # only if a browser test changed
      <run those test files>           # expect a failure on the new test
+     # a browser test runs inside ./tests/docker-tests.sh (all suites), or without Docker
+     # after npm run setup --prefix tests/browser
      cd - && git worktree remove --force .claude/worktrees/base-<slug>   # throwaway, edited on purpose
      ```
      If a new test passes on `main`, it doesn't check the change: FAIL. If no test covers
@@ -55,7 +58,8 @@ are gitignored, so it needs no `--force`).
      report. Without one: FAIL.
    - A test that matches the source text of `index.html`, `style.css` or `ui.js` with regex is
      a note: it should be a browser test in `tests/browser/test-browser.js`.
-3. **Suites.** In the review worktree, run `./tests/run-tests.sh`. Report the exit code. A
+3. **Suites.** In the review worktree, run `./tests/docker-tests.sh` (or, without Docker, the
+   fallback above and `./tests/run-tests.sh`). Report the exit code. A
    non-zero exit is a blocker.
 4. **Golden-master comparison.** Generate masters from `main` (baseline) and from the branch,
    both from inside `tests/regression`, then run:

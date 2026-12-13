@@ -61,7 +61,9 @@ src/
 ├── constants.js    Shared constants
 └── style.css
 tests/
-├── run-tests.sh    Runs every suite (what CI runs)
+├── docker-tests.sh Runs every suite in Docker (what CI runs)
+├── run-tests.sh    Runs every suite; docker-tests.sh runs it inside the image
+├── Dockerfile      The test image: Node and Playwright's Chromium
 ├── regression/     Regression and Wikipedia tests, golden masters
 ├── browser/        Tests of the real page in headless Chromium (Playwright)
 ├── legacy/         Original tests, kept for reference only
@@ -71,9 +73,18 @@ tests/
 ## Testing
 
 ```bash
-# Once: install the browser test runner (the app itself has no dependencies)
-npm run setup --prefix tests/browser
+./tests/docker-tests.sh    # all suites, in Docker
+```
 
+This needs only Docker: Node, the test runner and Chromium live in the image, which is built
+on the first run and reused after that. Nothing is installed in your checkout or your home
+directory. The app itself has no dependencies.
+
+Without Docker (for example in a cloud sandbox), install the browser test runner on the host
+and run the suites directly:
+
+```bash
+npm run setup --prefix tests/browser        # once
 ./tests/run-tests.sh                        # all suites
 node tests/regression/test-regression.js    # regression suite only
 node tests/browser/test-browser.js          # browser suite only
@@ -92,7 +103,7 @@ The tests check these rules for every technique:
 ## Contributing
 
 `main` is deployed to GitHub Pages. Make changes on a branch and open a pull request, and each
-pull request gets its own preview site, linked in a comment. Run `./tests/run-tests.sh` before
+pull request gets its own preview site, linked in a comment. Run `./tests/docker-tests.sh` before
 you open it. [`CLAUDE.md`](CLAUDE.md) has the detailed conventions, including how the quadrant
 method avoids splitting words.
 

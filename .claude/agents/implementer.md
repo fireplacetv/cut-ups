@@ -42,14 +42,25 @@ node tests/regression/compare-golden-masters.js <baseline.json> tests/regression
 ## Procedure
 
 1. **Branch.** `git checkout -b claude/<ids>-<slug>` from an up-to-date `main`.
-2. **Baseline before any edit.** Your worktree has no `node_modules`, so install the browser
-   test runner first. The install is a no-op when the browser is already cached:
+2. **Baseline before any edit.** Run the suites in Docker. `run-tests.sh` (which
+   `docker-tests.sh` runs in the container) regenerates the golden masters first, so copy them
+   afterwards:
+   ```bash
+   ./tests/docker-tests.sh
+   cp tests/regression/golden-masters.json tests/regression/golden-masters.json.baseline
+   ```
+   If Docker isn't available (a cloud sandbox often has the `docker` CLI but no daemon, and
+   `docker-tests.sh` says so), use the fallback instead. Your worktree has no `node_modules`,
+   so install the browser test runner first. The install is a no-op when the browser is
+   already cached:
    ```bash
    npm run setup --prefix tests/browser
    (cd tests/regression && node generate-golden-masters.js)
    cp tests/regression/golden-masters.json tests/regression/golden-masters.json.baseline
    ./tests/run-tests.sh
    ```
+   Use the same command (`docker-tests.sh`, or the fallback's `run-tests.sh`) wherever this
+   file says to run the suites.
    If the baseline is red, stop and report it. Do not start a change on a red base. If the
    browser can't be installed or launched (a sandbox may block the download), that is a setup
    problem, not a red baseline: report "browser suite could not run: <error>", run the Node
@@ -68,7 +79,8 @@ node tests/regression/compare-golden-masters.js <baseline.json> tests/regression
 4. **Change.** Make the smallest focused edit that meets every acceptance check. Keep pure
    functions in `src/cutup.js` pure. Keep DOM work in `src/ui.js`. Put magic numbers in
    `src/constants.js`. Reuse existing helpers rather than duplicating them.
-5. **Run the full suite.** `./tests/run-tests.sh`. Your new tests must now pass.
+5. **Run the full suite.** `./tests/docker-tests.sh` (or, without Docker, `./tests/run-tests.sh`).
+   Your new tests must now pass.
 6. **Compare.** Regenerate and run the comparison against the baseline (see above). Every
    reported difference must be explained by one of the issues. An unexplained difference is a bug:
    report it, and do not update the baseline to hide it.
