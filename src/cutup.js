@@ -1,10 +1,47 @@
-import { DEFAULT_LINE_WIDTH, METHOD_TO_UNIT } from './constants.js';
+import {
+  DEFAULT_LINE_WIDTH,
+  METHOD_TO_UNIT,
+  MIN_LINE_WIDTH,
+  MIN_WRAP_WIDTH,
+  SENTENCE_ABBREVIATIONS,
+} from './constants.js';
+
+const ABBREVIATIONS = new Set(SENTENCE_ABBREVIATIONS.map(word => word.toLowerCase()));
+
+// Shows a bad argument in an error message; quotes strings so '80' and 80
+// read differently.
+function describeArgument(value) {
+  return typeof value === 'string' ? JSON.stringify(value) : String(value);
+}
+
+/**
+ * Whether the character at index i ends a sentence: a terminator (. ! ?)
+ * followed by whitespace or end-of-string, unless the word it ends is in
+ * SENTENCE_ABBREVIATIONS ("Dr.") or the next non-space character is a
+ * lowercase letter ("Wait... then go.").
+ * @param {string} text
+ * @param {number} i
+ * @returns {boolean}
+ */
+function endsSentenceAt(text, i) {
+  if (!'.!?'.includes(text[i])) return false;
+
+  let next = i + 1;
+  if (next < text.length && !/\s/.test(text[next])) return false;
+  while (next < text.length && /\s/.test(text[next])) next++;
+  if (next < text.length && /\p{Ll}/u.test(text[next])) return false;
+
+  let wordStart = i;
+  while (wordStart > 0 && !/\s/.test(text[wordStart - 1])) wordStart--;
+  return !ABBREVIATIONS.has(text.slice(wordStart, i + 1).toLowerCase());
+}
 
 /**
  * Splits text into an array of chunks for a given unit.
  * @param {string} text - Source text.
  * @param {'word'|'line'|'sentence'} unit - Granularity to split on.
  * @returns {string[]} Chunks in original order; empty array for empty/blank input.
+ * @throws {Error} If unit is not 'word', 'line' or 'sentence' (for non-blank text).
  */
 function tokenize(text, unit) {
   if (!text || !text.trim()) {
@@ -19,17 +56,17 @@ function tokenize(text, unit) {
       return text.split('\n');
 
     case 'sentence': {
-      // Naive sentence detection: walk character-by-character and end a
-      // sentence at a terminator (. ! ?) that is followed by whitespace or
-      // end-of-string. This deliberately avoids a regex lookbehind so it
-      // handles abbreviations/decimals no better or worse than a simple
-      // split would — see "Better sentence detection" in low-priority TODOs.
+      // Walk character by character and end a sentence wherever
+      // endsSentenceAt() says so: at a terminator (. ! ?) followed by
+      // whitespace or end-of-string, except after an abbreviation from
+      // SENTENCE_ABBREVIATIONS ("Dr. Smith") or before a lowercase letter
+      // ("Wait... then go."). A period inside a token ("3.5") is not followed
+      // by whitespace, so it never ends a sentence.
       const sentences = [];
       let current = '';
       for (let i = 0; i < text.length; i++) {
         current += text[i];
-        if ((text[i] === '.' || text[i] === '!' || text[i] === '?') &&
-            (i === text.length - 1 || /\s/.test(text[i + 1]))) {
+        if (endsSentenceAt(text, i)) {
           sentences.push(current.trim());
           current = '';
         }
@@ -41,7 +78,7 @@ function tokenize(text, unit) {
     }
 
     default:
-      return [text];
+      throw new Error(`tokenize(): unit must be 'word', 'line' or 'sentence', got ${describeArgument(unit)}`);
   }
 }
 
@@ -243,6 +280,7 @@ function foldIn(chunks) {
  * @param {string[]} chunks
  * @param {'word'|'line'|'sentence'|'quadrant'|'segment'} unit
  * @returns {string} Joined text; empty string for empty input.
+ * @throws {Error} If unit is not one of the five above (for non-empty chunks).
  */
 function reassemble(chunks, unit) {
   if (chunks.length === 0) return '';
@@ -260,7 +298,9 @@ function reassemble(chunks, unit) {
     case 'segment':
       return chunks.join('');
     default:
-      return chunks.join('');
+      throw new Error(
+        `reassemble(): unit must be 'word', 'line', 'sentence', 'quadrant' or 'segment', got ${describeArgument(unit)}`
+      );
   }
 }
 
@@ -270,24 +310,35 @@ function reassemble(chunks, unit) {
  * reassembles into a string.
  * @param {string} text - Source text.
  * @param {'quadrant'|'fold-in'|'line-shuffle'|'sentence-shuffle'|'word-scramble'} method
- * @param {{lineWidth?: number}} [options] - lineWidth is only used by 'quadrant',
- *   which uses it (via prepareQuadrantLines()) to build lines whose column
- *   midpoint always falls on a word boundary before splitting into a 2D grid.
+ * @param {{lineWidth?: number}} [options] - lineWidth (an integer >= 4) is
+ *   only used by 'quadrant', which uses it (via prepareQuadrantLines()) to
+ *   build lines whose column midpoint always falls on a word boundary before
+ *   splitting into a 2D grid. It is validated for every method.
  * @returns {string} Transformed text. Empty/blank input and single-chunk
  *   input are returned unchanged (see "Key Invariants" in CLAUDE.md).
- * @throws {Error} If method is not a recognized cut-up method.
+ * @throws {Error} If text is not a string; or, for non-blank text, if method
+ *   is not a recognized cut-up method or lineWidth is not an integer >= 4.
  */
 function cutUp(text, method, options = {}) {
   const { lineWidth = DEFAULT_LINE_WIDTH } = options;
 
-  if (!text || !text.trim()) {
+  if (typeof text !== 'string') {
+    throw new Error(`cutUp(): text must be a string, got ${describeArgument(text)}`);
+  }
+
+  if (!text.trim()) {
     return text;
   }
 
-  // Validate method
   const unit = METHOD_TO_UNIT[method];
   if (!unit) {
     throw new Error(`Unknown method: ${method}`);
+  }
+
+  if (!Number.isInteger(lineWidth) || lineWidth < MIN_LINE_WIDTH) {
+    throw new Error(
+      `cutUp(): lineWidth must be an integer >= ${MIN_LINE_WIDTH}, got ${describeArgument(lineWidth)}`
+    );
   }
 
   let chunks;
@@ -335,11 +386,20 @@ function cutUp(text, method, options = {}) {
  * only whitespace are dropped, so the output has no whitespace-only lines,
  * no leading or trailing blank lines, and never two blank lines in a row.
  * @param {string} text
- * @param {number} width - Max characters per output line.
- * @returns {string} Re-wrapped text; returned as-is if width <= 0 or text is empty.
+ * @param {number} width - Max characters per output line; an integer >= 1.
+ * @returns {string} Re-wrapped text; empty text is returned as-is.
+ * @throws {Error} If text is not a string or width is not an integer >= 1.
  */
 function smartWrap(text, width) {
-  if (!text || width <= 0) return text;
+  if (typeof text !== 'string') {
+    throw new Error(`smartWrap(): text must be a string, got ${describeArgument(text)}`);
+  }
+  if (!Number.isInteger(width) || width < MIN_WRAP_WIDTH) {
+    throw new Error(
+      `smartWrap(): width must be an integer >= ${MIN_WRAP_WIDTH}, got ${describeArgument(width)}`
+    );
+  }
+  if (!text) return text;
 
   const paragraphs = text.split(/\n{2,}/).filter(paragraph => paragraph.trim().length > 0);
 

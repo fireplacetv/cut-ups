@@ -1,7 +1,7 @@
 import { cutUp, tokenize, smartWrap, reassemble } from '../../src/cutup.js';
 import { buildExportFilename, buildExportPayload } from '../../src/export.js';
 import { createHistory, record, undo, redo } from '../../src/history.js';
-import { HISTORY_LIMIT } from '../../src/constants.js';
+import { HISTORY_LIMIT, METHODS } from '../../src/constants.js';
 import { readFileSync } from 'node:fs';
 
 // Each case exercises one method against the invariants documented in
@@ -760,6 +760,219 @@ function runStyleTests() {
   return failed === 0;
 }
 
+/**
+ * Runs `cases` (each `{ name, check }`) under a heading and logs pass/fail
+ * per case plus a summary.
+ * @returns {boolean} True if every case passed.
+ */
+function runCheckCases(heading, cases) {
+  console.log(`\n=== ${heading} ===\n`);
+
+  let passed = 0;
+  let failed = 0;
+
+  cases.forEach(test => {
+    try {
+      test.check();
+      console.log(`✓ PASS: ${test.name}`);
+      passed++;
+    } catch (err) {
+      console.log(`✗ FAIL: ${test.name}`);
+      console.log(`  Error: ${err.message}\n`);
+      failed++;
+    }
+  });
+
+  console.log(`\n=== SUMMARY ===`);
+  console.log(`Passed: ${passed}`);
+  console.log(`Failed: ${failed}`);
+  console.log(`Total: ${passed + failed}`);
+
+  return failed === 0;
+}
+
+// Input validation (#43, part 1). Each bad argument must throw a deliberate
+// validation Error that names the argument, not an incidental TypeError from
+// calling a string method on a non-string (e.g. "text.trim is not a function").
+function expectValidationError(fn, argName) {
+  let thrown = null;
+  try {
+    fn();
+  } catch (err) {
+    thrown = err;
+  }
+  if (thrown === null) {
+    throw new Error(`expected an Error naming "${argName}", but nothing was thrown`);
+  }
+  if (thrown.constructor !== Error) {
+    throw new Error(`expected a validation Error, got ${thrown.constructor.name}: ${thrown.message}`);
+  }
+  if (!thrown.message.includes(argName)) {
+    throw new Error(`expected the message to name "${argName}", got: ${thrown.message}`);
+  }
+}
+
+function describeValue(value) {
+  if (typeof value === 'string') return `'${value}'`;
+  if (value !== null && typeof value === 'object') return JSON.stringify(value);
+  return String(value);
+}
+
+// Enough lines, sentences and words that every method gets past its
+// single-chunk early return.
+const VALIDATION_TEXT = 'One two three. Four five six.\nSeven eight nine. Ten eleven twelve.\nThirteen fourteen.';
+const BAD_TEXTS = [null, undefined, 42, {}];
+const BAD_LINE_WIDTHS = [0, -1, 3, 2.5, NaN, Infinity, '80'];
+const BAD_WRAP_WIDTHS = [0, -1, 2.5, NaN, Infinity, '80'];
+
+const inputValidationTestCases = [
+  ...BAD_TEXTS.map(text => ({
+    name: `cutUp throws on text ${describeValue(text)}`,
+    check: () => expectValidationError(() => cutUp(text, 'word-scramble'), 'text'),
+  })),
+  ...METHODS.flatMap(method => BAD_LINE_WIDTHS.map(lineWidth => ({
+    name: `cutUp ${method} throws on lineWidth ${describeValue(lineWidth)}`,
+    check: () => expectValidationError(() => cutUp(VALIDATION_TEXT, method, { lineWidth }), 'lineWidth'),
+  }))),
+  ...BAD_TEXTS.map(text => ({
+    name: `smartWrap throws on text ${describeValue(text)}`,
+    check: () => expectValidationError(() => smartWrap(text, 20), 'text'),
+  })),
+  ...BAD_WRAP_WIDTHS.map(width => ({
+    name: `smartWrap throws on width ${describeValue(width)}`,
+    check: () => expectValidationError(() => smartWrap(VALIDATION_TEXT, width), 'width'),
+  })),
+  ...['quadrant', 'segment', 'words', undefined].map(unit => ({
+    name: `tokenize throws on unit ${describeValue(unit)}`,
+    check: () => expectValidationError(() => tokenize(VALIDATION_TEXT, unit), 'unit'),
+  })),
+  ...['paragraph', 'words', undefined].map(unit => ({
+    name: `reassemble throws on unit ${describeValue(unit)}`,
+    check: () => expectValidationError(() => reassemble(['a', 'b'], unit), 'unit'),
+  })),
+
+  // Accepted boundary values.
+  ...METHODS.map(method => ({
+    name: `cutUp ${method} accepts lineWidth 4 and keeps every word`,
+    check: () => {
+      const result = cutUp(VALIDATION_TEXT, method, { lineWidth: 4 });
+      if (countWords(result) !== countWords(VALIDATION_TEXT)) {
+        throw new Error(`word count ${countWords(VALIDATION_TEXT)} -> ${countWords(result)}: "${result}"`);
+      }
+    },
+  })),
+  {
+    name: 'smartWrap accepts width 1 (one word per line)',
+    check: () => {
+      const result = smartWrap('ab cd ef', 1);
+      if (result !== 'ab\ncd\nef') {
+        throw new Error(`expected one word per line, got: ${JSON.stringify(result)}`);
+      }
+    },
+  },
+  {
+    name: 'tokenize accepts word, line and sentence',
+    check: () => {
+      for (const unit of ['word', 'line', 'sentence']) {
+        if (tokenize(VALIDATION_TEXT, unit).length < 2) {
+          throw new Error(`tokenize(..., '${unit}') returned fewer than 2 chunks`);
+        }
+      }
+    },
+  },
+  {
+    name: 'reassemble accepts word, line, sentence, quadrant and segment',
+    check: () => {
+      const expected = { word: 'a b', line: 'a\nb', sentence: 'a b', quadrant: 'a\nb', segment: 'ab' };
+      for (const [unit, joined] of Object.entries(expected)) {
+        const result = reassemble(['a', 'b'], unit);
+        if (result !== joined) {
+          throw new Error(`reassemble(..., '${unit}') gave ${JSON.stringify(result)}, expected ${JSON.stringify(joined)}`);
+        }
+      }
+    },
+  },
+  ...['', '   \n  '].flatMap(text => METHODS.map(method => ({
+    name: `cutUp ${method} returns ${JSON.stringify(text)} unchanged`,
+    check: () => {
+      const result = cutUp(text, method, { lineWidth: 40 });
+      if (result !== text) {
+        throw new Error(`expected ${JSON.stringify(text)}, got ${JSON.stringify(result)}`);
+      }
+    },
+  }))),
+  {
+    name: "smartWrap returns '' unchanged",
+    check: () => {
+      if (smartWrap('', 20) !== '') throw new Error('expected empty string');
+    },
+  },
+];
+
+// Sentence detection (#43, part 2): abbreviations and a following lowercase
+// letter don't end a sentence. Expected arrays are the issue's exact spec.
+const SENTENCE_DETECTION_CASES = [
+  { input: 'Dr. Smith came. He left.', expected: ['Dr. Smith came.', 'He left.'] },
+  { input: 'Use e.g. this one. Ok.', expected: ['Use e.g. this one.', 'Ok.'] },
+  { input: 'Wait... then go. Done.', expected: ['Wait... then go.', 'Done.'] },
+  { input: 'Wait... Then go.', expected: ['Wait...', 'Then go.'] },
+  { input: 'Pi is 3.5 today. Yes.', expected: ['Pi is 3.5 today.', 'Yes.'] },
+  { input: 'Is it? yes. No!', expected: ['Is it? yes.', 'No!'] },
+];
+
+// Every ordering of `items`, so a shuffled output can be matched exactly
+// against the expected sentences without re-tokenizing it.
+function permutations(items) {
+  if (items.length <= 1) return [items];
+  return items.flatMap((item, i) =>
+    permutations([...items.slice(0, i), ...items.slice(i + 1)]).map(rest => [item, ...rest]));
+}
+
+const SENTENCE_SHUFFLE_RUNS = 50;
+
+const sentenceDetectionTestCases = [
+  ...SENTENCE_DETECTION_CASES.map(({ input, expected }) => ({
+    name: `tokenize sentence: ${JSON.stringify(input)}`,
+    check: () => {
+      const result = tokenize(input, 'sentence');
+      if (JSON.stringify(result) !== JSON.stringify(expected)) {
+        throw new Error(`expected ${JSON.stringify(expected)}, got ${JSON.stringify(result)}`);
+      }
+    },
+  })),
+  ...SENTENCE_DETECTION_CASES.map(({ input, expected }) => ({
+    name: `sentence-shuffle keeps the same sentences: ${JSON.stringify(input)}`,
+    check: () => {
+      const allowed = new Set(permutations(expected).map(order => order.join(' ')));
+      for (let run = 0; run < SENTENCE_SHUFFLE_RUNS; run++) {
+        const result = cutUp(input, 'sentence-shuffle');
+        if (!allowed.has(result)) {
+          throw new Error(`output is not a reordering of ${JSON.stringify(expected)}: ${JSON.stringify(result)}`);
+        }
+      }
+    },
+  })),
+  {
+    name: 'Mr., Mrs., Ms., St., vs. and i.e. do not end a sentence',
+    check: () => {
+      const input = 'Mr. Lee met Mrs. Lee. Ms. Kay saw St. Paul. It was A vs. B. Fine, i.e. good.';
+      const expected = ['Mr. Lee met Mrs. Lee.', 'Ms. Kay saw St. Paul.', 'It was A vs. B.', 'Fine, i.e. good.'];
+      const result = tokenize(input, 'sentence');
+      if (JSON.stringify(result) !== JSON.stringify(expected)) {
+        throw new Error(`expected ${JSON.stringify(expected)}, got ${JSON.stringify(result)}`);
+      }
+    },
+  },
+];
+
+function runInputValidationTests() {
+  return runCheckCases('INPUT VALIDATION TESTS', inputValidationTestCases);
+}
+
+function runSentenceDetectionTests() {
+  return runCheckCases('SENTENCE DETECTION TESTS', sentenceDetectionTestCases);
+}
+
 export {
   runRegressionTests,
   runSmartWrapTests,
@@ -768,6 +981,8 @@ export {
   runExportTests,
   runHistoryTests,
   runStyleTests,
+  runInputValidationTests,
+  runSentenceDetectionTests,
 };
 
 // Only auto-run when this file is executed directly (e.g. `node
@@ -780,9 +995,11 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const exportSuccess = runExportTests();
   const historySuccess = runHistoryTests();
   const styleSuccess = runStyleTests();
+  const inputValidationSuccess = runInputValidationTests();
+  const sentenceDetectionSuccess = runSentenceDetectionTests();
   process.exit(
     regressionSuccess && smartWrapSuccess && reassembleSuccess && quadrantWordIntegritySuccess &&
-      exportSuccess && historySuccess && styleSuccess
+      exportSuccess && historySuccess && styleSuccess && inputValidationSuccess && sentenceDetectionSuccess
       ? 0
       : 1
   );
