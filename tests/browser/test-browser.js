@@ -484,6 +484,9 @@ const tests = [
       await page.click('#moreButton');
       await assertClosed('after More again');
       await open();
+      // Focus starts inside the panel, so focus on More afterwards proves Esc moved it there.
+      await page.focus('#wrapButton');
+      assert(await page.evaluate(() => document.activeElement.id) === 'wrapButton', 'focus did not move into the panel');
       await page.keyboard.press('Escape');
       await assertClosed('after Esc');
       assert(await page.evaluate(() => document.activeElement.id) === 'moreButton', 'Esc did not return focus to More');
@@ -491,6 +494,23 @@ const tests = [
       // A point on the text that the panel does not cover.
       await page.click('#input', { position: { x: 20, y: 10 } });
       await assertClosed('after a tap on the text');
+    },
+  },
+  {
+    name: `phone at ${PHONE.width}x${PHONE.height}: Esc in Help opened over the More panel closes only Help; a second Esc closes the panel`,
+    ...PHONE,
+    run: async ({ page }) => {
+      await page.click('#moreButton');
+      assert(await isExpanded(page) === 'true', 'More did not open the panel');
+      await page.click('#helpToggle');
+      assert(await page.$eval('#helpDialog', el => el.open), 'Help did not open');
+      await page.keyboard.press('Escape');
+      assert(!await page.$eval('#helpDialog', el => el.open), 'Esc did not close Help');
+      assert(await isExpanded(page) === 'true', 'Esc in Help also closed the More panel (aria-expanded is false)');
+      assert(await box(page, '#wrapButton') !== null, 'Esc in Help hid the panel\'s controls');
+      await page.keyboard.press('Escape');
+      assert(await isExpanded(page) === 'false', 'a second Esc did not close the More panel');
+      assert(await box(page, '#wrapButton') === null, 'a second Esc left the panel\'s controls displayed');
     },
   },
   {
