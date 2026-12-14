@@ -48,6 +48,10 @@ export const EXPORT_MIME_TYPE = 'text/plain;charset=utf-8';
 // How long the Copy button's "Copied" / "Could not copy" message stays up.
 export const COPY_STATUS_CLEAR_MS = 2000;
 
+// How long the Random Wikipedia error stays up: long enough to read its
+// sentence, after which it stops covering the bottom of the text on phones (#74).
+export const WIKIPEDIA_STATUS_CLEAR_MS = 4000;
+
 // "Random Wikipedia Article" insert: each click inserts at least this many
 // words (not counting the title line) from a single article, trying up to
 // WIKIPEDIA_MAX_ARTICLES articles. Sections shorter than

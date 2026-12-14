@@ -9,7 +9,7 @@ import { readFile } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
-import { METHODS, DEFAULT_INPUT_TEXT } from '../../src/constants.js';
+import { METHODS, DEFAULT_INPUT_TEXT, WIKIPEDIA_STATUS_CLEAR_MS } from '../../src/constants.js';
 
 const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const MIME_TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
@@ -97,6 +97,22 @@ async function showWikipediaStatus(page) {
   await page.click('#wikipediaButton');
   await page.waitForFunction(() => !document.getElementById('wikipediaButton').disabled);
 }
+
+// Holds every Wikipedia request from now on until release() is called, then
+// aborts it, so Random Wikipedia stays loading for as long as a test needs.
+async function holdWikipedia(page) {
+  let release;
+  const released = new Promise(resolve => { release = resolve; });
+  await page.route(url => url.hostname.endsWith('wikipedia.org'), async route => {
+    await released;
+    await route.abort();
+  });
+  return release;
+}
+
+const WIKIPEDIA_ERROR = 'Could not load a Wikipedia article. Try again.';
+const WIKIPEDIA_LOADING = 'Loading random article…';
+const wikipediaStatusText = page => page.textContent('#wikipediaStatus');
 
 async function checkLayout(page, when) {
   const { scrollWidth, innerWidth, offscreen, statusHeight } = await page.evaluate(() => ({
@@ -605,6 +621,57 @@ const tests = [
       await checkAboveStrip('copyStatus');
       await page.waitForFunction(() => document.getElementById('copyStatus').textContent === '');
       assert(await box(page, '#copyStatus') === null, '#copyStatus is still displayed after it cleared');
+    },
+  },
+  {
+    name: `Random Wikipedia at ${PHONE.width}x${PHONE.height}: the error clears itself after ${WIKIPEDIA_STATUS_CLEAR_MS}ms and then takes no space`,
+    ...PHONE,
+    run: async ({ page }) => {
+      await page.clock.install();
+      await showWikipediaStatus(page);
+      assert(await wikipediaStatusText(page) === WIKIPEDIA_ERROR, `the status reads "${await wikipediaStatusText(page)}" after a failed fetch`);
+      assert(await box(page, '#wikipediaStatus') !== null, '#wikipediaStatus is not displayed after a failed fetch');
+      await page.clock.runFor(WIKIPEDIA_STATUS_CLEAR_MS - 100);
+      assert(await wikipediaStatusText(page) === WIKIPEDIA_ERROR, 'the error cleared before it could be read');
+      await page.clock.runFor(100);
+      assert(await wikipediaStatusText(page) === '', `the status still reads "${await wikipediaStatusText(page)}" ${WIKIPEDIA_STATUS_CLEAR_MS}ms after the error`);
+      assert(await box(page, '#wikipediaStatus') === null, '#wikipediaStatus still takes up space after it cleared');
+    },
+  },
+  {
+    name: `Random Wikipedia: "Loading" stays up for a request slower than ${WIKIPEDIA_STATUS_CLEAR_MS}ms, and the error's delay starts when it shows`,
+    run: async ({ page }) => {
+      await page.clock.install();
+      const release = await holdWikipedia(page);
+      await page.click('#wikipediaButton');
+      await page.clock.runFor(WIKIPEDIA_STATUS_CLEAR_MS * 2);
+      assert(await wikipediaStatusText(page) === WIKIPEDIA_LOADING, `the status reads "${await wikipediaStatusText(page)}" while the request is pending`);
+      assert(await page.isDisabled('#wikipediaButton'), 'the button is enabled while the request is pending');
+      release();
+      await page.waitForFunction(() => !document.getElementById('wikipediaButton').disabled);
+      assert(await wikipediaStatusText(page) === WIKIPEDIA_ERROR, `the status reads "${await wikipediaStatusText(page)}" after the slow request failed`);
+      await page.clock.runFor(WIKIPEDIA_STATUS_CLEAR_MS - 100);
+      assert(await wikipediaStatusText(page) === WIKIPEDIA_ERROR, 'the error after a slow request cleared before it could be read');
+      await page.clock.runFor(100);
+      assert(await wikipediaStatusText(page) === '', `the status still reads "${await wikipediaStatusText(page)}" ${WIKIPEDIA_STATUS_CLEAR_MS}ms after the error`);
+    },
+  },
+  {
+    name: 'Random Wikipedia: a new click cancels the previous error\'s pending clear, so it cannot wipe the new message',
+    run: async ({ page }) => {
+      await page.clock.install();
+      await showWikipediaStatus(page);
+      await page.clock.runFor(WIKIPEDIA_STATUS_CLEAR_MS - 100);
+      const release = await holdWikipedia(page);
+      await page.click('#wikipediaButton');
+      await page.clock.runFor(200);
+      assert(await wikipediaStatusText(page) === WIKIPEDIA_LOADING, `the first error's timer left "${await wikipediaStatusText(page)}" during the second request`);
+      release();
+      await page.waitForFunction(() => !document.getElementById('wikipediaButton').disabled);
+      await page.clock.runFor(WIKIPEDIA_STATUS_CLEAR_MS - 100);
+      assert(await wikipediaStatusText(page) === WIKIPEDIA_ERROR, `the second error reads "${await wikipediaStatusText(page)}" before its own delay is up`);
+      await page.clock.runFor(100);
+      assert(await wikipediaStatusText(page) === '', `the second error still reads "${await wikipediaStatusText(page)}" ${WIKIPEDIA_STATUS_CLEAR_MS}ms after it showed`);
     },
   },
   {
