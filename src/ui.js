@@ -1,5 +1,5 @@
 import { cutUp, smartWrap } from './cutup.js';
-import { DEFAULT_LINE_WIDTH, WIDTH_SLIDER_MIN, WIDTH_SLIDER_MAX, WIDTH_SLIDER_STEP, WIDTH_BUTTON_STEP, DEFAULT_INPUT_TEXT, COPY_STATUS_CLEAR_MS } from './constants.js';
+import { DEFAULT_LINE_WIDTH, WIDTH_SLIDER_MIN, WIDTH_SLIDER_MAX, WIDTH_SLIDER_STEP, WIDTH_BUTTON_STEP, DEFAULT_INPUT_TEXT, COPY_STATUS_CLEAR_MS, WIKIPEDIA_STATUS_CLEAR_MS } from './constants.js';
 import { getSelectedMethod, setSelectedMethod, getSelectedWidth, setSelectedWidth } from './state.js';
 import { fetchRandomWikipediaText, appendSourceText } from './wikipedia.js';
 import { buildExportPayload } from './export.js';
@@ -148,7 +148,10 @@ export function initializeUI() {
   // starting point until there are at least WIKIPEDIA_MIN_WORDS words, and
   // appends them to the input textarea so several sources can be
   // built up and cut together. Entirely client-side via Wikipedia's public API.
+  // The error clears itself; a new click cancels that so it can't wipe the new message.
+  let wikipediaStatusTimer;
   async function performInsertWikipedia() {
+    clearTimeout(wikipediaStatusTimer);
     wikipediaButton.disabled = true;
     wikipediaStatus.textContent = 'Loading random article…';
 
@@ -160,6 +163,7 @@ export function initializeUI() {
     } catch (error) {
       console.error('Wikipedia fetch error:', error.message);
       wikipediaStatus.textContent = 'Could not load a Wikipedia article. Try again.';
+      wikipediaStatusTimer = setTimeout(() => { wikipediaStatus.textContent = ''; }, WIKIPEDIA_STATUS_CLEAR_MS);
     } finally {
       wikipediaButton.disabled = false;
     }
