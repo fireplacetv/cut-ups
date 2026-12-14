@@ -17,6 +17,8 @@ export const DEFAULT_SEGMENT_COUNT = 4;
 export const WIDTH_SLIDER_MIN = 40;
 export const WIDTH_SLIDER_MAX = 120;
 export const WIDTH_SLIDER_STEP = 1;
+// How far each press of the phone layout's -/+ line-width buttons moves the width.
+export const WIDTH_BUTTON_STEP = 5;
 
 // Maps each cut-up method to the text unit (word/line/sentence/quadrant)
 // that cutUp() should tokenize on before applying the method.

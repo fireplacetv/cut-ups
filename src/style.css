@@ -9,6 +9,8 @@
   --rule: #8a8374;
   --accent: #b3261e;
   --backdrop: rgba(27, 26, 23, 0.55);
+  /* --paper at zero alpha: the far end of the phone strip's edge fades. */
+  --paper-clear: rgba(245, 241, 230, 0);
 
   --font-mono: ui-monospace, 'SFMono-Regular', Menlo, Monaco, Consolas, 'Liberation Mono', 'Ubuntu Mono', monospace;
   --font-serif: ui-serif, Georgia, Cambria, 'Times New Roman', Times, serif;
@@ -173,20 +175,15 @@ textarea {
   flex: 0 0 auto;
 }
 
-/* The groups after Technique. They sit in .more-panel, which is a box only on
-   phones; elsewhere display: contents leaves them in the controls' row or column. */
-.more-panel > .control-group {
+.control-group + .control-group {
   border-left: 1px solid var(--rule);
   padding-left: 12px;
 }
 
-.more-panel {
-  display: contents;
-}
-
-/* Phone-only: the More button and the techniques' short names. */
-.more-btn,
-.method-short {
+/* Phone-only: the techniques' short names and the line-width -/+ buttons
+   (.width-group outranks .btn-icon's display). */
+.method-short,
+.width-group .width-step {
   display: none;
 }
 
@@ -481,7 +478,7 @@ textarea {
     flex-direction: column;
   }
 
-  .more-panel > .control-group {
+  .control-group + .control-group {
     border-left: none;
     padding-left: 0;
     border-top: 1px solid var(--rule);
@@ -532,10 +529,10 @@ textarea {
   }
 }
 
-/* Phone layout (epic #72), for portrait phones: a one-row header, the
-   controls in a bottom bar with a More panel, and a page that fits the
-   screen so only the text scrolls. Comes after the 768px block so it
-   overrides it. */
+/* Phone layout (epic #72), for portrait phones: a one-row header, every
+   control in one strip at the bottom that scrolls sideways, and a page that
+   fits the screen so only the text scrolls. Comes after the 768px block so
+   it overrides it. */
 @media (max-width: 600px) {
   .app-header {
     padding: 4px 12px;
@@ -570,15 +567,21 @@ textarea {
     min-width: 44px;
   }
 
-  /* Bottom bar: the five techniques, Undo and More, docked to the bottom of
-     the screen rather than floating over the text, so no line is hidden. */
+  /* The strip: every control in one row, docked to the bottom of the screen
+     rather than floating over the text, so no line is hidden. It scrolls
+     sideways inside itself; the cut-off control at the edge and the edge
+     fades show there is more. */
   :root {
     --bar-pad: 6px;
     --bar-gap: 4px;
     --bar-button-height: 48px;
-    --bar-icon-width: 44px;
-    /* The 1px is the bar's top border. */
+    /* Five of these, Undo and part of Redo fit across 375px. */
+    --bar-method-width: 56px;
+    --bar-fade-width: 16px;
+    /* The 1px is the strip's top border. */
     --bar-height: calc(var(--bar-button-height) + 2 * var(--bar-pad) + 1px);
+    --status-line-height: 18px;
+    --status-pad: 6px;
   }
 
   .controls-panel {
@@ -589,48 +592,99 @@ textarea {
     z-index: 10;
     flex-direction: row;
     flex-wrap: nowrap;
+    align-items: center;
     gap: var(--bar-gap);
     padding: var(--bar-pad);
     border-top: 1px solid var(--ink);
     border-bottom: none;
     background: var(--paper);
+    overflow-x: auto;
+    overflow-y: hidden;
+    /* A swipe past either end doesn't move the page or go back a page. */
+    overscroll-behavior-x: contain;
+    /* A control scrolled into view by Tab clears the edge fade. */
+    scroll-padding-inline: var(--bar-fade-width);
+    scrollbar-width: none;
   }
 
-  .controls-panel > .control-group {
-    flex: 1 1 auto;
-    min-width: 0;
-  }
-
-  .controls-panel > .control-group > .group-label {
+  .controls-panel::-webkit-scrollbar {
     display: none;
   }
 
-  .method-buttons {
-    flex-wrap: nowrap;
-    gap: var(--bar-gap);
+  /* The groups and their inner rows hand their controls to the strip. */
+  .controls-panel .control-group,
+  .controls-panel .method-buttons,
+  .controls-panel .group-controls,
+  .controls-panel .width-group,
+  .controls-panel .icon-buttons {
+    display: contents;
   }
 
-  /* Icon over a short name, so five fit next to Undo and More at 375px. */
-  .btn-method,
-  .more-btn {
+  .controls-panel .group-label,
+  .width-slider,
+  .width-label-text {
+    display: none;
+  }
+
+  .controls-panel .btn {
+    flex: 0 0 auto;
+    width: auto;
+    min-height: var(--bar-button-height);
+  }
+
+  /* Techniques, then Undo and Redo, then the rest in page order. */
+  .controls-panel .btn-method {
+    order: -2;
+  }
+
+  #undoButton,
+  #redoButton {
+    order: -1;
+  }
+
+  /* Fixed, so they stay at the strip's edges while its controls scroll.
+     ui.js sets fade-start and fade-end while there is more that way. */
+  .controls-panel::before,
+  .controls-panel::after {
+    content: '';
+    position: fixed;
+    bottom: 0;
+    z-index: 1;
+    width: var(--bar-fade-width);
+    height: calc(var(--bar-height) - 1px);
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .controls-panel::before {
+    left: 0;
+    background: linear-gradient(to right, var(--paper), var(--paper-clear));
+  }
+
+  .controls-panel::after {
+    right: 0;
+    background: linear-gradient(to left, var(--paper), var(--paper-clear));
+  }
+
+  .controls-panel.fade-start::before,
+  .controls-panel.fade-end::after {
+    opacity: 1;
+  }
+
+  /* Icon over a short name. */
+  .controls-panel .btn-method {
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
     gap: 3px;
-    min-height: var(--bar-button-height);
+    flex-basis: var(--bar-method-width);
     padding: 2px;
     font-size: 0.6875rem;
     line-height: 1;
   }
 
-  .btn-method {
-    flex: 1 1 0;
-    min-width: 0;
-  }
-
-  .btn-method .method-icon,
-  .more-btn .method-icon {
+  .btn-method .method-icon {
     width: 16px;
     height: 16px;
     margin-right: 0;
@@ -644,69 +698,44 @@ textarea {
     display: inline;
   }
 
-  /* margin-left leaves the slot Undo is fixed into, between the techniques and More. */
-  .more-btn {
-    flex: 0 0 var(--bar-icon-width);
-    margin-left: calc(var(--bar-icon-width) + var(--bar-gap));
+  .width-group .width-step {
+    display: inline-flex;
+    font-size: 1.125rem;
   }
 
-  .more-btn[aria-expanded="true"] {
-    background: var(--ink);
-    color: var(--paper-raised);
+  /* Wide enough for "120ch", so the strip doesn't shift as the width changes. */
+  .width-group label {
+    min-width: 5ch;
+    text-align: center;
+    text-transform: none;
+    letter-spacing: 0;
   }
 
-  /* Undo lives in the Text group (the More panel) but shows in the bar, open
-     or closed, so it is fixed into the slot left of More. */
-  #undoButton {
-    position: fixed;
-    bottom: var(--bar-pad);
-    right: calc(var(--bar-pad) + var(--bar-icon-width) + var(--bar-gap));
-    width: var(--bar-icon-width);
-    min-height: 0;
-    height: var(--bar-button-height);
-  }
-
-  /* The More panel floats over the text, above the bar, only while open. */
-  .more-panel {
-    display: block;
+  /* Status lines sit just above the strip while they have text; :empty
+     (above) hides them otherwise. Fixed, so the strip's sideways scroll
+     doesn't clip them. Copy's message is one short line, so when both show,
+     Wikipedia's goes above it. */
+  .control-status {
     position: fixed;
     left: 0;
     right: 0;
     bottom: var(--bar-height);
-  }
-
-  .more-panel:not(.is-open) > .control-group:not(.text-group),
-  .more-panel:not(.is-open) .text-group > .group-label,
-  .more-panel:not(.is-open) .icon-buttons > :not(#undoButton) {
-    display: none;
-  }
-
-  /* Closed, only fixed-position Undo is left, so the panel draws nothing. */
-  .more-panel:not(.is-open) > .text-group {
-    border-top: none;
-    padding-top: 0;
-  }
-
-  .more-panel.is-open {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    max-height: calc(100vh - var(--bar-height));
-    max-height: calc(100dvh - var(--bar-height));
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    padding: 12px;
+    padding: var(--status-pad) 12px;
+    line-height: var(--status-line-height);
     background: var(--paper);
-    border-top: 1px solid var(--ink);
+    border-top: 1px solid var(--rule);
   }
 
-  .more-panel > .control-group:first-child {
-    border-top: none;
-    padding-top: 0;
+  #copyStatus {
+    white-space: nowrap;
+  }
+
+  .controls-panel:has(#copyStatus:not(:empty)) #wikipediaStatus {
+    bottom: calc(var(--bar-height) + var(--status-line-height) + 2 * var(--status-pad) + 1px);
   }
 
   /* The page is exactly the screen's height and never scrolls: the textarea
-     takes the space between the header and the bar and scrolls on its own.
+     takes the space between the header and the strip and scrolls on its own.
      dvh leaves out Safari's toolbars; vh is the fallback. */
   body {
     height: 100vh;
@@ -715,7 +744,7 @@ textarea {
 
   /* min-height: 0 on the flex items lets them shrink to the screen instead
      of growing with the text. The bottom padding keeps the text out from
-     under the fixed bar. */
+     under the fixed strip. */
   .app-main {
     min-height: 0;
     padding: 8px 12px calc(var(--bar-height) + 8px);

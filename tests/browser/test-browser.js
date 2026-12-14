@@ -22,11 +22,16 @@ const MIN_TARGET_PX = 44;
 const PHONE = { width: 375, height: 629 };
 const MAX_PHONE_HEADER_PX = 56;
 const MAX_PHONE_BAR_PX = 64;
-// On phones the bar is the controls panel docked to the bottom of the screen.
+// On phones the bar is the controls panel: one strip docked to the bottom of
+// the screen that scrolls sideways (#74).
 const BAR = '.controls-panel';
-// The controls More shows on phones, and the status lines that go with them.
-const MORE_CONTROLS = ['widthSlider', 'wrapButton', 'wikipediaButton', 'redoButton', 'copyButton', 'clearButton', 'downloadButton'];
-const MORE_STATUSES = ['wikipediaStatus', 'copyStatus'];
+// Every control in the strip, left to right.
+const STRIP_ORDER = [...METHODS, 'undoButton', 'redoButton', 'widthNarrower', 'widthWider', 'wrapButton', 'wikipediaButton', 'copyButton', 'clearButton', 'downloadButton'];
+const STATUSES = ['wikipediaStatus', 'copyStatus'];
+// The line-width range, and how far each - or + press on phones moves it (#74).
+const WIDTH_MIN = 40;
+const WIDTH_MAX = 120;
+const WIDTH_BUTTON_STEP = 5;
 const LONG_TEXT = Array(10).fill(DEFAULT_INPUT_TEXT).join('\n\n');
 // The textarea's share of the screen on phones (#75), and how close it sits to the header and the bar.
 const MIN_PHONE_TEXT_SHARE = 0.7;
@@ -98,9 +103,22 @@ async function checkLayout(page, when) {
     scrollWidth: document.documentElement.scrollWidth,
     innerWidth: window.innerWidth,
     // Anything past the right edge, which `overflow-x: hidden` would hide
-    // from the scrollWidth check (#50's status was off-screen).
+    // from the scrollWidth check (#50's status was off-screen). The one
+    // exception is content of a sideways-scrolling container that is itself
+    // on screen, such as the phone strip (#74), as far as scrolling it reaches.
     offscreen: [...document.body.querySelectorAll('*')]
       .filter(el => el.getClientRects().length > 0 && el.getBoundingClientRect().right > window.innerWidth + 0.5)
+      .filter(el => {
+        for (let s = el.parentElement; s; s = s.parentElement) {
+          const scrolls = ['auto', 'scroll'].includes(getComputedStyle(s).overflowX) && s.scrollWidth > s.clientWidth;
+          if (scrolls) {
+            const room = s.scrollWidth - s.clientWidth - s.scrollLeft;
+            const sRight = s.getBoundingClientRect().right;
+            return sRight > window.innerWidth + 0.5 || el.getBoundingClientRect().right - room > sRight + 0.5;
+          }
+        }
+        return true;
+      })
       .map(el => el.id || el.className || el.tagName),
     statusHeight: document.getElementById('wikipediaStatus').getBoundingClientRect().height,
   }));
@@ -120,15 +138,15 @@ function box(page, selector) {
   });
 }
 
-// Visible controls (buttons, inputs, links) inside a container, by id or data-method.
-function visibleControls(page, selector) {
-  return page.$eval(selector, el => [...el.querySelectorAll('button, input, a, select, textarea')]
+// The strip's displayed buttons and inputs, left to right, with their boxes.
+function stripControls(page) {
+  return page.$eval(BAR, el => [...el.querySelectorAll('button, input')]
     .filter(c => c.getClientRects().length > 0)
-    .map(c => c.id || c.dataset.method));
-}
-
-function isExpanded(page) {
-  return page.$eval('#moreButton', el => el.getAttribute('aria-expanded'));
+    .map(c => {
+      const { top, bottom, left, right, width, height } = c.getBoundingClientRect();
+      return { id: c.id || c.dataset.method, top, bottom, left, right, width, height };
+    })
+    .sort((a, b) => a.left - b.left));
 }
 
 // The name Chromium itself gives an element, from its accessibility tree.
@@ -182,10 +200,6 @@ const tests = [
     width,
     run: async ({ page }) => {
       await checkLayout(page, 'on load');
-      // On phones Random Wikipedia is in the More panel (#74).
-      if (await page.isVisible('#moreButton')) {
-        await page.click('#moreButton');
-      }
       await showWikipediaStatus(page);
       await checkLayout(page, 'with a status message');
     },
@@ -383,17 +397,18 @@ const tests = [
     },
   },
   {
-    name: `phone bar at ${PHONE.width}x${PHONE.height}: exactly the five techniques, Undo and More, ${MIN_TARGET_PX}x${MIN_TARGET_PX} or larger, docked to the bottom`,
+    name: `phone strip at ${PHONE.width}x${PHONE.height}: every control in order, no More button or panel, at most ${MAX_PHONE_BAR_PX}px tall, ${MIN_TARGET_PX}x${MIN_TARGET_PX} controls, docked to the bottom`,
     ...PHONE,
     run: async ({ page }) => {
-      const shown = await visibleControls(page, BAR);
-      assert([...shown].sort().join() === [...METHODS, 'undoButton', 'moreButton'].sort().join(), `the bar shows ${shown.join(', ')}`);
+      const controls = await stripControls(page);
+      assert(controls.map(c => c.id).join() === STRIP_ORDER.join(), `the strip shows, in order: ${controls.map(c => c.id).join(', ')}`);
+      const more = await page.getByRole('button', { name: /more/i }).evaluateAll(els => els.filter(el => el.checkVisibility()).length);
+      assert(more === 0 && await page.$('#morePanel') === null, 'there is still a More button or panel');
       const bar = await box(page, BAR);
-      assert(bar.height <= MAX_PHONE_BAR_PX, `the bar is ${bar.height}px tall`);
-      for (const selector of [...METHODS.map(m => `[data-method="${m}"]`), '#undoButton', '#moreButton']) {
-        const target = await box(page, selector);
-        assert(target.width >= MIN_TARGET_PX && target.height >= MIN_TARGET_PX, `${selector} is ${target.width}x${target.height}`);
-        assert(target.top >= bar.top - 0.5 && target.bottom <= bar.bottom + 0.5, `${selector} is not inside the bar`);
+      assert(bar.height <= MAX_PHONE_BAR_PX, `the strip is ${bar.height}px tall`);
+      for (const c of controls) {
+        assert(c.width >= MIN_TARGET_PX && c.height >= MIN_TARGET_PX, `#${c.id} is ${c.width}x${c.height}`);
+        assert(c.top >= bar.top - 0.5 && c.bottom <= bar.bottom + 0.5, `#${c.id} is not inside the strip`);
       }
       const names = await page.$$eval('.btn-method', els => els.map(el => {
         const icon = el.querySelector('svg').getBoundingClientRect();
@@ -406,7 +421,7 @@ const tests = [
       assert(new Set(names.map(n => n.name)).size === METHODS.length, `technique names are not distinct: ${names.map(n => n.name)}`);
       const bottomGap = async when => {
         const { bottom, innerHeight } = await page.$eval(BAR, el => ({ bottom: el.getBoundingClientRect().bottom, innerHeight: window.innerHeight }));
-        assert(Math.abs(bottom - innerHeight) <= 1, `${when}: the bar's bottom is at ${bottom}px in a ${innerHeight}px viewport`);
+        assert(Math.abs(bottom - innerHeight) <= 1, `${when}: the strip's bottom is at ${bottom}px in a ${innerHeight}px viewport`);
       };
       await bottomGap('on load');
       await page.fill('#input', LONG_TEXT);
@@ -416,105 +431,174 @@ const tests = [
     },
   },
   {
-    name: `phone at ${PHONE.width}x${PHONE.height}: line width, Wrap Text, Random Wikipedia, Redo, Copy, Clear and Download are hidden until More is pressed`,
+    name: `phone strip at ${PHONE.width}x${PHONE.height}: scrolls sideways inside itself to Download, and the page never scrolls sideways`,
     ...PHONE,
     run: async ({ page }) => {
-      const displayed = () => page.evaluate(ids => ids.filter(id => document.getElementById(id).getClientRects().length > 0), MORE_CONTROLS);
-      const before = await displayed();
-      assert(before.length === 0, `displayed before More: ${before.join(', ')}`);
-      await page.click('#moreButton');
-      const after = await displayed();
-      assert(after.length === MORE_CONTROLS.length, `displayed after More: ${after.join(', ')}`);
+      const pageWidth = () => page.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth }));
+      const before = await pageWidth();
+      assert(before.scrollWidth <= before.innerWidth, `before: the page is ${before.scrollWidth}px wide in a ${before.innerWidth}px viewport`);
+      const strip = await page.$eval(BAR, el => ({
+        scrollWidth: el.scrollWidth, clientWidth: el.clientWidth, overscroll: getComputedStyle(el).overscrollBehaviorX,
+      }));
+      assert(strip.scrollWidth > strip.clientWidth, `the strip does not scroll (${strip.scrollWidth}px in ${strip.clientWidth}px)`);
+      assert(['contain', 'none'].includes(strip.overscroll), `overscroll-behavior-x is ${strip.overscroll}`);
+      await page.$eval(BAR, el => { el.scrollLeft = el.scrollWidth; });
+      await page.evaluate(() => new Promise(requestAnimationFrame));
+      const [download, bar] = [await box(page, '#downloadButton'), await box(page, BAR)];
+      const after = await pageWidth();
+      assert(download.left >= 0 && download.right <= after.innerWidth && download.left >= bar.left && download.right <= bar.right,
+        `Download is at ${download.left}-${download.right}px in a ${after.innerWidth}px viewport`);
+      assert(after.scrollWidth <= after.innerWidth, `after: the page is ${after.scrollWidth}px wide in a ${after.innerWidth}px viewport`);
     },
   },
   {
-    name: `phone More at ${PHONE.width}x${PHONE.height}: aria-expanded and aria-controls; opens a panel above the bar, inside the viewport, holding those controls and both status lines`,
+    name: `phone strip at ${PHONE.width}x${PHONE.height}: on load the techniques and Undo are fully on screen and the next control is cut off at the right edge`,
     ...PHONE,
     run: async ({ page }) => {
-      assert(await page.getByRole('button', { name: 'More', exact: true }).count() === 1, 'no button named "More"');
-      assert(await isExpanded(page) === 'false', `aria-expanded is ${await isExpanded(page)} before More`);
-      const panelId = await page.$eval('#moreButton', el => el.getAttribute('aria-controls'));
-      assert(panelId && await page.$(`#${panelId}`), `aria-controls names "${panelId}", which is not an element`);
-      await page.click('#moreButton');
-      assert(await isExpanded(page) === 'true', `aria-expanded is ${await isExpanded(page)} after More`);
-      // With both status lines showing, the panel is at its tallest.
+      const controls = await stripControls(page);
+      const innerWidth = await page.evaluate(() => window.innerWidth);
+      const first = controls.slice(0, METHODS.length + 1);
+      assert(first.map(c => c.id).join() === [...METHODS, 'undoButton'].join(), `the strip starts with ${first.map(c => c.id).join(', ')}`);
+      for (const c of first) {
+        assert(c.left >= 0 && c.right <= innerWidth, `#${c.id} is at ${c.left}-${c.right}px in a ${innerWidth}px viewport`);
+      }
+      const next = controls[METHODS.length + 1];
+      assert(next.left < innerWidth && next.right > innerWidth, `the next control #${next.id} is at ${next.left}-${next.right}px, not cut off at ${innerWidth}px`);
+    },
+  },
+  {
+    name: `phone strip at ${PHONE.width}x${PHONE.height}: an edge fade shows on the side that has more to scroll`,
+    ...PHONE,
+    run: async ({ page }) => {
+      const fades = () => page.$eval(BAR, el => ({
+        left: Number(getComputedStyle(el, '::before').opacity), right: Number(getComputedStyle(el, '::after').opacity),
+        leftShown: getComputedStyle(el, '::before').content !== 'none', rightShown: getComputedStyle(el, '::after').content !== 'none',
+      }));
+      const onLoad = await fades();
+      assert(onLoad.rightShown && onLoad.right > 0 && onLoad.left === 0, `on load: left fade ${onLoad.left}, right fade ${onLoad.right}`);
+      await page.$eval(BAR, el => { el.scrollLeft = el.scrollWidth / 4; });
+      await page.waitForFunction(sel => Number(getComputedStyle(document.querySelector(sel), '::before').opacity) > 0, BAR);
+      const middle = await fades();
+      assert(middle.leftShown && middle.left > 0 && middle.right > 0, `in the middle: left fade ${middle.left}, right fade ${middle.right}`);
+      await page.$eval(BAR, el => { el.scrollLeft = el.scrollWidth; });
+      await page.waitForFunction(sel => Number(getComputedStyle(document.querySelector(sel), '::after').opacity) === 0, BAR);
+      const end = await fades();
+      assert(end.left > 0 && end.right === 0, `at the end: left fade ${end.left}, right fade ${end.right}`);
+    },
+  },
+  {
+    name: `phone line width at ${PHONE.width}x${PHONE.height}: no slider; "Narrower lines", the width and "Wider lines" step by ${WIDTH_BUTTON_STEP} like the slider, disabled at the ends`,
+    ...PHONE,
+    run: async ({ page }) => {
+      assert(await box(page, '#widthSlider') === null, 'the line-width slider is displayed');
+      const narrower = page.getByRole('button', { name: 'Narrower lines', exact: true });
+      const wider = page.getByRole('button', { name: 'Wider lines', exact: true });
+      assert(await narrower.count() === 1 && await wider.count() === 1, 'no single "Narrower lines" and "Wider lines" button');
+      assert(await narrower.isVisible() && await wider.isVisible(), 'the -/+ buttons are not displayed');
+      // The visible width between - and +, for example "80ch".
+      const shownWidth = async () => {
+        const [minus, plus] = [await narrower.boundingBox(), await wider.boundingBox()];
+        const texts = await page.$eval(BAR, (el, [from, to]) => [...el.querySelectorAll('*')]
+          .filter(e => e.checkVisibility() && /^\d+ch$/.test(e.innerText?.trim() ?? ''))
+          .filter(e => { const r = e.getBoundingClientRect(); return r.left >= from - 0.5 && r.right <= to + 0.5; })
+          .map(e => e.innerText.trim()), [minus.x + minus.width, plus.x]);
+        assert(texts.length > 0, 'no width like "80ch" is shown between - and +');
+        return texts[0];
+      };
+      const text = () => page.inputValue('#input');
+      const setSlider = value => page.$eval('#widthSlider', (el, v) => { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); }, value);
+      assert(await shownWidth() === '80ch', `the width shows ${await shownWidth()}`);
+
+      // A press does to the text what moving the slider does, and Wrap Text then wraps at the new width.
+      const original = await text();
+      await narrower.click();
+      assert(await shownWidth() === `${80 - WIDTH_BUTTON_STEP}ch`, `after -: ${await shownWidth()}`);
+      const afterPress = await text();
+      await page.click('#wrapButton');
+      const wrappedByButton = await text();
+      await page.click('#undoButton');
+      await wider.click();
+      assert(await shownWidth() === '80ch', `after + : ${await shownWidth()}`);
+      await page.click('#wrapButton');
+      const wrappedAt80 = await text();
+      await page.click('#undoButton');
+      await setSlider(80 - WIDTH_BUTTON_STEP);
+      const afterSlider = await text();
+      await page.click('#wrapButton');
+      const wrappedBySlider = await text();
+      assert(afterPress === afterSlider && afterPress === original, 'pressing - changed the text differently from moving the slider');
+      assert(wrappedByButton === wrappedBySlider, 'Wrap Text after - differs from Wrap Text after the slider');
+      assert(wrappedByButton !== wrappedAt80 && wrappedByButton.split('\n').every(l => l.length <= 80 - WIDTH_BUTTON_STEP),
+        `Wrap Text after - did not wrap at ${80 - WIDTH_BUTTON_STEP}`);
+
+      await setSlider(80);
+      for (let w = 80; w > WIDTH_MIN; w -= WIDTH_BUTTON_STEP) {
+        assert(await narrower.isEnabled(), `- is disabled at ${w}`);
+        await narrower.click();
+      }
+      assert(await shownWidth() === `${WIDTH_MIN}ch` && await narrower.isDisabled() && await wider.isEnabled(),
+        `at ${await shownWidth()}: - disabled ${await narrower.isDisabled()}, + enabled ${await wider.isEnabled()}`);
+      for (let w = WIDTH_MIN; w < WIDTH_MAX; w += WIDTH_BUTTON_STEP) {
+        assert(await wider.isEnabled(), `+ is disabled at ${w}`);
+        await wider.click();
+      }
+      assert(await shownWidth() === `${WIDTH_MAX}ch` && await wider.isDisabled() && await narrower.isEnabled(),
+        `at ${await shownWidth()}: + disabled ${await wider.isDisabled()}, - enabled ${await narrower.isEnabled()}`);
+    },
+  },
+  {
+    name: `phone strip at ${PHONE.width}x${PHONE.height}: tabbing to a control off-screen in the strip scrolls it fully into view`,
+    ...PHONE,
+    run: async ({ page }) => {
+      const downloadAtLoad = await box(page, '#downloadButton');
+      const innerWidth = await page.evaluate(() => window.innerWidth);
+      assert(downloadAtLoad && downloadAtLoad.left >= innerWidth, `Download is not displayed off-screen on load (${downloadAtLoad?.left}px)`);
+      await page.focus(`[data-method="${METHODS[METHODS.length - 1]}"]`);
+      const reached = [];
+      for (let i = 0; i < STRIP_ORDER.length && !reached.includes('downloadButton'); i++) {
+        await page.keyboard.press('Tab');
+        await page.evaluate(() => new Promise(requestAnimationFrame));
+        const focused = await page.evaluate(sel => {
+          const el = document.activeElement;
+          const { left, right } = el.getBoundingClientRect();
+          return { id: el.id, inStrip: document.querySelector(sel).contains(el), left, right };
+        }, BAR);
+        assert(focused.inStrip, `Tab left the strip at #${focused.id} before reaching Download`);
+        assert(focused.left >= 0 && focused.right <= innerWidth, `#${focused.id} has focus at ${focused.left}-${focused.right}px in a ${innerWidth}px viewport`);
+        reached.push(focused.id);
+      }
+      assert(reached.includes('downloadButton'), `Tab reached only ${reached.join(', ')}`);
+    },
+  },
+  {
+    name: `phone status lines at ${PHONE.width}x${PHONE.height}: no space while empty; shown directly above the strip while they have text, then gone`,
+    ...PHONE,
+    run: async ({ page }) => {
+      const checkAboveStrip = async id => {
+        const [status, bar] = [await box(page, `#${id}`), await box(page, BAR)];
+        const { innerWidth, innerHeight } = await page.evaluate(() => ({ innerWidth: window.innerWidth, innerHeight: window.innerHeight }));
+        assert(status && status.height > 0, `#${id} is not displayed while it has text`);
+        assert(status.top >= 0 && status.left >= 0 && status.right <= innerWidth && status.bottom <= innerHeight,
+          `#${id} (${status.left},${status.top})-(${status.right},${status.bottom}) is not inside the ${innerWidth}x${innerHeight} viewport`);
+        assert(Math.abs(status.bottom - bar.top) <= 1, `#${id} ends at ${status.bottom}px, the strip starts at ${bar.top}px`);
+      };
+      for (const id of STATUSES) {
+        assert(await box(page, `#${id}`) === null, `#${id} takes up space while empty`);
+      }
       await showWikipediaStatus(page);
+      await checkAboveStrip('wikipediaStatus');
+      // The app clears it when an article loads; no test reaches Wikipedia.
+      await page.$eval('#wikipediaStatus', el => { el.textContent = ''; });
+      assert(await box(page, '#wikipediaStatus') === null, '#wikipediaStatus is still displayed after it cleared');
       await page.click('#copyButton');
       await page.waitForFunction(() => document.getElementById('copyStatus').textContent === 'Copied');
-      const held = await page.evaluate(([id, ids]) => ids.filter(i => document.getElementById(id).contains(document.getElementById(i))),
-        [panelId, [...MORE_CONTROLS, ...MORE_STATUSES]]);
-      assert(held.length === MORE_CONTROLS.length + MORE_STATUSES.length, `the panel holds only ${held.join(', ')}`);
-      const panel = await box(page, `#${panelId}`);
-      const bar = await box(page, BAR);
-      const { innerWidth, innerHeight, scrollWidth, overflowY, scrolls } = await page.$eval(`#${panelId}`, el => ({
-        innerWidth: window.innerWidth, innerHeight: window.innerHeight,
-        scrollWidth: document.documentElement.scrollWidth,
-        overflowY: getComputedStyle(el).overflowY, scrolls: el.scrollHeight > el.clientHeight,
-      }));
-      assert(panel.top >= 0 && panel.left >= 0 && panel.right <= innerWidth && panel.bottom <= innerHeight,
-        `the panel (${panel.left},${panel.top})-(${panel.right},${panel.bottom}) is not inside the ${innerWidth}x${innerHeight} viewport`);
-      assert(panel.bottom <= bar.top + 1, `the panel's bottom (${panel.bottom}) is below the bar's top (${bar.top})`);
-      assert(['auto', 'scroll'].includes(overflowY) || !scrolls, `the panel overflows but does not scroll (overflow-y: ${overflowY})`);
-      assert(scrollWidth <= innerWidth, `page is ${scrollWidth}px wide in a ${innerWidth}px viewport`);
-      for (const id of MORE_STATUSES) {
-        const status = await box(page, `#${id}`);
-        assert(status && status.top >= panel.top && status.bottom <= panel.bottom + 0.5, `#${id} is not shown in the panel`);
-      }
+      await checkAboveStrip('copyStatus');
+      await page.waitForFunction(() => document.getElementById('copyStatus').textContent === '');
+      assert(await box(page, '#copyStatus') === null, '#copyStatus is still displayed after it cleared');
     },
   },
   {
-    name: `phone More panel at ${PHONE.width}x${PHONE.height}: stays open while used; closes on More, on Esc (focus back on More) and on a tap on the text`,
-    ...PHONE,
-    run: async ({ page }) => {
-      const open = async () => {
-        await page.click('#moreButton');
-        assert(await isExpanded(page) === 'true', 'More did not open the panel');
-      };
-      const assertClosed = async when => {
-        assert(await isExpanded(page) === 'false', `${when}: aria-expanded is still true`);
-        assert(await box(page, '#wrapButton') === null, `${when}: the panel's controls are still displayed`);
-      };
-      await open();
-      const widthBefore = await page.textContent('#widthValue');
-      await page.click('#widthSlider', { position: { x: 5, y: 10 } });
-      assert(await page.textContent('#widthValue') !== widthBefore, 'the slider did not move');
-      assert(await isExpanded(page) === 'true', 'the panel closed when the slider moved');
-      await page.click('#wrapButton');
-      assert(await isExpanded(page) === 'true' && await box(page, '#wrapButton') !== null, 'the panel closed on Wrap Text');
-      await page.click('#moreButton');
-      await assertClosed('after More again');
-      await open();
-      // Focus starts inside the panel, so focus on More afterwards proves Esc moved it there.
-      await page.focus('#wrapButton');
-      assert(await page.evaluate(() => document.activeElement.id) === 'wrapButton', 'focus did not move into the panel');
-      await page.keyboard.press('Escape');
-      await assertClosed('after Esc');
-      assert(await page.evaluate(() => document.activeElement.id) === 'moreButton', 'Esc did not return focus to More');
-      await open();
-      // A point on the text that the panel does not cover.
-      await page.click('#input', { position: { x: 20, y: 10 } });
-      await assertClosed('after a tap on the text');
-    },
-  },
-  {
-    name: `phone at ${PHONE.width}x${PHONE.height}: Esc in Help opened over the More panel closes only Help; a second Esc closes the panel`,
-    ...PHONE,
-    run: async ({ page }) => {
-      await page.click('#moreButton');
-      assert(await isExpanded(page) === 'true', 'More did not open the panel');
-      await page.click('#helpToggle');
-      assert(await page.$eval('#helpDialog', el => el.open), 'Help did not open');
-      await page.keyboard.press('Escape');
-      assert(!await page.$eval('#helpDialog', el => el.open), 'Esc did not close Help');
-      assert(await isExpanded(page) === 'true', 'Esc in Help also closed the More panel (aria-expanded is false)');
-      assert(await box(page, '#wrapButton') !== null, 'Esc in Help hid the panel\'s controls');
-      await page.keyboard.press('Escape');
-      assert(await isExpanded(page) === 'false', 'a second Esc did not close the More panel');
-      assert(await box(page, '#wrapButton') === null, 'a second Esc left the panel\'s controls displayed');
-    },
-  },
-  {
-    name: `phone at ${PHONE.width}x${PHONE.height}: every control works from the bar and the More panel`,
+    name: `phone at ${PHONE.width}x${PHONE.height}: every control works from the strip`,
     ...PHONE,
     run: async ({ page }) => {
       const text = () => page.inputValue('#input');
@@ -524,8 +608,7 @@ const tests = [
       assert(cut !== original, 'the technique did not cut the text');
       assert(await page.$eval('[data-method="word-scramble"]', el => el.getAttribute('aria-pressed')) === 'true', 'the technique does not show as pressed');
       await page.click('#undoButton');
-      assert(await text() === original, 'Undo in the bar did not undo the cut');
-      await page.click('#moreButton');
+      assert(await text() === original, 'Undo did not undo the cut');
       await page.click('#redoButton');
       assert(await text() === cut, 'Redo did not bring back the cut');
       await page.click('#copyButton');
@@ -533,11 +616,13 @@ const tests = [
       assert(await page.evaluate(() => navigator.clipboard.readText()) === cut, 'Copy did not copy the text');
       const [download] = await Promise.all([page.waitForEvent('download'), page.click('#downloadButton')]);
       assert(/\.txt$/.test(download.suggestedFilename()), `Download saved ${download.suggestedFilename()}`);
-      await page.$eval('#widthSlider', el => { el.value = el.min; el.dispatchEvent(new Event('input', { bubbles: true })); });
+      const narrower = page.getByRole('button', { name: 'Narrower lines', exact: true });
+      while (await narrower.isEnabled()) {
+        await narrower.click();
+      }
       await page.click('#wrapButton');
       const wrapped = await text();
-      const min = Number(await page.$eval('#widthSlider', el => el.min));
-      assert(wrapped !== cut && wrapped.split('\n').every(line => line.length <= min), `Wrap Text did not wrap to ${min}`);
+      assert(wrapped !== cut && wrapped.split('\n').every(line => line.length <= WIDTH_MIN), `Wrap Text did not wrap to ${WIDTH_MIN}`);
       await page.click('#clearButton');
       assert(await text() === '', 'Clear did not empty the text');
       await showWikipediaStatus(page);
@@ -557,16 +642,22 @@ const tests = [
     },
   },
   {
-    name: 'from 601px up there is no More button or bottom bar: the controls sit above the text',
+    name: 'from 601px up there is no strip, More button or -/+ width buttons: the four groups sit above the text with the slider',
     run: async ({ page }) => {
+      const visibleNamed = name => page.getByRole('button', { name, exact: true }).evaluateAll(els => els.filter(el => el.checkVisibility()).length);
       for (const width of [601, 768, 769, 1280]) {
         await page.setViewportSize({ width, height: 900 });
-        assert(!await page.isVisible('#moreButton'), `More is visible at ${width}px`);
         const [bar, input] = [await box(page, BAR), await box(page, '#input')];
         assert(bar.bottom <= input.top, `at ${width}px the controls are not above the text`);
-        const shown = await visibleControls(page, BAR);
-        assert([...METHODS, 'widthSlider', 'wrapButton', 'wikipediaButton', ...TEXT_ACTION_BUTTONS.map(([id]) => id)].every(c => shown.includes(c)),
-          `at ${width}px the controls show only ${shown.join(', ')}`);
+        const sideways = await page.$eval(BAR, el => el.scrollWidth > el.clientWidth);
+        assert(!sideways, `at ${width}px the controls scroll sideways like the phone strip`);
+        for (const name of ['More', 'Narrower lines', 'Wider lines']) {
+          assert(await visibleNamed(name) === 0, `"${name}" is visible at ${width}px`);
+        }
+        const groups = await page.$$eval('[role="group"]', els => els.map(group => [...group.querySelectorAll('button, input')]
+          .filter(el => el.checkVisibility()).map(el => el.id || el.dataset.method).join()));
+        const expected = [METHODS, ['widthSlider', 'wrapButton'], ['wikipediaButton'], TEXT_ACTION_BUTTONS.map(([id]) => id)].map(ids => ids.join());
+        assert(groups.join(' | ') === expected.join(' | '), `at ${width}px the groups show ${groups.join(' | ')}`);
       }
     },
   },

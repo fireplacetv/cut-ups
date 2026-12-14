@@ -1,5 +1,5 @@
 import { cutUp, smartWrap } from './cutup.js';
-import { DEFAULT_LINE_WIDTH, WIDTH_SLIDER_MIN, WIDTH_SLIDER_MAX, WIDTH_SLIDER_STEP, DEFAULT_INPUT_TEXT, COPY_STATUS_CLEAR_MS } from './constants.js';
+import { DEFAULT_LINE_WIDTH, WIDTH_SLIDER_MIN, WIDTH_SLIDER_MAX, WIDTH_SLIDER_STEP, WIDTH_BUTTON_STEP, DEFAULT_INPUT_TEXT, COPY_STATUS_CLEAR_MS } from './constants.js';
 import { getSelectedMethod, setSelectedMethod, getSelectedWidth, setSelectedWidth } from './state.js';
 import { fetchRandomWikipediaText, appendSourceText } from './wikipedia.js';
 import { buildExportPayload } from './export.js';
@@ -16,6 +16,9 @@ export function initializeUI() {
   const methodButtons = document.querySelectorAll('.btn-method');
   const widthSlider = document.getElementById('widthSlider');
   const widthValue = document.getElementById('widthValue');
+  const widthNarrower = document.getElementById('widthNarrower');
+  const widthWider = document.getElementById('widthWider');
+  const controlsPanel = document.querySelector('.controls-panel');
   const wrapButton = document.getElementById('wrapButton');
   const undoButton = document.getElementById('undoButton');
   const redoButton = document.getElementById('redoButton');
@@ -27,8 +30,6 @@ export function initializeUI() {
   const wikipediaStatus = document.getElementById('wikipediaStatus');
   const helpToggle = document.getElementById('helpToggle');
   const helpDialog = document.getElementById('helpDialog');
-  const moreButton = document.getElementById('moreButton');
-  const morePanel = document.getElementById('morePanel');
 
   // Initialize state
   const initialWidth = getSelectedWidth();
@@ -36,6 +37,7 @@ export function initializeUI() {
   // Set slider to initial width
   widthSlider.value = initialWidth;
   widthValue.textContent = initialWidth;
+  updateWidthButtons(initialWidth);
 
   // Preload sample text so first-time users have something to cut up.
   if (!inputEl.value) {
@@ -174,11 +176,29 @@ export function initializeUI() {
     });
   });
 
+  // The phone layout's -/+ buttons, which stand in for the hidden slider.
+  function updateWidthButtons(width) {
+    widthNarrower.disabled = width <= WIDTH_SLIDER_MIN;
+    widthWider.disabled = width >= WIDTH_SLIDER_MAX;
+  }
+
   widthSlider.addEventListener('input', () => {
     const width = parseInt(widthSlider.value);
     setSelectedWidth(width);
     widthValue.textContent = width;
+    updateWidthButtons(width);
   });
+
+  // The slider stays the one source of the width: -/+ step it and run its
+  // input handler, so they do exactly what moving it does. The range input
+  // clamps the value to its min and max.
+  function stepWidth(direction) {
+    widthSlider.value = parseInt(widthSlider.value) + direction * WIDTH_BUTTON_STEP;
+    widthSlider.dispatchEvent(new Event('input'));
+  }
+
+  widthNarrower.addEventListener('click', () => stepWidth(-1));
+  widthWider.addEventListener('click', () => stepWidth(1));
 
   wrapButton.addEventListener('click', performWrap);
   undoButton.addEventListener('click', () => restoreFrom(undo(history, inputEl.value)));
@@ -190,26 +210,25 @@ export function initializeUI() {
   downloadButton.addEventListener('click', performDownload);
   wikipediaButton.addEventListener('click', performInsertWikipedia);
 
-  // The More panel only exists as a panel on phones (style.css); elsewhere
-  // its controls are always shown and More is hidden.
-  function setMoreOpen(open) {
-    moreButton.setAttribute('aria-expanded', String(open));
-    morePanel.classList.toggle('is-open', open);
+  // On phones the controls are a strip that scrolls sideways; style.css
+  // fades each edge that has more controls past it. Elsewhere the panel
+  // doesn't scroll, so neither class is set.
+  function updateStripFades() {
+    const hidden = controlsPanel.scrollWidth - controlsPanel.clientWidth;
+    controlsPanel.classList.toggle('fade-start', controlsPanel.scrollLeft > 1);
+    controlsPanel.classList.toggle('fade-end', hidden - controlsPanel.scrollLeft > 1);
   }
 
-  function isMoreOpen() {
-    return moreButton.getAttribute('aria-expanded') === 'true';
-  }
+  controlsPanel.addEventListener('scroll', updateStripFades, { passive: true });
+  window.addEventListener('resize', updateStripFades);
+  updateStripFades();
 
-  // The panel stays open while its controls are used; it closes on More,
-  // on Esc and on a tap on the text it covers.
-  moreButton.addEventListener('click', () => setMoreOpen(!isMoreOpen()));
-  inputEl.addEventListener('click', () => setMoreOpen(false));
-  document.addEventListener('keydown', event => {
-    // Esc in the open Help dialog closes the dialog, not the panel behind it.
-    if (event.key === 'Escape' && isMoreOpen() && !helpDialog.open) {
-      setMoreOpen(false);
-      moreButton.focus();
+  // Browsers leave a control that Tab reaches half cut off at the strip's
+  // edge, so keyboard focus scrolls it fully into view. A tap doesn't, so the
+  // strip doesn't jump under the finger.
+  controlsPanel.addEventListener('focusin', event => {
+    if (event.target.matches(':focus-visible')) {
+      event.target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
   });
 
