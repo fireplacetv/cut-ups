@@ -9,8 +9,8 @@
   --rule: #8a8374;
   --accent: #b3261e;
   --backdrop: rgba(27, 26, 23, 0.55);
-  /* --paper at zero alpha: the far end of the bar's edge fades. */
-  --paper-clear: rgba(245, 241, 230, 0);
+  /* The far end of the bar's edge fades. */
+  --clear: transparent;
 
   --font-mono: ui-monospace, 'SFMono-Regular', Menlo, Monaco, Consolas, 'Liberation Mono', 'Ubuntu Mono', monospace;
   --font-serif: ui-serif, Georgia, Cambria, 'Times New Roman', Times, serif;
@@ -18,13 +18,16 @@
   --radius: 2px;
   --radius-round: 50%;
 
+  /* Space at the sides of the text and the status lines, and above the text,
+     where the "Your text:" legend sits. Phones narrow the gutter. */
+  --page-gutter: 20px;
+  --panel-top: 14px;
+
   /* The bottom bar (#74). */
   --bar-pad: 6px;
   --bar-gap: 4px;
   --bar-button-height: 48px;
   --bar-fade-width: 16px;
-  /* The 1px is the bar's top border. */
-  --bar-height: calc(var(--bar-button-height) + 2 * var(--bar-pad) + 1px);
 }
 
 * {
@@ -130,30 +133,26 @@ textarea:focus-visible {
   flex-direction: column;
 }
 
-/* Panels */
-.panel {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.panel label,
+.input-panel label,
 .width-group label {
   font-family: var(--font-mono);
   font-size: 0.75rem;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.08em;
+  white-space: nowrap;
 }
 
 .input-panel {
   position: relative;
   flex: 1;
   min-height: 0;
+  display: flex;
+  flex-direction: column;
   width: 100%;
   max-width: 1400px;
   margin: 0 auto;
-  padding: 14px 20px 12px;
+  padding: var(--panel-top) var(--page-gutter) 12px;
 }
 
 /* Set into the textarea's top border, like a fieldset's legend, so the text
@@ -162,8 +161,8 @@ textarea:focus-visible {
 .input-panel label {
   position: absolute;
   z-index: 1;
-  top: 14px;
-  left: 30px;
+  top: var(--panel-top);
+  left: calc(var(--page-gutter) + 10px);
   transform: translateY(-50%);
   padding: 0 6px;
   line-height: 1.5;
@@ -188,19 +187,58 @@ textarea {
   color: var(--ink);
 }
 
+/* Buttons: flat, thin rule, ink inverts on hover. No shadows, no lift. */
+.btn {
+  padding: 6px 10px;
+  border: 1px solid var(--ink);
+  border-radius: var(--radius);
+  background: var(--paper-raised);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.btn:hover {
+  background: var(--ink);
+  color: var(--paper-raised);
+}
+
+.btn:disabled,
+.btn:disabled:hover {
+  background: var(--paper-raised);
+  border-color: var(--rule);
+  color: var(--rule);
+  cursor: not-allowed;
+}
+
+/* The last-applied technique: the one place the accent fills a surface. */
+.btn-method[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--paper-raised);
+  font-weight: 700;
+}
+
 /* The bar: every control in one row docked to the bottom of the screen at
    every width (#74), rather than floating over the text, so no line is
-   hidden. Five sections, split by dividers. Where it doesn't fit it scrolls
-   sideways inside itself; the cut-off control at the edge and the edge fades
-   show there is more. */
-.controls-panel {
+   hidden. Five sections, split by dividers. Where it doesn't fit, the inner
+   .controls-panel scrolls sideways; the cut-off control at the edge and the
+   edge fades show there is more. The fades belong to the outer .control-bar,
+   which doesn't scroll, so they stay at its edges. */
+.control-bar {
+  position: relative;
   flex-shrink: 0;
+  border-top: 1px solid var(--ink);
+  background: var(--paper);
+}
+
+.controls-panel {
   display: flex;
   align-items: center;
   gap: var(--bar-gap);
   padding: var(--bar-pad);
-  border-top: 1px solid var(--ink);
-  background: var(--paper);
   overflow-x: auto;
   overflow-y: hidden;
   /* A swipe past either end doesn't move the page or go back a page. */
@@ -238,39 +276,36 @@ textarea {
   background: var(--rule);
 }
 
-/* Fixed, so they stay at the bar's edges while its controls scroll; the bar
-   is always at the bottom of the screen. ui.js sets fade-start and fade-end
-   while there is more that way. */
-.controls-panel::before,
-.controls-panel::after {
+/* ui.js sets fade-start and fade-end while there is more that way. */
+.control-bar::before,
+.control-bar::after {
   content: '';
-  position: fixed;
-  bottom: 0;
+  position: absolute;
+  inset-block: 0;
   z-index: 1;
   width: var(--bar-fade-width);
-  height: calc(var(--bar-height) - 1px);
   opacity: 0;
   pointer-events: none;
 }
 
-.controls-panel::before {
+.control-bar::before {
   left: 0;
-  background: linear-gradient(to right, var(--paper), var(--paper-clear));
+  background: linear-gradient(to right, var(--paper), var(--clear));
 }
 
-.controls-panel::after {
+.control-bar::after {
   right: 0;
-  background: linear-gradient(to left, var(--paper), var(--paper-clear));
+  background: linear-gradient(to left, var(--paper), var(--clear));
 }
 
-.controls-panel.fade-start::before,
-.controls-panel.fade-end::after {
+.control-bar.fade-start::before,
+.control-bar.fade-end::after {
   opacity: 1;
 }
 
 /* Every bar button: its icon over its name. Narrower bars drop the names
    (see the media queries at the end). */
-.controls-panel .btn {
+.controls-panel :where(.btn) {
   flex: 0 0 auto;
   display: inline-flex;
   flex-direction: column;
@@ -295,10 +330,9 @@ textarea {
   height: 16px;
 }
 
-/* Narrow bars only: the techniques' short names and the line-width -/+
-   buttons (.width-group outranks .controls-panel .btn's display). */
+/* Narrow bars only: the techniques' short names and the line-width -/+ buttons. */
 .method-short,
-.width-group .width-step {
+.width-step {
   display: none;
 }
 
@@ -351,44 +385,6 @@ textarea {
   padding: 0 4px;
 }
 
-.width-group label {
-  white-space: nowrap;
-}
-
-/* Buttons: flat, thin rule, ink inverts on hover. No shadows, no lift. */
-.btn {
-  padding: 6px 10px;
-  border: 1px solid var(--ink);
-  border-radius: var(--radius);
-  background: var(--paper-raised);
-  color: var(--ink);
-  font-family: var(--font-mono);
-  font-size: 0.8rem;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.btn:hover {
-  background: var(--ink);
-  color: var(--paper-raised);
-}
-
-.btn:disabled,
-.btn:disabled:hover {
-  background: var(--paper-raised);
-  border-color: var(--rule);
-  color: var(--rule);
-  cursor: not-allowed;
-}
-
-/* The last-applied technique: the one place the accent fills a surface. */
-.btn-method[aria-pressed="true"] {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--paper-raised);
-  font-weight: 700;
-}
-
 /* Status lines sit just above the bar while they have text and take no
    space otherwise. */
 .status-lines {
@@ -397,7 +393,7 @@ textarea {
 
 .control-status {
   display: block;
-  padding: 6px 20px;
+  padding: 6px var(--page-gutter);
   border-top: 1px solid var(--rule);
   background: var(--paper);
   font-family: var(--font-mono);
@@ -418,7 +414,8 @@ textarea {
   left: 0;
   z-index: 20;
   width: max-content;
-  max-width: min(40rem, 100vw - 16px);
+  /* ui.js sets --tooltip-edge from TOOLTIP_EDGE_PX, the space it keeps from each side. */
+  max-width: min(40rem, 100vw - 2 * var(--tooltip-edge));
   padding: 4px 8px;
   border-radius: var(--radius);
   background: var(--ink);
@@ -570,12 +567,11 @@ textarea {
     padding: 10px;
   }
 
-  /* Help's Close button. */
-  .btn-secondary {
+  .help-close {
     width: 100%;
-    min-height: 44px;
   }
 
+  /* 16px stops iOS zooming in on focus. */
   textarea {
     font-size: 16px;
   }
@@ -588,8 +584,9 @@ textarea {
    name the bar is about 1060px wide, with only the techniques' names about
    880px, and with short names and - / + about 820px. */
 
-/* Below 1120px: the techniques keep their names; the other buttons are icons. */
-@media (max-width: 1119px) {
+/* Below 1120px (at the default 16px font size; em lets the steps follow the
+   user's font size): the techniques keep their names; the other buttons are icons. */
+@media (max-width: 69.99em) {
   .controls-panel .btn-label {
     display: none;
   }
@@ -597,15 +594,11 @@ textarea {
 
 /* Below 920px: the techniques' short names, and - / + for the line width.
    The bar scrolls below about 820px. */
-@media (max-width: 919px) {
-  :root {
+@media (max-width: 57.49em) {
+  .controls-panel .btn-method {
     /* Five of these, Undo, Redo and Random Wikipedia, with their dividers,
        leave the fourth technique cut off at 375px. */
-    --bar-method-width: 56px;
-  }
-
-  .controls-panel .btn-method {
-    width: var(--bar-method-width);
+    width: 3.5rem;
     padding: 2px;
     gap: 3px;
     font-size: 0.6875rem;
@@ -627,7 +620,7 @@ textarea {
     padding: 0;
   }
 
-  .width-group .width-step {
+  .width-step {
     display: inline-flex;
     font-size: 1.125rem;
   }
@@ -643,6 +636,10 @@ textarea {
 
 /* Phones (epic #72): a one-row header, and the textarea gets every pixel. */
 @media (max-width: 600px) {
+  :root {
+    --page-gutter: 12px;
+  }
+
   .app-header {
     padding: 4px 12px;
   }
@@ -677,20 +674,11 @@ textarea {
   }
 
   .input-panel {
-    padding: 8px 12px;
+    padding-block: 8px;
   }
 
   /* The textarea is still named by it, through aria-labelledby. */
   .input-panel label {
     display: none;
-  }
-
-  .control-status {
-    padding: 6px 12px;
-  }
-
-  /* 16px stops iOS zooming in on focus. */
-  textarea {
-    font-size: 16px;
   }
 }

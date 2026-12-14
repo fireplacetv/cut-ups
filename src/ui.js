@@ -18,27 +18,26 @@ export function initializeUI() {
   const widthValue = document.getElementById('widthValue');
   const widthNarrower = document.getElementById('widthNarrower');
   const widthWider = document.getElementById('widthWider');
-  const controlsPanel = document.querySelector('.controls-panel');
+  const controlBar = document.querySelector('.control-bar');
   const wrapButton = document.getElementById('wrapButton');
   const undoButton = document.getElementById('undoButton');
   const redoButton = document.getElementById('redoButton');
   const copyButton = document.getElementById('copyButton');
   const clearButton = document.getElementById('clearButton');
-  const copyStatus = document.getElementById('copyStatus');
+  const copyStatus = createStatus(document.getElementById('copyStatus'), COPY_STATUS_CLEAR_MS);
   const downloadButton = document.getElementById('downloadButton');
   const wikipediaButton = document.getElementById('wikipediaButton');
-  const wikipediaStatus = document.getElementById('wikipediaStatus');
+  const wikipediaStatus = createStatus(document.getElementById('wikipediaStatus'), WIKIPEDIA_STATUS_CLEAR_MS);
   const helpToggle = document.getElementById('helpToggle');
   const helpDialog = document.getElementById('helpDialog');
   const barTooltip = document.getElementById('barTooltip');
 
-  // Initialize state
-  const initialWidth = getSelectedWidth();
-
-  // Set slider to initial width
-  widthSlider.value = initialWidth;
-  widthValue.textContent = initialWidth;
-  updateWidthButtons(initialWidth);
+  // The slider is the one source of the line width; -/+ step it.
+  widthSlider.min = WIDTH_SLIDER_MIN;
+  widthSlider.max = WIDTH_SLIDER_MAX;
+  widthSlider.step = WIDTH_SLIDER_STEP;
+  widthSlider.value = getSelectedWidth();
+  showWidth();
 
   // Preload sample text so first-time users have something to cut up.
   if (!inputEl.value) {
@@ -106,7 +105,6 @@ export function initializeUI() {
 
   // Copies the textarea's text without touching it or the undo history.
   // The status message clears itself; a newer copy restarts its timer.
-  let copyStatusTimer;
   async function performCopy() {
     const text = inputEl.value;
     if (!text) {
@@ -115,13 +113,11 @@ export function initializeUI() {
 
     try {
       await navigator.clipboard.writeText(text);
-      copyStatus.textContent = 'Copied';
+      copyStatus.show('Copied', { autoClear: true });
     } catch (error) {
       console.error('Copy error:', error.message);
-      copyStatus.textContent = 'Could not copy';
+      copyStatus.show('Could not copy', { autoClear: true });
     }
-    clearTimeout(copyStatusTimer);
-    copyStatusTimer = setTimeout(() => { copyStatus.textContent = ''; }, COPY_STATUS_CLEAR_MS);
   }
 
   // Saves the input textarea's current content as a .txt file. The anchor
@@ -149,22 +145,19 @@ export function initializeUI() {
   // starting point until there are at least WIKIPEDIA_MIN_WORDS words, and
   // appends them to the input textarea so several sources can be
   // built up and cut together. Entirely client-side via Wikipedia's public API.
-  // The error clears itself; a new click cancels that so it can't wipe the new message.
-  let wikipediaStatusTimer;
+  // Only the error clears itself: "Loading" stays up however slow the request.
   async function performInsertWikipedia() {
-    clearTimeout(wikipediaStatusTimer);
     wikipediaButton.disabled = true;
-    wikipediaStatus.textContent = 'Loading random article…';
+    wikipediaStatus.show('Loading random article…');
 
     try {
       const { text } = await fetchRandomWikipediaText();
       setInputText(appendSourceText(inputEl.value, text));
       inputEl.scrollTop = inputEl.scrollHeight;
-      wikipediaStatus.textContent = '';
+      wikipediaStatus.clear();
     } catch (error) {
       console.error('Wikipedia fetch error:', error.message);
-      wikipediaStatus.textContent = 'Could not load a Wikipedia article. Try again.';
-      wikipediaStatusTimer = setTimeout(() => { wikipediaStatus.textContent = ''; }, WIKIPEDIA_STATUS_CLEAR_MS);
+      wikipediaStatus.show('Could not load a Wikipedia article. Try again.', { autoClear: true });
     } finally {
       wikipediaButton.disabled = false;
     }
@@ -181,24 +174,27 @@ export function initializeUI() {
     });
   });
 
-  // The narrow bar's -/+ buttons, which stand in for the hidden slider.
-  function updateWidthButtons(width) {
-    widthNarrower.disabled = width <= WIDTH_SLIDER_MIN;
-    widthWider.disabled = width >= WIDTH_SLIDER_MAX;
-  }
-
-  widthSlider.addEventListener('input', () => {
-    const width = parseInt(widthSlider.value);
+  // Takes the width from the slider. The narrow bar's -/+ buttons, which
+  // stand in for the hidden slider, are disabled at its ends.
+  function showWidth() {
+    const width = Number(widthSlider.value);
     setSelectedWidth(width);
     widthValue.textContent = width;
-    updateWidthButtons(width);
-  });
+    widthNarrower.disabled = width <= Number(widthSlider.min);
+    widthWider.disabled = width >= Number(widthSlider.max);
+  }
 
-  // The slider stays the one source of the width: -/+ step it and run its
-  // input handler, so they do exactly what moving it does. The range input
-  // clamps the value to its min and max.
+  widthSlider.addEventListener('input', showWidth);
+
+  // -/+ step the slider and run its input handler, so they do exactly what
+  // moving it does. stepUp/stepDown stop at the slider's min and max.
   function stepWidth(direction) {
-    widthSlider.value = parseInt(widthSlider.value) + direction * WIDTH_BUTTON_STEP;
+    const steps = WIDTH_BUTTON_STEP / Number(widthSlider.step);
+    if (direction < 0) {
+      widthSlider.stepDown(steps);
+    } else {
+      widthSlider.stepUp(steps);
+    }
     widthSlider.dispatchEvent(new Event('input'));
   }
 
@@ -215,28 +211,7 @@ export function initializeUI() {
   downloadButton.addEventListener('click', performDownload);
   wikipediaButton.addEventListener('click', performInsertWikipedia);
 
-  // Where the bar doesn't fit it scrolls sideways; style.css fades each edge
-  // that has more controls past it. Where it fits, neither class is set.
-  function updateBarFades() {
-    const hidden = controlsPanel.scrollWidth - controlsPanel.clientWidth;
-    controlsPanel.classList.toggle('fade-start', controlsPanel.scrollLeft > 1);
-    controlsPanel.classList.toggle('fade-end', hidden - controlsPanel.scrollLeft > 1);
-  }
-
-  controlsPanel.addEventListener('scroll', updateBarFades, { passive: true });
-  window.addEventListener('resize', updateBarFades);
-  updateBarFades();
-
-  // Browsers leave a control that Tab reaches half cut off at the bar's
-  // edge, so keyboard focus scrolls it fully into view. A tap doesn't, so the
-  // bar doesn't jump under the finger.
-  controlsPanel.addEventListener('focusin', event => {
-    if (event.target.matches(':focus-visible')) {
-      event.target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-    }
-  });
-
-  initializeBarTooltips(controlsPanel, barTooltip);
+  initializeBar(controlBar, barTooltip);
 
   helpToggle.addEventListener('click', () => helpDialog.showModal());
   // 'close' fires for both the Close button and Esc. Focus is returned
@@ -245,13 +220,38 @@ export function initializeUI() {
 }
 
 /**
- * Shows each bar control's full name in one tooltip above the bar: on mouse
- * hover, on keyboard focus, and on a touch held for TOOLTIP_LONG_PRESS_MS,
- * which then doesn't press the control. Phones have no hover and iOS
- * ignores `title`, hence a tooltip of our own. Hidden on mouse leave, blur,
- * Esc and the end of the touch.
+ * A status line whose message can clear itself after clearMs. Any new
+ * message cancels the pending clear, so an old timer can't wipe it.
  */
-function initializeBarTooltips(bar, tooltip) {
+function createStatus(el, clearMs) {
+  let timer;
+  return {
+    show(text, { autoClear = false } = {}) {
+      clearTimeout(timer);
+      el.textContent = text;
+      if (autoClear) {
+        timer = setTimeout(() => { el.textContent = ''; }, clearMs);
+      }
+    },
+    clear() {
+      clearTimeout(timer);
+      el.textContent = '';
+    },
+  };
+}
+
+/**
+ * The bar's own behavior, apart from what its controls do: edge fades where
+ * it scrolls sideways, keyboard focus scrolled into view, and one tooltip
+ * with each control's full name.
+ *
+ * The tooltip shows on mouse hover, on keyboard focus, and on a touch held
+ * for TOOLTIP_LONG_PRESS_MS, which then doesn't press the control. Phones
+ * have no hover and iOS ignores `title`, hence a tooltip of our own. Hidden
+ * on mouse leave, blur, Esc and the end of the touch.
+ */
+function initializeBar(bar, tooltip) {
+  const scroller = bar.querySelector('.controls-panel');
   let owner = null;
   let hoverTimer;
   let pressTimer;
@@ -260,23 +260,37 @@ function initializeBarTooltips(bar, tooltip) {
   // follow the press doesn't press the control.
   let swallowClick = false;
 
+  tooltip.style.setProperty('--tooltip-edge', `${TOOLTIP_EDGE_PX}px`);
+
+  // Where the bar doesn't fit it scrolls sideways; style.css fades each edge
+  // that has more controls past it. Where it fits, neither class is set.
+  function updateFades() {
+    const hidden = scroller.scrollWidth - scroller.clientWidth;
+    bar.classList.toggle('fade-start', scroller.scrollLeft > 1);
+    bar.classList.toggle('fade-end', hidden - scroller.scrollLeft > 1);
+  }
+
+  // The bar control an event is about, if any.
+  function controlOf(target) {
+    return target instanceof Element ? target.closest('button, input') : null;
+  }
+
   // The aria-label, or for the slider its <label>.
   function nameOf(control) {
     return control.getAttribute('aria-label') ?? control.labels[0]?.textContent.trim() ?? '';
   }
 
   // Above the bar, centered over the part of the control that is on screen,
-  // and kept inside the screen. left is reset first so the old position
-  // can't squeeze the width that is measured.
+  // and kept inside the screen. Everything is measured before anything moves.
   function place() {
     const screenWidth = document.documentElement.clientWidth;
     const target = owner.getBoundingClientRect();
-    tooltip.style.left = '0px';
     const { width, height } = tooltip.getBoundingClientRect();
+    const barTop = bar.getBoundingClientRect().top;
     const center = (Math.max(target.left, 0) + Math.min(target.right, screenWidth)) / 2;
     const left = Math.min(Math.max(center - width / 2, TOOLTIP_EDGE_PX), screenWidth - TOOLTIP_EDGE_PX - width);
     tooltip.style.left = `${left}px`;
-    tooltip.style.top = `${bar.getBoundingClientRect().top - TOOLTIP_GAP_PX - height}px`;
+    tooltip.style.top = `${barTop - TOOLTIP_GAP_PX - height}px`;
   }
 
   function show(control) {
@@ -304,51 +318,61 @@ function initializeBarTooltips(bar, tooltip) {
     pressing = false;
   }
 
-  bar.querySelectorAll('button, input').forEach(control => {
-    // Touch and pen fire these too; only a mouse hovers.
-    control.addEventListener('pointerenter', event => {
-      if (event.pointerType === 'mouse') {
-        clearTimeout(hoverTimer);
-        hoverTimer = setTimeout(() => show(control), TOOLTIP_HOVER_DELAY_MS);
-      }
-    });
-    control.addEventListener('pointerleave', event => {
-      if (event.pointerType === 'mouse') {
-        clearTimeout(hoverTimer);
+  // Only a mouse hovers; touch and pen fire these too. Moving between a
+  // control's icon and its name stays inside the control, so it is ignored.
+  bar.addEventListener('pointerover', event => {
+    const control = controlOf(event.target);
+    if (event.pointerType === 'mouse' && control && !control.contains(event.relatedTarget)) {
+      clearTimeout(hoverTimer);
+      hoverTimer = setTimeout(() => show(control), TOOLTIP_HOVER_DELAY_MS);
+    }
+  });
+  bar.addEventListener('pointerout', event => {
+    const control = controlOf(event.target);
+    if (event.pointerType === 'mouse' && control && !control.contains(event.relatedTarget)) {
+      clearTimeout(hoverTimer);
+      hideFor(control);
+    }
+  });
+
+  // Browsers leave a control that Tab reaches half cut off at the bar's
+  // edge, so keyboard focus scrolls it fully into view and names it. A tap
+  // focuses the control too, and does neither, so the bar doesn't jump
+  // under the finger.
+  bar.addEventListener('focusin', event => {
+    if (event.target.matches(':focus-visible')) {
+      event.target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      show(event.target);
+    }
+  });
+  bar.addEventListener('focusout', event => hideFor(event.target));
+
+  bar.addEventListener('pointerdown', event => {
+    const control = controlOf(event.target);
+    if (!control) {
+      return;
+    }
+    swallowClick = false;
+    if (event.pointerType !== 'touch') {
+      return;
+    }
+    endPress();
+    pressing = true;
+    pressTimer = setTimeout(() => {
+      swallowClick = true;
+      show(control);
+    }, TOOLTIP_LONG_PRESS_MS);
+  });
+  // A finger that starts scrolling the bar cancels the press.
+  for (const type of ['pointerup', 'pointercancel']) {
+    bar.addEventListener(type, event => {
+      const control = controlOf(event.target);
+      if (control && event.pointerType === 'touch') {
+        endPress();
         hideFor(control);
       }
     });
-
-    // Keyboard focus only: a tap focuses the control too, and shows nothing.
-    control.addEventListener('focus', () => {
-      if (control.matches(':focus-visible')) {
-        show(control);
-      }
-    });
-    control.addEventListener('blur', () => hideFor(control));
-
-    control.addEventListener('pointerdown', event => {
-      swallowClick = false;
-      if (event.pointerType !== 'touch') {
-        return;
-      }
-      endPress();
-      pressing = true;
-      pressTimer = setTimeout(() => {
-        swallowClick = true;
-        show(control);
-      }, TOOLTIP_LONG_PRESS_MS);
-    });
-    // A finger that starts scrolling the bar cancels the press.
-    for (const type of ['pointerup', 'pointercancel']) {
-      control.addEventListener(type, event => {
-        if (event.pointerType === 'touch') {
-          endPress();
-          hideFor(control);
-        }
-      });
-    }
-  });
+  }
 
   // Capture phase, so this runs before the control's own click handler.
   bar.addEventListener('click', event => {
@@ -377,6 +401,13 @@ function initializeBarTooltips(bar, tooltip) {
   });
 
   // Tab scrolls the bar to bring a control into view, so the tooltip follows.
-  bar.addEventListener('scroll', () => owner && place(), { passive: true });
-  window.addEventListener('resize', () => owner && place());
+  function onScrollOrResize() {
+    updateFades();
+    if (owner) {
+      place();
+    }
+  }
+  scroller.addEventListener('scroll', onScrollOrResize, { passive: true });
+  window.addEventListener('resize', onScrollOrResize);
+  updateFades();
 }

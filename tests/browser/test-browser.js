@@ -9,11 +9,16 @@ import { readFile } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
-import { METHODS, DEFAULT_INPUT_TEXT, WIKIPEDIA_STATUS_CLEAR_MS, COPY_STATUS_CLEAR_MS } from '../../src/constants.js';
+import {
+  METHODS, DEFAULT_INPUT_TEXT, WIKIPEDIA_STATUS_CLEAR_MS, COPY_STATUS_CLEAR_MS,
+  WIDTH_SLIDER_MIN, WIDTH_SLIDER_MAX, WIDTH_BUTTON_STEP, TOOLTIP_LONG_PRESS_MS, TOOLTIP_HOVER_DELAY_MS,
+} from '../../src/constants.js';
 
 const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const MIME_TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
-// 375 is a small phone; 1024-1600 covers where the toolbar wraps to a second row.
+// The bar's steps (#74): 375 is a small phone, where the bar scrolls; 768 has the
+// techniques' short names and - / +; 1024 the techniques' names and the slider;
+// 1280 and 1600 every name.
 const VIEWPORT_WIDTHS = [375, 768, 1024, 1280, 1600];
 // One status line plus padding is about 54px at 375px. #55's bug made it 144px.
 const MAX_STATUS_HEIGHT_PX = 80;
@@ -30,8 +35,10 @@ const WIDE_VIEWPORTS = BAR_VIEWPORTS.filter(v => v.width >= 1280);
 const FIT_VIEWPORTS = [{ width: 768, height: 1024 }, { width: 1024, height: 768 }, DESKTOP];
 const MAX_PHONE_HEADER_PX = 56;
 const MAX_PHONE_BAR_PX = 64;
-// The bar that holds every control, docked to the bottom of the screen at every width (#74).
-const BAR = '.controls-panel';
+// The bar that holds every control, docked to the bottom of the screen at every
+// width (#74), and the part of it that scrolls sideways where it doesn't fit.
+const BAR = '.control-bar';
+const BAR_SCROLLER = '.controls-panel';
 // The bar's five sections, left to right, which is also the page's order. Line
 // width is the slider where the bar has room and - / + where it doesn't.
 const barSections = slider => [
@@ -56,26 +63,14 @@ const FULL_NAMES = {
   widthSlider: 'Line width', widthNarrower: 'Narrower lines', widthWider: 'Wider lines', wrapButton: 'Wrap Text',
   copyButton: 'Copy', clearButton: 'Clear', downloadButton: 'Download .txt',
 };
-// "About 500ms" (#74): a press held this long shows the tooltip.
-const LONG_PRESS_MS = 500;
 const STATUSES = ['wikipediaStatus', 'copyStatus'];
-// The line-width range, and how far each - or + press moves it (#74).
-const WIDTH_MIN = 40;
-const WIDTH_MAX = 120;
-const WIDTH_BUTTON_STEP = 5;
 const LONG_TEXT = Array(10).fill(DEFAULT_INPUT_TEXT).join('\n\n');
 // The textarea's share of the screen on phones (#75), and how close it sits to the header and the bar.
 const MIN_PHONE_TEXT_SHARE = 0.7;
 const MAX_PHONE_TEXT_GAP_PX = 16;
 // Below 16px iOS zooms the page when the textarea is focused.
 const MIN_PHONE_TEXT_FONT_PX = 16;
-const TEXT_ACTION_BUTTONS = [
-  ['undoButton', 'Undo'],
-  ['redoButton', 'Redo'],
-  ['copyButton', 'Copy'],
-  ['clearButton', 'Clear'],
-  ['downloadButton', 'Download .txt'],
-];
+const TEXT_ACTION_BUTTONS = ['undoButton', 'redoButton', 'copyButton', 'clearButton', 'downloadButton'].map(id => [id, FULL_NAMES[id]]);
 
 // The selector for a control named by its id, or by data-method for a technique.
 const control = id => (METHODS.includes(id) ? `[data-method="${id}"]` : `#${id}`);
@@ -97,7 +92,8 @@ function startServer() {
 
 // Opens a page with every non-local request aborted, so Random Wikipedia
 // always shows its error status and no test depends on the network.
-async function openPage(browser, baseUrl, { width = 1280, height = 900, path = '/index.html', hasTouch = false } = {}) {
+// clock: run the page's timers on Playwright's fake clock, which only moves when the test moves it.
+async function openPage(browser, baseUrl, { width = 1280, height = 900, path = '/index.html', hasTouch = false, clock = false } = {}) {
   const context = await browser.newContext({ viewport: { width, height }, hasTouch });
   await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: baseUrl });
   const page = await context.newPage();
@@ -123,22 +119,17 @@ async function openPage(browser, baseUrl, { width = 1280, height = 900, path = '
   if (path === '/index.html') {
     await page.waitForFunction(() => document.getElementById('input').value.length > 0);
   }
+  if (clock) {
+    await page.clock.install();
+  }
   return { page, context, errors, externalRequests };
 }
 
-// Pages whose timers run on Playwright's fake clock, which only moves when a test moves it.
-const clockedPages = new WeakSet();
-async function installClock(page) {
-  await page.clock.install();
-  clockedPages.add(page);
-}
-
 // The button is disabled while the fetch runs, then shows the error status.
-// The error clears itself after WIKIPEDIA_STATUS_CLEAR_MS, so a test must
-// stop the clock first: on a slow runner the real timer could clear it
-// before the test has looked at it.
+// The error clears itself after WIKIPEDIA_STATUS_CLEAR_MS, so the test must
+// set clock: true: on a slow runner the real timer could clear it before the
+// test has looked at it.
 async function showWikipediaStatus(page) {
-  assert(clockedPages.has(page), 'call installClock(page) before showWikipediaStatus(page), or the error can clear itself mid-test');
   await page.click('#wikipediaButton');
   await page.waitForFunction(() => !document.getElementById('wikipediaButton').disabled);
   assert(await wikipediaStatusText(page) === WIKIPEDIA_ERROR, `the status reads "${await wikipediaStatusText(page)}" after a failed fetch`);
@@ -158,7 +149,16 @@ async function holdWikipedia(page) {
 
 const WIKIPEDIA_ERROR = 'Could not load a Wikipedia article. Try again.';
 const WIKIPEDIA_LOADING = 'Loading random article…';
-const wikipediaStatusText = page => page.textContent('#wikipediaStatus');
+const statusText = (page, id) => page.textContent(`#${id}`);
+const wikipediaStatusText = page => statusText(page, 'wikipediaStatus');
+
+// The Wikipedia error is still up just before WIKIPEDIA_STATUS_CLEAR_MS, and gone at it.
+async function checkErrorClears(page, when) {
+  await page.clock.runFor(WIKIPEDIA_STATUS_CLEAR_MS - 100);
+  assert(await wikipediaStatusText(page) === WIKIPEDIA_ERROR, `${when}: the error cleared before it could be read (status: "${await wikipediaStatusText(page)}")`);
+  await page.clock.runFor(100);
+  assert(await wikipediaStatusText(page) === '', `${when}: the status still reads "${await wikipediaStatusText(page)}" ${WIKIPEDIA_STATUS_CLEAR_MS}ms after the error`);
+}
 
 async function checkLayout(page, when) {
   const { scrollWidth, innerWidth, offscreen, statusHeight } = await page.evaluate(() => ({
@@ -209,7 +209,7 @@ function box(page, selector) {
 // The bar's displayed buttons and inputs in page order, with their boxes,
 // visible text and whether their icon shows.
 function barControls(page) {
-  return page.$eval(BAR, el => [...el.querySelectorAll('button, input')]
+  return page.$eval(BAR_SCROLLER, el => [...el.querySelectorAll('button, input')]
     .filter(c => c.getClientRects().length > 0)
     .map(c => {
       const { top, bottom, left, right, width, height } = c.getBoundingClientRect();
@@ -252,14 +252,49 @@ async function checkTooltipFor(page, id, when) {
     const tip = await visibleTooltip(page);
     throw new Error(`${when}: no tooltip for ${id} starting "${name}" (showing: ${tip ? `"${tip.text}"` : 'none'})`);
   }
-  const [tip, bar] = [await visibleTooltip(page), await box(page, BAR)];
-  const { innerWidth, innerHeight } = await page.evaluate(() => ({ innerWidth: window.innerWidth, innerHeight: window.innerHeight }));
-  assert(tip.count === 1, `${when}: ${tip.count} tooltips are showing`);
-  assert(tip.left >= 0 && tip.top >= 0 && tip.right <= innerWidth && tip.bottom <= innerHeight,
-    `${when}: the tooltip (${tip.left},${tip.top})-(${tip.right},${tip.bottom}) is not inside the ${innerWidth}x${innerHeight} viewport`);
-  assert(tip.bottom <= bar.top + 0.5, `${when}: the tooltip ends at ${tip.bottom}px, below the bar's top at ${bar.top}px`);
-  const label = await page.$eval(control(id), el => el.getAttribute('aria-label'));
+  const { tips, barTop, viewport, label } = await page.evaluate(([barSel, controlSel]) => ({
+    tips: [...document.querySelectorAll('[role="tooltip"]')].filter(el => el.checkVisibility()).map(el => {
+      const { top, bottom, left, right } = el.getBoundingClientRect();
+      return { text: el.textContent.trim(), top, bottom, left, right };
+    }),
+    barTop: document.querySelector(barSel).getBoundingClientRect().top,
+    viewport: { innerWidth: window.innerWidth, innerHeight: window.innerHeight },
+    label: document.querySelector(controlSel).getAttribute('aria-label'),
+  }), [BAR, control(id)]);
+  assert(tips.length === 1, `${when}: ${tips.length} tooltips are showing`);
+  const [tip] = tips;
+  checkInViewport(tip, viewport, 'the tooltip', when);
+  assert(tip.bottom <= barTop + 0.5, `${when}: the tooltip ends at ${tip.bottom}px, below the bar's top at ${barTop}px`);
   assert(label === null || tip.text === label, `${when}: the tooltip reads "${tip.text}", the aria-label "${label}"`);
+}
+
+function checkInViewport(rect, { innerWidth, innerHeight }, what, when) {
+  assert(rect.left >= 0 && rect.top >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight,
+    `${when}: ${what} (${rect.left},${rect.top})-(${rect.right},${rect.bottom}) is not inside the ${innerWidth}x${innerHeight} viewport`);
+}
+
+const nextFrame = page => page.evaluate(() => new Promise(requestAnimationFrame));
+
+// Presses Tab from `start` until focus leaves the bar, and returns each bar
+// control it reached, with where it was on screen once a frame had passed.
+async function tabThroughBar(page, start) {
+  await page.focus(start);
+  const reached = [];
+  // Bounded, so focus that never leaves the bar fails a test instead of hanging.
+  for (let i = 0; i <= barSections(false).flat().length; i++) {
+    await page.keyboard.press('Tab');
+    await nextFrame(page);
+    const focused = await page.evaluate(sel => {
+      const el = document.activeElement;
+      const { left, right } = el.getBoundingClientRect();
+      return { id: el.id || el.dataset.method, inBar: document.querySelector(sel).contains(el), left, right };
+    }, BAR);
+    if (!focused.inBar) {
+      break;
+    }
+    reached.push(focused);
+  }
+  return reached;
 }
 
 async function checkNoTooltip(page, when) {
@@ -320,8 +355,8 @@ const tests = [
   ...VIEWPORT_WIDTHS.map(width => ({
     name: `layout at ${width}px: no sideways scrolling and a one-line status, before and after Random Wikipedia`,
     width,
+    clock: true,
     run: async ({ page }) => {
-      await installClock(page);
       await checkLayout(page, 'on load');
       await showWikipediaStatus(page);
       await checkLayout(page, 'with a status message');
@@ -341,12 +376,12 @@ const tests = [
     name: 'no method is pressed on load; a click presses only the clicked one, and it looks pressed',
     run: async ({ page }) => {
       const pressed = () => page.$$eval('.btn-method[aria-pressed="true"]', els => els.map(el => el.dataset.method));
-      const background = method => page.$eval(`[data-method="${method}"]`, el => getComputedStyle(el).backgroundColor);
+      const background = method => page.$eval(control(method), el => getComputedStyle(el).backgroundColor);
       const onLoad = await pressed();
       assert(onLoad.length === 0, `pressed on load: ${onLoad}`);
       const unpressed = await background('quadrant');
       for (const method of ['quadrant', 'word-scramble']) {
-        await page.click(`[data-method="${method}"]`);
+        await page.click(control(method));
         await page.mouse.move(0, 0); // so :hover doesn't decide the color
         const afterClick = await pressed();
         assert(afterClick.join() === method, `after clicking ${method}: ${afterClick}`);
@@ -385,7 +420,7 @@ const tests = [
       }));
       const original = await state();
       assert(original.undo && original.redo, 'Undo/Redo should be disabled on load');
-      await page.click('[data-method="word-scramble"]');
+      await page.click(control('word-scramble'));
       const cut = await state();
       await page.click('#undoButton');
       const undone = await state();
@@ -507,8 +542,8 @@ const tests = [
     },
   },
   // Replaces main's "the controls form four labeled groups holding the right
-  // controls" and the phone strip's order check: #74 puts the controls in five
-  // sections in one bottom bar at every width.
+  // controls": #74 puts the controls in five sections in one bottom bar at
+  // every width.
   ...BAR_VIEWPORTS.map(viewport => ({
     name: `bar at ${viewport.width}x${viewport.height}: every control in five named sections in order with four dividers, nothing above the text, docked to the bottom`,
     ...viewport,
@@ -580,7 +615,7 @@ const tests = [
       await bottomGap('on load');
       await page.fill('#input', LONG_TEXT);
       await page.$eval('#input', el => { el.scrollTop = el.scrollHeight / 2; });
-      await page.evaluate(() => new Promise(requestAnimationFrame));
+      await nextFrame(page);
       await bottomGap('after the textarea is scrolled');
     },
   })),
@@ -588,7 +623,7 @@ const tests = [
     name: `bar at ${viewport.width}x${viewport.height}: the page order is the order on screen, and Tab visits the controls in it`,
     ...viewport,
     run: async ({ page }) => {
-      await page.click('[data-method="word-scramble"]'); // so Undo can take focus
+      await page.click(control('word-scramble')); // so Undo can take focus
       const controls = await barControls(page);
       const slider = controls.some(c => c.id === 'widthSlider');
       const expected = barSections(slider).flat();
@@ -599,19 +634,7 @@ const tests = [
       }
       // Disabled controls (Redo, here) can't take focus, so Tab skips them.
       const enabled = controls.filter(c => c.enabled).map(c => c.id);
-      await page.focus('#input');
-      const reached = [];
-      for (let i = 0; i <= enabled.length; i++) {
-        await page.keyboard.press('Tab');
-        const focused = await page.evaluate(sel => ({
-          id: document.activeElement.id || document.activeElement.dataset.method,
-          inBar: document.querySelector(sel).contains(document.activeElement),
-        }), BAR);
-        if (!focused.inBar) {
-          break;
-        }
-        reached.push(focused.id);
-      }
+      const reached = (await tabThroughBar(page, '#input')).map(c => c.id);
       assert(reached.join() === enabled.join(), `Tab from the text visits ${reached.join(', ')}`);
     },
   })),
@@ -631,7 +654,7 @@ const tests = [
       }
       const label = await page.$eval('label[for="widthSlider"]', el => el.innerText.trim());
       assert(label.toLowerCase() === 'line width: 80ch', `the slider's label reads "${label}"`);
-      const bar = await page.$eval(BAR, el => ({ scrollWidth: el.scrollWidth, clientWidth: el.clientWidth }));
+      const bar = await page.$eval(BAR_SCROLLER, el => ({ scrollWidth: el.scrollWidth, clientWidth: el.clientWidth }));
       assert(bar.scrollWidth <= bar.clientWidth, `the bar scrolls (${bar.scrollWidth}px in ${bar.clientWidth}px)`);
     },
   })),
@@ -642,7 +665,7 @@ const tests = [
       let shownBefore = 0;
       for (const width of [601, 768, 919, 920, 1024, 1119, 1120, 1280, 1600]) {
         await page.setViewportSize({ width, height: 900 });
-        const state = await page.$eval(BAR, el => ({
+        const state = await page.$eval(BAR_SCROLLER, el => ({
           slider: document.getElementById('widthSlider').checkVisibility(),
           scrolls: el.scrollWidth > el.clientWidth,
           // Characters of visible name the bar shows, outside the icons.
@@ -674,24 +697,22 @@ const tests = [
     name: `bar at ${PHONE.width}x${PHONE.height}: scrolls sideways inside itself to Download, and the page never scrolls sideways`,
     ...PHONE,
     run: async ({ page }) => {
-      const pageWidth = () => page.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth }));
-      const before = await pageWidth();
-      assert(before.scrollWidth <= before.innerWidth, `before: the page is ${before.scrollWidth}px wide in a ${before.innerWidth}px viewport`);
-      const strip = await page.$eval(BAR, el => ({
+      await checkLayout(page, 'before');
+      const scroller = await page.$eval(BAR_SCROLLER, el => ({
         scrollWidth: el.scrollWidth, clientWidth: el.clientWidth,
         overflow: getComputedStyle(el).overflowX, overscroll: getComputedStyle(el).overscrollBehaviorX,
       }));
       // Setting scrollLeft below works with overflow-x: hidden too, but a finger can't scroll that.
-      assert(['auto', 'scroll'].includes(strip.overflow), `the bar's overflow-x is ${strip.overflow}, so it can't be scrolled by hand`);
-      assert(strip.scrollWidth > strip.clientWidth, `the bar does not scroll (${strip.scrollWidth}px in ${strip.clientWidth}px)`);
-      assert(['contain', 'none'].includes(strip.overscroll), `overscroll-behavior-x is ${strip.overscroll}`);
-      await page.$eval(BAR, el => { el.scrollLeft = el.scrollWidth; });
-      await page.evaluate(() => new Promise(requestAnimationFrame));
+      assert(['auto', 'scroll'].includes(scroller.overflow), `the bar's overflow-x is ${scroller.overflow}, so it can't be scrolled by hand`);
+      assert(scroller.scrollWidth > scroller.clientWidth, `the bar does not scroll (${scroller.scrollWidth}px in ${scroller.clientWidth}px)`);
+      assert(['contain', 'none'].includes(scroller.overscroll), `overscroll-behavior-x is ${scroller.overscroll}`);
+      await page.$eval(BAR_SCROLLER, el => { el.scrollLeft = el.scrollWidth; });
+      await nextFrame(page);
       const [download, bar] = [await box(page, '#downloadButton'), await box(page, BAR)];
-      const after = await pageWidth();
-      assert(download.left >= 0 && download.right <= after.innerWidth && download.left >= bar.left && download.right <= bar.right,
-        `Download is at ${download.left}-${download.right}px in a ${after.innerWidth}px viewport`);
-      assert(after.scrollWidth <= after.innerWidth, `after: the page is ${after.scrollWidth}px wide in a ${after.innerWidth}px viewport`);
+      const { width: innerWidth } = page.viewportSize();
+      assert(download.left >= 0 && download.right <= innerWidth && download.left >= bar.left && download.right <= bar.right,
+        `Download is at ${download.left}-${download.right}px in a ${innerWidth}px viewport`);
+      await checkLayout(page, 'after');
     },
   },
   {
@@ -719,11 +740,11 @@ const tests = [
       }));
       const onLoad = await fades();
       assert(onLoad.rightShown && onLoad.right > 0 && onLoad.left === 0, `on load: left fade ${onLoad.left}, right fade ${onLoad.right}`);
-      await page.$eval(BAR, el => { el.scrollLeft = el.scrollWidth / 4; });
+      await page.$eval(BAR_SCROLLER, el => { el.scrollLeft = el.scrollWidth / 4; });
       await page.waitForFunction(sel => Number(getComputedStyle(document.querySelector(sel), '::before').opacity) > 0, BAR);
       const middle = await fades();
       assert(middle.leftShown && middle.left > 0 && middle.right > 0, `in the middle: left fade ${middle.left}, right fade ${middle.right}`);
-      await page.$eval(BAR, el => { el.scrollLeft = el.scrollWidth; });
+      await page.$eval(BAR_SCROLLER, el => { el.scrollLeft = el.scrollWidth; });
       await page.waitForFunction(sel => Number(getComputedStyle(document.querySelector(sel), '::after').opacity) === 0, BAR);
       const end = await fades();
       assert(end.left > 0 && end.right === 0, `at the end: left fade ${end.left}, right fade ${end.right}`);
@@ -733,6 +754,8 @@ const tests = [
     name: `phone line width at ${PHONE.width}x${PHONE.height}: no slider; "Narrower lines", the width and "Wider lines" step by ${WIDTH_BUTTON_STEP} like the slider, disabled at the ends`,
     ...PHONE,
     run: async ({ page }) => {
+      assert(WIDTH_BUTTON_STEP === 5 && WIDTH_SLIDER_MIN === 40 && WIDTH_SLIDER_MAX === 120,
+        `#74 asks for steps of 5 from 40 to 120, constants.js has ${WIDTH_BUTTON_STEP} from ${WIDTH_SLIDER_MIN} to ${WIDTH_SLIDER_MAX}`);
       assert(await box(page, '#widthSlider') === null, 'the line-width slider is displayed');
       const narrower = page.getByRole('button', { name: 'Narrower lines', exact: true });
       const wider = page.getByRole('button', { name: 'Wider lines', exact: true });
@@ -775,17 +798,17 @@ const tests = [
         `Wrap Text after - did not wrap at ${80 - WIDTH_BUTTON_STEP}`);
 
       await setSlider(80);
-      for (let w = 80; w > WIDTH_MIN; w -= WIDTH_BUTTON_STEP) {
+      for (let w = 80; w > WIDTH_SLIDER_MIN; w -= WIDTH_BUTTON_STEP) {
         assert(await narrower.isEnabled(), `- is disabled at ${w}`);
         await narrower.click();
       }
-      assert(await shownWidth() === `${WIDTH_MIN}ch` && await narrower.isDisabled() && await wider.isEnabled(),
+      assert(await shownWidth() === `${WIDTH_SLIDER_MIN}ch` && await narrower.isDisabled() && await wider.isEnabled(),
         `at ${await shownWidth()}: - disabled ${await narrower.isDisabled()}, + enabled ${await wider.isEnabled()}`);
-      for (let w = WIDTH_MIN; w < WIDTH_MAX; w += WIDTH_BUTTON_STEP) {
+      for (let w = WIDTH_SLIDER_MIN; w < WIDTH_SLIDER_MAX; w += WIDTH_BUTTON_STEP) {
         assert(await wider.isEnabled(), `+ is disabled at ${w}`);
         await wider.click();
       }
-      assert(await shownWidth() === `${WIDTH_MAX}ch` && await wider.isDisabled() && await narrower.isEnabled(),
+      assert(await shownWidth() === `${WIDTH_SLIDER_MAX}ch` && await wider.isDisabled() && await narrower.isEnabled(),
         `at ${await shownWidth()}: + disabled ${await wider.isDisabled()}, - enabled ${await narrower.isEnabled()}`);
     },
   },
@@ -796,26 +819,17 @@ const tests = [
       const downloadAtLoad = await box(page, '#downloadButton');
       const innerWidth = await page.evaluate(() => window.innerWidth);
       assert(downloadAtLoad && downloadAtLoad.left >= innerWidth, `Download is not displayed off-screen on load (${downloadAtLoad?.left}px)`);
-      await page.focus('#wikipediaButton');
-      const reached = [];
-      for (let i = 0; i < barSections(false).flat().length && !reached.includes('downloadButton'); i++) {
-        await page.keyboard.press('Tab');
-        await page.evaluate(() => new Promise(requestAnimationFrame));
-        const focused = await page.evaluate(sel => {
-          const el = document.activeElement;
-          const { left, right } = el.getBoundingClientRect();
-          return { id: el.id || el.dataset.method, inStrip: document.querySelector(sel).contains(el), left, right };
-        }, BAR);
-        assert(focused.inStrip, `Tab left the bar at #${focused.id} before reaching Download`);
+      const reached = await tabThroughBar(page, '#wikipediaButton');
+      assert(reached.some(c => c.id === 'downloadButton'), `Tab reached only ${reached.map(c => c.id).join(', ')}`);
+      for (const focused of reached) {
         assert(focused.left >= 0 && focused.right <= innerWidth, `#${focused.id} has focus at ${focused.left}-${focused.right}px in a ${innerWidth}px viewport`);
-        reached.push(focused.id);
       }
-      assert(reached.includes('downloadButton'), `Tab reached only ${reached.join(', ')}`);
     },
   },
   ...[PHONE, DESKTOP].map(viewport => ({
     name: `tooltips at ${viewport.width}x${viewport.height}: hovering a control shows its full name above the bar, inside the viewport, and moving away hides it`,
     ...viewport,
+    clock: true,
     run: async ({ page }) => {
       const controls = await barControls(page);
       assert(controls.length >= Object.keys(FULL_LABELS).length, `the bar shows only ${controls.map(c => c.id).join(', ')}`);
@@ -824,6 +838,7 @@ const tests = [
         const label = await page.$eval(control(id), el => el.getAttribute('aria-label') ?? el.labels?.[0]?.textContent);
         assert(label?.startsWith(FULL_NAMES[id]), `${id} is named "${label}", not "${FULL_NAMES[id]}…"`);
         await page.hover(control(id));
+        await page.clock.runFor(TOOLTIP_HOVER_DELAY_MS);
         await checkTooltipFor(page, id, `hovering ${id}`);
         await page.mouse.move(away.left + away.width / 2, away.top + away.height / 2);
         await checkNoTooltip(page, `after the mouse left ${id}`);
@@ -833,6 +848,7 @@ const tests = [
   ...[PHONE, DESKTOP].map(viewport => ({
     name: `tooltips at ${viewport.width}x${viewport.height}: keyboard focus shows a control's full name; blur and Esc hide it, and Esc still closes Help`,
     ...viewport,
+    clock: true,
     run: async ({ page }) => {
       await page.focus('#input');
       await page.keyboard.press('Tab'); // Undo and Redo are disabled on load
@@ -849,6 +865,7 @@ const tests = [
 
       // With a tooltip up from the mouse, Esc still closes Help and returns focus to it.
       await page.hover('#copyButton');
+      await page.clock.runFor(TOOLTIP_HOVER_DELAY_MS);
       await checkTooltipFor(page, 'copyButton', 'hovering Copy');
       await page.focus('#helpToggle');
       await page.keyboard.press('Enter');
@@ -862,7 +879,9 @@ const tests = [
     name: `tooltips at ${PHONE.width}x${PHONE.height} on touch: a long press shows the full name and does not press the control; a tap presses it with no tooltip`,
     ...PHONE,
     hasTouch: true,
+    clock: true,
     run: async ({ page }) => {
+      assert(TOOLTIP_LONG_PRESS_MS === 500, `#74 asks for a long press of about 500ms, constants.js has ${TOOLTIP_LONG_PRESS_MS}ms`);
       const text = () => page.inputValue('#input');
       const original = await text();
       const cdp = await page.context().newCDPSession(page);
@@ -872,21 +891,21 @@ const tests = [
         const target = await box(page, control(id));
         const point = { x: target.left + target.width / 2, y: target.top + target.height / 2 };
         await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
-        await page.waitForTimeout(LONG_PRESS_MS + 300);
+        await page.clock.runFor(TOOLTIP_LONG_PRESS_MS + 300);
         await checkTooltipFor(page, id, `long press on ${id}`);
         await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
         await checkNoTooltip(page, `after the long press on ${id} ended`);
-        await page.waitForTimeout(300);
+        await page.clock.runFor(300);
       };
       await longPress('word-scramble');
       assert(await text() === original, 'the long press cut the text');
-      assert(await page.$eval('[data-method="word-scramble"]', el => el.getAttribute('aria-pressed')) === 'false', 'the long press pressed Words');
+      assert(await page.$eval(control('word-scramble'), el => el.getAttribute('aria-pressed')) === 'false', 'the long press pressed Words');
 
-      await page.tap('[data-method="word-scramble"]');
+      await page.tap(control('word-scramble'));
       const cut = await text();
       assert(cut !== original, 'a tap did not cut the text');
-      assert(await page.$eval('[data-method="word-scramble"]', el => el.getAttribute('aria-pressed')) === 'true', 'a tap did not press Words');
-      await page.waitForTimeout(LONG_PRESS_MS + 300);
+      assert(await page.$eval(control('word-scramble'), el => el.getAttribute('aria-pressed')) === 'true', 'a tap did not press Words');
+      await page.clock.runFor(TOOLTIP_LONG_PRESS_MS + 300);
       assert(await visibleTooltip(page) === null, `a tap showed the tooltip "${(await visibleTooltip(page))?.text}"`);
 
       await longPress('undoButton');
@@ -899,14 +918,12 @@ const tests = [
   ...[PHONE, DESKTOP].map(viewport => ({
     name: `status lines at ${viewport.width}x${viewport.height}: no space while empty; shown directly above the bar while they have text, then gone`,
     ...viewport,
+    clock: true,
     run: async ({ page }) => {
-      await installClock(page);
       const checkAboveBar = async id => {
         const [status, bar] = [await box(page, `#${id}`), await box(page, BAR)];
-        const { innerWidth, innerHeight } = await page.evaluate(() => ({ innerWidth: window.innerWidth, innerHeight: window.innerHeight }));
         assert(status && status.height > 0, `#${id} is not displayed while it has text`);
-        assert(status.top >= 0 && status.left >= 0 && status.right <= innerWidth && status.bottom <= innerHeight,
-          `#${id} (${status.left},${status.top})-(${status.right},${status.bottom}) is not inside the ${innerWidth}x${innerHeight} viewport`);
+        checkInViewport(status, { innerWidth: viewport.width, innerHeight: viewport.height }, `#${id}`, 'while it has text');
         assert(Math.abs(status.bottom - bar.top) <= 1, `#${id} ends at ${status.bottom}px, the bar starts at ${bar.top}px`);
       };
       for (const id of STATUSES) {
@@ -922,28 +939,25 @@ const tests = [
       await page.waitForFunction(() => document.getElementById('copyStatus').textContent === 'Copied');
       await checkAboveBar('copyStatus');
       await page.clock.runFor(COPY_STATUS_CLEAR_MS);
-      assert(await page.textContent('#copyStatus') === '', `#copyStatus still reads "${await page.textContent('#copyStatus')}"`);
+      assert(await statusText(page, 'copyStatus') === '', `#copyStatus still reads "${await statusText(page, 'copyStatus')}"`);
       assert(await box(page, '#copyStatus') === null, '#copyStatus is still displayed after it cleared');
     },
   })),
   {
     name: `Random Wikipedia at ${PHONE.width}x${PHONE.height}: the error clears itself after ${WIKIPEDIA_STATUS_CLEAR_MS}ms and then takes no space`,
     ...PHONE,
+    clock: true,
     run: async ({ page }) => {
-      await installClock(page);
       await showWikipediaStatus(page);
       assert(await box(page, '#wikipediaStatus') !== null, '#wikipediaStatus is not displayed after a failed fetch');
-      await page.clock.runFor(WIKIPEDIA_STATUS_CLEAR_MS - 100);
-      assert(await wikipediaStatusText(page) === WIKIPEDIA_ERROR, 'the error cleared before it could be read');
-      await page.clock.runFor(100);
-      assert(await wikipediaStatusText(page) === '', `the status still reads "${await wikipediaStatusText(page)}" ${WIKIPEDIA_STATUS_CLEAR_MS}ms after the error`);
+      await checkErrorClears(page, 'after a failed fetch');
       assert(await box(page, '#wikipediaStatus') === null, '#wikipediaStatus still takes up space after it cleared');
     },
   },
   {
     name: `Random Wikipedia: "Loading" stays up for a request slower than ${WIKIPEDIA_STATUS_CLEAR_MS}ms, and the error's delay starts when it shows`,
+    clock: true,
     run: async ({ page }) => {
-      await installClock(page);
       const release = await holdWikipedia(page);
       await page.click('#wikipediaButton');
       await page.clock.runFor(WIKIPEDIA_STATUS_CLEAR_MS * 2);
@@ -952,16 +966,13 @@ const tests = [
       release();
       await page.waitForFunction(() => !document.getElementById('wikipediaButton').disabled);
       assert(await wikipediaStatusText(page) === WIKIPEDIA_ERROR, `the status reads "${await wikipediaStatusText(page)}" after the slow request failed`);
-      await page.clock.runFor(WIKIPEDIA_STATUS_CLEAR_MS - 100);
-      assert(await wikipediaStatusText(page) === WIKIPEDIA_ERROR, 'the error after a slow request cleared before it could be read');
-      await page.clock.runFor(100);
-      assert(await wikipediaStatusText(page) === '', `the status still reads "${await wikipediaStatusText(page)}" ${WIKIPEDIA_STATUS_CLEAR_MS}ms after the error`);
+      await checkErrorClears(page, 'after a slow request');
     },
   },
   {
     name: 'Random Wikipedia: a new click cancels the previous error\'s pending clear, so it cannot wipe the new message',
+    clock: true,
     run: async ({ page }) => {
-      await installClock(page);
       await showWikipediaStatus(page);
       await page.clock.runFor(WIKIPEDIA_STATUS_CLEAR_MS - 100);
       const release = await holdWikipedia(page);
@@ -970,23 +981,20 @@ const tests = [
       assert(await wikipediaStatusText(page) === WIKIPEDIA_LOADING, `the first error's timer left "${await wikipediaStatusText(page)}" during the second request`);
       release();
       await page.waitForFunction(() => !document.getElementById('wikipediaButton').disabled);
-      await page.clock.runFor(WIKIPEDIA_STATUS_CLEAR_MS - 100);
-      assert(await wikipediaStatusText(page) === WIKIPEDIA_ERROR, `the second error reads "${await wikipediaStatusText(page)}" before its own delay is up`);
-      await page.clock.runFor(100);
-      assert(await wikipediaStatusText(page) === '', `the second error still reads "${await wikipediaStatusText(page)}" ${WIKIPEDIA_STATUS_CLEAR_MS}ms after it showed`);
+      await checkErrorClears(page, 'the second error');
     },
   },
   ...[PHONE, DESKTOP].map(viewport => ({
     name: `at ${viewport.width}x${viewport.height} every control works from the bar`,
     ...viewport,
+    clock: true,
     run: async ({ page }) => {
-      await installClock(page);
       const text = () => page.inputValue('#input');
       const original = await text();
-      await page.click('[data-method="word-scramble"]');
+      await page.click(control('word-scramble'));
       const cut = await text();
       assert(cut !== original, 'the technique did not cut the text');
-      assert(await page.$eval('[data-method="word-scramble"]', el => el.getAttribute('aria-pressed')) === 'true', 'the technique does not show as pressed');
+      assert(await page.$eval(control('word-scramble'), el => el.getAttribute('aria-pressed')) === 'true', 'the technique does not show as pressed');
       await page.click('#undoButton');
       assert(await text() === original, 'Undo did not undo the cut');
       await page.click('#redoButton');
@@ -999,7 +1007,7 @@ const tests = [
       if (viewport.width <= 600) {
         const narrower = page.getByRole('button', { name: 'Narrower lines', exact: true });
         // Bounded, so a - that never disables fails here instead of hanging.
-        const maxPresses = (WIDTH_MAX - WIDTH_MIN) / WIDTH_BUTTON_STEP + 1;
+        const maxPresses = (WIDTH_SLIDER_MAX - WIDTH_SLIDER_MIN) / WIDTH_BUTTON_STEP + 1;
         for (let presses = 0; presses < maxPresses && await narrower.isEnabled(); presses++) {
           await narrower.click();
         }
@@ -1007,11 +1015,11 @@ const tests = [
       } else {
         await page.focus('#widthSlider');
         await page.keyboard.press('Home');
-        assert(await page.textContent('#widthValue') === String(WIDTH_MIN), `the slider's Home key left the width at ${await page.textContent('#widthValue')}`);
+        assert(await page.textContent('#widthValue') === String(WIDTH_SLIDER_MIN), `the slider's Home key left the width at ${await page.textContent('#widthValue')}`);
       }
       await page.click('#wrapButton');
       const wrapped = await text();
-      assert(wrapped !== cut && wrapped.split('\n').every(line => line.length <= WIDTH_MIN), `Wrap Text did not wrap to ${WIDTH_MIN}`);
+      assert(wrapped !== cut && wrapped.split('\n').every(line => line.length <= WIDTH_SLIDER_MIN), `Wrap Text did not wrap to ${WIDTH_SLIDER_MIN}`);
       await page.click('#clearButton');
       assert(await text() === '', 'Clear did not empty the text');
       await showWikipediaStatus(page);
@@ -1034,7 +1042,7 @@ const tests = [
     ...PHONE,
     run: async ({ page }) => {
       await checkPageDoesNotScroll(page, 'on load');
-      await page.click('[data-method="word-scramble"]');
+      await page.click(control('word-scramble'));
       await checkPageDoesNotScroll(page, 'after a cut-up');
       await page.fill('#input', LONG_TEXT);
       await checkPageDoesNotScroll(page, 'with long text');
@@ -1124,7 +1132,7 @@ const tests = [
         await checkTextFillsScreen(page, when, { minShare: 0 });
       };
       await check('on load');
-      await page.click('[data-method="word-scramble"]');
+      await page.click(control('word-scramble'));
       await check('after a cut-up');
       await page.fill('#input', LONG_TEXT);
       await check('with long text');
@@ -1159,7 +1167,7 @@ async function main() {
   console.log('=== BROWSER TESTS ===\n');
   try {
     for (const test of tests) {
-      const app = await openPage(browser, baseUrl, { width: test.width, height: test.height, path: test.path, hasTouch: test.hasTouch });
+      const app = await openPage(browser, baseUrl, test);
       try {
         await test.run(app);
         assert(app.errors.length === 0, `page errors: ${app.errors.join(' | ')}`);
