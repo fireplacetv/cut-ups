@@ -6,7 +6,7 @@
 # status for the user and stops this monitor when the agent hands back.
 # Usage: heartbeat.sh <role> <agentId|latest> <worktree-path> [interval-seconds]
 set -u
-role="$1"; agent="$2"; wt="$3"; interval="${4:-120}"
+role="$1"; agent="$2"; wt="$3"; interval="${4:-300}"
 start=$(date +%s)
 transcript() {
   if [ "$agent" = latest ]; then
