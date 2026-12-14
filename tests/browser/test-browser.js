@@ -18,6 +18,9 @@ const VIEWPORT_WIDTHS = [375, 768, 1024, 1280, 1600];
 // One status line plus padding is about 54px at 375px. #55's bug made it 144px.
 const MAX_STATUS_HEIGHT_PX = 80;
 const MIN_TARGET_PX = 44;
+// Playwright's iPhone 13 Mini viewport: the phone layout applies at 600px and below.
+const PHONE = { width: 375, height: 629 };
+const MAX_PHONE_HEADER_PX = 56;
 const TEXT_ACTION_BUTTONS = [
   ['undoButton', 'Undo'],
   ['redoButton', 'Redo'],
@@ -92,6 +95,21 @@ async function checkLayout(page, when) {
   assert(scrollWidth <= innerWidth, `${when}: page is ${scrollWidth}px wide in a ${innerWidth}px viewport`);
   assert(offscreen.length === 0, `${when}: past the right edge: ${offscreen.join(', ')}`);
   assert(statusHeight <= MAX_STATUS_HEIGHT_PX, `${when}: status is ${statusHeight}px tall`);
+}
+
+// Bounding box of an element, or null when it has no box (display: none).
+function box(page, selector) {
+  return page.$eval(selector, el => {
+    if (el.getClientRects().length === 0) {
+      return null;
+    }
+    const { top, bottom, left, right, width, height } = el.getBoundingClientRect();
+    return { top, bottom, left, right, width, height };
+  });
+}
+
+function overlapVertically(a, b) {
+  return a.top < b.bottom && b.top < a.bottom;
 }
 
 function assert(condition, message) {
@@ -269,6 +287,47 @@ const tests = [
     },
   },
   {
+    name: `phone header at ${PHONE.width}x${PHONE.height}: at most ${MAX_PHONE_HEADER_PX}px tall, with title, Help and GitHub on one row`,
+    ...PHONE,
+    run: async ({ page }) => {
+      const header = await box(page, '.app-header');
+      assert(header.height <= MAX_PHONE_HEADER_PX, `header is ${header.height}px tall`);
+      const [title, help, github] = await Promise.all(['.app-header h1', '#helpToggle', '.github-link'].map(s => box(page, s)));
+      assert(overlapVertically(title, help) && overlapVertically(title, github) && overlapVertically(help, github),
+        `not one row: title ${title.top}-${title.bottom}, Help ${help.top}-${help.bottom}, GitHub ${github.top}-${github.bottom}`);
+    },
+  },
+  {
+    name: `phone header at ${PHONE.width}x${PHONE.height}: the tagline is not displayed`,
+    ...PHONE,
+    run: async ({ page }) => {
+      assert(await box(page, '.tagline') === null, 'the tagline is displayed');
+    },
+  },
+  {
+    name: `phone header at ${PHONE.width}x${PHONE.height}: Help and GitHub are ${MIN_TARGET_PX}x${MIN_TARGET_PX} targets; Help is "Open help" and opens the dialog`,
+    ...PHONE,
+    run: async ({ page }) => {
+      for (const selector of ['#helpToggle', '.github-link']) {
+        const target = await box(page, selector);
+        assert(target && target.width >= MIN_TARGET_PX && target.height >= MIN_TARGET_PX,
+          `${selector} is ${target ? `${target.width}x${target.height}` : 'not displayed'}`);
+      }
+      assert(await page.getByRole('button', { name: 'Open help', exact: true }).count() === 1, 'no button named "Open help"');
+      await page.click('#helpToggle');
+      assert(await page.$eval('#helpDialog', el => el.matches(':modal')), 'Help did not open the dialog');
+    },
+  },
+  {
+    name: 'header at 1280x900: the tagline is visible and Help shows its "Help" text',
+    run: async ({ page }) => {
+      assert(await box(page, '.tagline') !== null, 'the tagline is not displayed');
+      const label = await box(page, '#helpToggle .help-label');
+      assert(label && label.width > 0, 'the "Help" text is not displayed');
+      assert(await page.$eval('#helpToggle', el => el.innerText.includes('Help')), 'Help does not show "Help"');
+    },
+  },
+  {
     name: 'the UI integration page passes in a real browser',
     path: '/tests/regression/test-ui-integration.html',
     run: async ({ page }) => {
@@ -287,7 +346,7 @@ async function main() {
   console.log('=== BROWSER TESTS ===\n');
   try {
     for (const test of tests) {
-      const app = await openPage(browser, baseUrl, { width: test.width, path: test.path });
+      const app = await openPage(browser, baseUrl, { width: test.width, height: test.height, path: test.path });
       try {
         await test.run(app);
         assert(app.errors.length === 0, `page errors: ${app.errors.join(' | ')}`);

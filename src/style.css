@@ -519,3 +519,40 @@ textarea {
     min-height: 350px;
   }
 }
+
+/* Phone layout (epic #72): portrait phones get a one-row header so the text
+   has the screen. Comes after the 768px block so it overrides it. */
+@media (max-width: 600px) {
+  .app-header {
+    padding: 4px 12px;
+  }
+
+  .header-content {
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .app-header h1 {
+    font-size: 1.125rem;
+    margin: 0;
+  }
+
+  .tagline {
+    display: none;
+  }
+
+  .header-actions {
+    flex-shrink: 0;
+    gap: 4px;
+  }
+
+  /* Just the "?": the button keeps its "Open help" name from aria-label. */
+  .help-label {
+    display: none;
+  }
+
+  .help-btn {
+    min-width: 44px;
+  }
+}
