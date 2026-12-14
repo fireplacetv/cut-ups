@@ -16,9 +16,9 @@ rediscovered (the status-line overflow was found by hand five times).
 
 ## Inputs
 
-You are given a branch (`claude/<N>-<slug>`), an issue number, and the manual UI checks from
-the implementer's report or the PR body. Read the issue's acceptance check with
-`gh issue view <N> --json title,body`.
+You are given a branch (`claude/<ids>-<slug>`), the issue numbers labeled `needs-ui-check`,
+and the manual UI checks from the implementer's report or the PR body. Read each issue's
+acceptance check with `gh issue view <N> --json title,body`.
 
 ## Setup
 
@@ -33,12 +33,17 @@ the implementer's report or the PR body. Read the issue's acceptance check with
    Check it answers with `curl -s -o /dev/null -w "%{http_code}" http://localhost:8765/index.html`.
    The app uses ES modules, so it must be served over HTTP. Opening the file directly will not work.
 3. **Load the browser tools** in ONE ToolSearch call. If Claude in Chrome isn't available (as
-   in cloud sessions), use Playwright from `tests/browser/node_modules` instead
-   (`npm ci --prefix tests/browser && tests/browser/node_modules/.bin/playwright install chromium-headless-shell` in the worktree first):
+   in cloud sessions, which usually have no Docker daemon either), use Playwright from
+   `tests/browser/node_modules` instead (`npm run setup --prefix tests/browser` in the
+   worktree first, the fallback for environments without Docker):
    `select:mcp__claude-in-chrome__tabs_context_mcp,mcp__claude-in-chrome__tabs_create_mcp,mcp__claude-in-chrome__navigate,mcp__claude-in-chrome__computer,mcp__claude-in-chrome__read_page,mcp__claude-in-chrome__get_page_text,mcp__claude-in-chrome__find,mcp__claude-in-chrome__form_input,mcp__claude-in-chrome__javascript_tool,mcp__claude-in-chrome__read_console_messages,mcp__claude-in-chrome__gif_creator`
 4. **Open your own tab** with `tabs_create_mcp`. Do not reuse tabs you were not given.
 
 ## Testing
+
+You don't need to run the suites: CI and the reviewer do. If you want to, run
+`./tests/docker-tests.sh` in the worktree, or if Docker isn't available, the npm setup
+fallback above and then `./tests/run-tests.sh`.
 
 - Walk through each manual check in order. For each one, record the steps, what you expected,
   and what actually happened.

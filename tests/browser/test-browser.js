@@ -1,22 +1,18 @@
 // Browser checks for the real page, run headless in CI on every PR.
-// Anything a script can answer yes or no about the UI belongs here, not in
-// regex checks of index.html or style.css (those broke on harmless edits) and
-// not in an AI tester run (the same status-line overflow was found by hand five
-// times before this file existed: B-004, B-012, #50, #54, #55).
+// Every request to another site is aborted, so no test depends on the network.
 //
-// Setup, once: (cd tests/browser && npm ci && npx playwright install chromium-headless-shell)
-// Run:         node tests/browser/test-browser.js
+// Run with every suite, in Docker: ./tests/docker-tests.sh
+// Without Docker, setup once: npm run setup --prefix tests/browser
+//                 then run:   node tests/browser/test-browser.js
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { METHODS } from '../../src/constants.js';
 
 const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url));
-const MIME_TYPES = {
-  '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css',
-  '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json',
-};
+const MIME_TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
 // 375 is a small phone; 1024-1600 covers where the toolbar wraps to a second row.
 const VIEWPORT_WIDTHS = [375, 768, 1024, 1280, 1600];
 // One status line plus padding is about 54px at 375px. #55's bug made it 144px.
@@ -32,9 +28,10 @@ const TEXT_ACTION_BUTTONS = [
 
 function startServer() {
   const server = createServer(async (req, res) => {
-    const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^(\.\.[/\\])+/, '');
+    // normalize() of an absolute path folds away every `..`, so this stays inside REPO_ROOT.
+    const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname));
     try {
-      const body = await readFile(join(REPO_ROOT, path.endsWith('/') ? `${path}index.html` : path));
+      const body = await readFile(join(REPO_ROOT, path));
       res.writeHead(200, { 'Content-Type': MIME_TYPES[extname(path)] ?? 'application/octet-stream' });
       res.end(body);
     } catch {
@@ -44,9 +41,9 @@ function startServer() {
   return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(server)));
 }
 
-// Opens the app with every non-local request aborted, so Random Wikipedia
+// Opens a page with every non-local request aborted, so Random Wikipedia
 // always shows its error status and no test depends on the network.
-async function openApp(browser, baseUrl, { width = 1280, height = 900 } = {}) {
+async function openPage(browser, baseUrl, { width = 1280, height = 900, path = '/index.html' } = {}) {
   const context = await browser.newContext({ viewport: { width, height } });
   await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: baseUrl });
   const page = await context.newPage();
@@ -55,8 +52,9 @@ async function openApp(browser, baseUrl, { width = 1280, height = 900 } = {}) {
   const externalRequests = [];
   page.on('pageerror', err => errors.push(err.message));
   page.on('console', msg => {
-    // The aborted Wikipedia fetch logs an error on purpose.
-    if (msg.type() === 'error' && !/Wikipedia fetch error|Failed to load resource/.test(msg.text())) {
+    // The aborted Wikipedia fetch logs errors on purpose; a failed local file does not.
+    const expected = /^Wikipedia fetch error/.test(msg.text()) || !msg.location().url.startsWith(baseUrl);
+    if (msg.type() === 'error' && !expected) {
       errors.push(msg.text());
     }
   });
@@ -67,14 +65,33 @@ async function openApp(browser, baseUrl, { width = 1280, height = 900 } = {}) {
     externalRequests.push(route.request().url());
     return route.abort();
   });
-  await page.goto(`${baseUrl}/index.html`);
-  await page.waitForFunction(() => document.getElementById('input').value.length > 0);
+  await page.goto(`${baseUrl}${path}`);
+  if (path === '/index.html') {
+    await page.waitForFunction(() => document.getElementById('input').value.length > 0);
+  }
   return { page, context, errors, externalRequests };
 }
 
+// The button is disabled while the fetch runs, then shows the error status.
 async function showWikipediaStatus(page) {
   await page.click('#wikipediaButton');
-  await page.waitForFunction(() => document.getElementById('wikipediaStatus').textContent.startsWith('Could not'));
+  await page.waitForFunction(() => !document.getElementById('wikipediaButton').disabled);
+}
+
+async function checkLayout(page, when) {
+  const { scrollWidth, innerWidth, offscreen, statusHeight } = await page.evaluate(() => ({
+    scrollWidth: document.documentElement.scrollWidth,
+    innerWidth: window.innerWidth,
+    // Anything past the right edge, which `overflow-x: hidden` would hide
+    // from the scrollWidth check (#50's status was off-screen).
+    offscreen: [...document.body.querySelectorAll('*')]
+      .filter(el => el.getClientRects().length > 0 && el.getBoundingClientRect().right > window.innerWidth + 0.5)
+      .map(el => el.id || el.className || el.tagName),
+    statusHeight: document.getElementById('wikipediaStatus').getBoundingClientRect().height,
+  }));
+  assert(scrollWidth <= innerWidth, `${when}: page is ${scrollWidth}px wide in a ${innerWidth}px viewport`);
+  assert(offscreen.length === 0, `${when}: past the right edge: ${offscreen.join(', ')}`);
+  assert(statusHeight <= MAX_STATUS_HEIGHT_PX, `${when}: status is ${statusHeight}px tall`);
 }
 
 function assert(condition, message) {
@@ -85,9 +102,9 @@ function assert(condition, message) {
 
 const tests = [
   {
+    // Errors are checked after every test, in main().
     name: 'loads with no errors and no requests to other sites',
-    run: async ({ errors, externalRequests }) => {
-      assert(errors.length === 0, `errors on load: ${errors.join(' | ')}`);
+    run: async ({ externalRequests }) => {
       assert(externalRequests.length === 0, `external requests on load: ${externalRequests.join(', ')}`);
     },
   },
@@ -95,24 +112,9 @@ const tests = [
     name: `layout at ${width}px: no sideways scrolling and a one-line status, before and after Random Wikipedia`,
     width,
     run: async ({ page }) => {
-      for (const when of ['on load', 'with a status message']) {
-        if (when !== 'on load') {
-          await showWikipediaStatus(page);
-        }
-        const { scrollWidth, innerWidth, offscreen, statusHeight } = await page.evaluate(() => ({
-          scrollWidth: document.documentElement.scrollWidth,
-          innerWidth: window.innerWidth,
-          // Controls past the right edge, which `overflow-x: hidden` would
-          // hide from the scrollWidth check (#50's status was off-screen).
-          offscreen: [...document.querySelectorAll('.control-group *')]
-            .filter(el => el.getClientRects().length > 0 && el.getBoundingClientRect().right > window.innerWidth + 0.5)
-            .map(el => el.id || el.className || el.tagName),
-          statusHeight: document.getElementById('wikipediaStatus').getBoundingClientRect().height,
-        }));
-        assert(scrollWidth <= innerWidth, `${when}: page is ${scrollWidth}px wide in a ${innerWidth}px viewport`);
-        assert(offscreen.length === 0, `${when}: past the right edge: ${offscreen.join(', ')}`);
-        assert(statusHeight <= MAX_STATUS_HEIGHT_PX, `${when}: status is ${statusHeight}px tall`);
-      }
+      await checkLayout(page, 'on load');
+      await showWikipediaStatus(page);
+      await checkLayout(page, 'with a status message');
     },
   })),
   {
@@ -131,17 +133,17 @@ const tests = [
       const groups = await page.$$eval('[role="group"]', els => els.map(group => ({
         label: document.getElementById(group.getAttribute('aria-labelledby'))?.textContent.trim(),
         ids: [...group.querySelectorAll('[id]')].map(el => el.id),
+        buttons: [...group.querySelectorAll('button')].map(el => el.id),
         methods: [...group.querySelectorAll('[data-method]')].map(el => el.dataset.method),
       })));
       assert(groups.map(g => g.label).join() === 'Technique,Format,Source,Text',
         `groups are ${groups.map(g => g.label).join(', ')}`);
       const [technique, format, source, text] = groups;
-      assert(technique.methods.join() === 'quadrant,fold-in,line-shuffle,sentence-shuffle,word-scramble',
+      assert(technique.methods.join() === METHODS.join(),
         `Technique holds ${technique.methods.join(', ')}`);
       assert(['widthSlider', 'wrapButton'].every(id => format.ids.includes(id)), `Format holds ${format.ids.join(', ')}`);
       assert(source.ids.includes('wikipediaButton'), `Source holds ${source.ids.join(', ')}`);
-      const textButtons = text.ids.filter(id => id.endsWith('Button'));
-      assert(textButtons.join() === TEXT_ACTION_BUTTONS.map(([id]) => id).join(), `Text holds ${textButtons.join(', ')}`);
+      assert(text.buttons.join() === TEXT_ACTION_BUTTONS.map(([id]) => id).join(), `Text holds ${text.buttons.join(', ')}`);
     },
   },
   {
@@ -149,12 +151,14 @@ const tests = [
     run: async ({ page }) => {
       const pressed = () => page.$$eval('.btn-method[aria-pressed="true"]', els => els.map(el => el.dataset.method));
       const background = method => page.$eval(`[data-method="${method}"]`, el => getComputedStyle(el).backgroundColor);
-      assert((await pressed()).length === 0, `pressed on load: ${await pressed()}`);
+      const onLoad = await pressed();
+      assert(onLoad.length === 0, `pressed on load: ${onLoad}`);
       const unpressed = await background('quadrant');
       for (const method of ['quadrant', 'word-scramble']) {
         await page.click(`[data-method="${method}"]`);
         await page.mouse.move(0, 0); // so :hover doesn't decide the color
-        assert((await pressed()).join() === method, `after clicking ${method}: ${await pressed()}`);
+        const afterClick = await pressed();
+        assert(afterClick.join() === method, `after clicking ${method}: ${afterClick}`);
         assert(await background(method) !== unpressed, `pressed ${method} looks the same as unpressed`);
       }
     },
@@ -162,10 +166,12 @@ const tests = [
   {
     name: 'text actions are icon buttons named by title and aria-label',
     run: async ({ page }) => {
-      for (const [id, name] of TEXT_ACTION_BUTTONS) {
-        const button = await page.$eval(`#${id}`, el => ({
-          title: el.title, label: el.getAttribute('aria-label'), text: el.textContent.trim(), svg: !!el.querySelector('svg'),
-        }));
+      const buttons = await page.evaluate(ids => ids.map(id => {
+        const el = document.getElementById(id);
+        return { title: el.title, label: el.getAttribute('aria-label'), text: el.textContent.trim(), svg: !!el.querySelector('svg') };
+      }), TEXT_ACTION_BUTTONS.map(([id]) => id));
+      for (const [i, [id, name]] of TEXT_ACTION_BUTTONS.entries()) {
+        const button = buttons[i];
         assert(button.title === name && button.label === name, `#${id} is named "${button.title}"/"${button.label}"`);
         assert(button.svg && button.text === '', `#${id} should hold only an icon`);
       }
@@ -201,10 +207,16 @@ const tests = [
       const text = await page.inputValue('#input');
       await page.click('#copyButton');
       await page.waitForFunction(() => document.getElementById('copyStatus').textContent === 'Copied');
-      assert(await page.getAttribute('#copyStatus', 'role') === 'status', '#copyStatus is not a role="status" live region');
-      assert(await page.evaluate(() => navigator.clipboard.readText()) === text, 'clipboard differs from the text');
-      assert(await page.inputValue('#input') === text, 'Copy changed the text');
-      assert(await page.isDisabled('#undoButton'), 'Copy recorded history');
+      const after = await page.evaluate(async () => ({
+        role: document.getElementById('copyStatus').getAttribute('role'),
+        clipboard: await navigator.clipboard.readText(),
+        text: document.getElementById('input').value,
+        undoDisabled: document.getElementById('undoButton').disabled,
+      }));
+      assert(after.role === 'status', '#copyStatus is not a role="status" live region');
+      assert(after.clipboard === text, 'clipboard differs from the text');
+      assert(after.text === text, 'Copy changed the text');
+      assert(after.undoDisabled, 'Copy recorded history');
     },
   },
   {
@@ -215,20 +227,20 @@ const tests = [
     },
   },
   {
-    name: 'Help opens a modal with five method sections; Esc and Close return focus to Help',
+    name: 'Help opens a modal with a section per method; Esc and Close return focus to Help',
     run: async ({ page }) => {
-      for (const closeWith of ['Escape', 'Close']) {
+      const closers = [
+        ['Escape', () => page.keyboard.press('Escape')],
+        ['Close', () => page.click('#helpDialog .help-close')],
+      ];
+      for (const [closeWith, close] of closers) {
         await page.click('#helpToggle');
         const open = await page.$eval('#helpDialog', el => ({
           modal: el.matches(':modal'), sections: el.querySelectorAll('.method-help').length,
         }));
         assert(open.modal, 'help is not open as a modal');
-        assert(open.sections === 5, `help has ${open.sections} method sections`);
-        if (closeWith === 'Escape') {
-          await page.keyboard.press('Escape');
-        } else {
-          await page.click('#helpDialog .help-close');
-        }
+        assert(open.sections === METHODS.length, `help has ${open.sections} method sections`);
+        await close();
         const after = await page.evaluate(() => ({
           open: document.getElementById('helpDialog').open, focus: document.activeElement.id,
         }));
@@ -258,8 +270,8 @@ const tests = [
   },
   {
     name: 'the UI integration page passes in a real browser',
-    run: async ({ page, baseUrl }) => {
-      await page.goto(`${baseUrl}/tests/regression/test-ui-integration.html`);
+    path: '/tests/regression/test-ui-integration.html',
+    run: async ({ page }) => {
       await page.waitForFunction(() => /Failed: \d+/.test(document.getElementById('summary').textContent));
       const summary = await page.textContent('#summary');
       assert(/Failed: 0\b/.test(summary), summary.replace(/\s+/g, ' ').trim());
@@ -275,9 +287,10 @@ async function main() {
   console.log('=== BROWSER TESTS ===\n');
   try {
     for (const test of tests) {
-      const app = await openApp(browser, baseUrl, { width: test.width });
+      const app = await openPage(browser, baseUrl, { width: test.width, path: test.path });
       try {
-        await test.run({ ...app, baseUrl });
+        await test.run(app);
+        assert(app.errors.length === 0, `page errors: ${app.errors.join(' | ')}`);
         console.log(`✓ PASS: ${test.name}`);
       } catch (err) {
         console.log(`✗ FAIL: ${test.name}\n  Error: ${err.message}\n`);
