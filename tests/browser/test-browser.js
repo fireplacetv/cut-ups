@@ -9,7 +9,7 @@ import { readFile } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
-import { METHODS } from '../../src/constants.js';
+import { METHODS, DEFAULT_INPUT_TEXT } from '../../src/constants.js';
 
 const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const MIME_TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
@@ -21,6 +21,13 @@ const MIN_TARGET_PX = 44;
 // Playwright's iPhone 13 Mini viewport: the phone layout applies at 600px and below.
 const PHONE = { width: 375, height: 629 };
 const MAX_PHONE_HEADER_PX = 56;
+const MAX_PHONE_BAR_PX = 64;
+// On phones the bar is the controls panel docked to the bottom of the screen.
+const BAR = '.controls-panel';
+// The controls More shows on phones, and the status lines that go with them.
+const MORE_CONTROLS = ['widthSlider', 'wrapButton', 'wikipediaButton', 'redoButton', 'copyButton', 'clearButton', 'downloadButton'];
+const MORE_STATUSES = ['wikipediaStatus', 'copyStatus'];
+const LONG_TEXT = Array(10).fill(DEFAULT_INPUT_TEXT).join('\n\n');
 const TEXT_ACTION_BUTTONS = [
   ['undoButton', 'Undo'],
   ['redoButton', 'Redo'],
@@ -108,6 +115,17 @@ function box(page, selector) {
   });
 }
 
+// Visible controls (buttons, inputs, links) inside a container, by id or data-method.
+function visibleControls(page, selector) {
+  return page.$eval(selector, el => [...el.querySelectorAll('button, input, a, select, textarea')]
+    .filter(c => c.getClientRects().length > 0)
+    .map(c => c.id || c.dataset.method));
+}
+
+function isExpanded(page) {
+  return page.$eval('#moreButton', el => el.getAttribute('aria-expanded'));
+}
+
 function overlapVertically(a, b) {
   return a.top < b.bottom && b.top < a.bottom;
 }
@@ -131,6 +149,10 @@ const tests = [
     width,
     run: async ({ page }) => {
       await checkLayout(page, 'on load');
+      // On phones Random Wikipedia is in the More panel (#74).
+      if (await page.isVisible('#moreButton')) {
+        await page.click('#moreButton');
+      }
       await showWikipediaStatus(page);
       await checkLayout(page, 'with a status message');
     },
@@ -325,6 +347,174 @@ const tests = [
       const label = await box(page, '#helpToggle .help-label');
       assert(label && label.width > 0, 'the "Help" text is not displayed');
       assert(await page.$eval('#helpToggle', el => el.innerText.includes('Help')), 'Help does not show "Help"');
+    },
+  },
+  {
+    name: `phone bar at ${PHONE.width}x${PHONE.height}: exactly the five techniques, Undo and More, ${MIN_TARGET_PX}x${MIN_TARGET_PX} or larger, docked to the bottom`,
+    ...PHONE,
+    run: async ({ page }) => {
+      const shown = await visibleControls(page, BAR);
+      assert([...shown].sort().join() === [...METHODS, 'undoButton', 'moreButton'].sort().join(), `the bar shows ${shown.join(', ')}`);
+      const bar = await box(page, BAR);
+      assert(bar.height <= MAX_PHONE_BAR_PX, `the bar is ${bar.height}px tall`);
+      for (const selector of [...METHODS.map(m => `[data-method="${m}"]`), '#undoButton', '#moreButton']) {
+        const target = await box(page, selector);
+        assert(target.width >= MIN_TARGET_PX && target.height >= MIN_TARGET_PX, `${selector} is ${target.width}x${target.height}`);
+        assert(target.top >= bar.top - 0.5 && target.bottom <= bar.bottom + 0.5, `${selector} is not inside the bar`);
+      }
+      const names = await page.$$eval('.btn-method', els => els.map(el => {
+        const icon = el.querySelector('svg').getBoundingClientRect();
+        return { name: el.innerText.trim(), icon: icon.width > 0 && icon.height > 0, fits: el.scrollWidth <= el.clientWidth };
+      }));
+      for (const { name, icon, fits } of names) {
+        assert(icon, `"${name}" shows no icon`);
+        assert(name.length > 0 && fits, `technique name "${name}" is empty or does not fit its button`);
+      }
+      assert(new Set(names.map(n => n.name)).size === METHODS.length, `technique names are not distinct: ${names.map(n => n.name)}`);
+      const bottomGap = async when => {
+        const { bottom, innerHeight } = await page.$eval(BAR, el => ({ bottom: el.getBoundingClientRect().bottom, innerHeight: window.innerHeight }));
+        assert(Math.abs(bottom - innerHeight) <= 1, `${when}: the bar's bottom is at ${bottom}px in a ${innerHeight}px viewport`);
+      };
+      await bottomGap('on load');
+      await page.fill('#input', LONG_TEXT);
+      await page.$eval('#input', el => { el.scrollTop = el.scrollHeight / 2; });
+      await page.evaluate(() => new Promise(requestAnimationFrame));
+      await bottomGap('after the textarea is scrolled');
+    },
+  },
+  {
+    name: `phone at ${PHONE.width}x${PHONE.height}: line width, Wrap Text, Random Wikipedia, Redo, Copy, Clear and Download are hidden until More is pressed`,
+    ...PHONE,
+    run: async ({ page }) => {
+      const displayed = () => page.evaluate(ids => ids.filter(id => document.getElementById(id).getClientRects().length > 0), MORE_CONTROLS);
+      const before = await displayed();
+      assert(before.length === 0, `displayed before More: ${before.join(', ')}`);
+      await page.click('#moreButton');
+      const after = await displayed();
+      assert(after.length === MORE_CONTROLS.length, `displayed after More: ${after.join(', ')}`);
+    },
+  },
+  {
+    name: `phone More at ${PHONE.width}x${PHONE.height}: aria-expanded and aria-controls; opens a panel above the bar, inside the viewport, holding those controls and both status lines`,
+    ...PHONE,
+    run: async ({ page }) => {
+      assert(await page.getByRole('button', { name: 'More', exact: true }).count() === 1, 'no button named "More"');
+      assert(await isExpanded(page) === 'false', `aria-expanded is ${await isExpanded(page)} before More`);
+      const panelId = await page.$eval('#moreButton', el => el.getAttribute('aria-controls'));
+      assert(panelId && await page.$(`#${panelId}`), `aria-controls names "${panelId}", which is not an element`);
+      await page.click('#moreButton');
+      assert(await isExpanded(page) === 'true', `aria-expanded is ${await isExpanded(page)} after More`);
+      // With both status lines showing, the panel is at its tallest.
+      await showWikipediaStatus(page);
+      await page.click('#copyButton');
+      await page.waitForFunction(() => document.getElementById('copyStatus').textContent === 'Copied');
+      const held = await page.evaluate(([id, ids]) => ids.filter(i => document.getElementById(id).contains(document.getElementById(i))),
+        [panelId, [...MORE_CONTROLS, ...MORE_STATUSES]]);
+      assert(held.length === MORE_CONTROLS.length + MORE_STATUSES.length, `the panel holds only ${held.join(', ')}`);
+      const panel = await box(page, `#${panelId}`);
+      const bar = await box(page, BAR);
+      const { innerWidth, innerHeight, scrollWidth, overflowY, scrolls } = await page.$eval(`#${panelId}`, el => ({
+        innerWidth: window.innerWidth, innerHeight: window.innerHeight,
+        scrollWidth: document.documentElement.scrollWidth,
+        overflowY: getComputedStyle(el).overflowY, scrolls: el.scrollHeight > el.clientHeight,
+      }));
+      assert(panel.top >= 0 && panel.left >= 0 && panel.right <= innerWidth && panel.bottom <= innerHeight,
+        `the panel (${panel.left},${panel.top})-(${panel.right},${panel.bottom}) is not inside the ${innerWidth}x${innerHeight} viewport`);
+      assert(panel.bottom <= bar.top + 1, `the panel's bottom (${panel.bottom}) is below the bar's top (${bar.top})`);
+      assert(['auto', 'scroll'].includes(overflowY) || !scrolls, `the panel overflows but does not scroll (overflow-y: ${overflowY})`);
+      assert(scrollWidth <= innerWidth, `page is ${scrollWidth}px wide in a ${innerWidth}px viewport`);
+      for (const id of MORE_STATUSES) {
+        const status = await box(page, `#${id}`);
+        assert(status && status.top >= panel.top && status.bottom <= panel.bottom + 0.5, `#${id} is not shown in the panel`);
+      }
+    },
+  },
+  {
+    name: `phone More panel at ${PHONE.width}x${PHONE.height}: stays open while used; closes on More, on Esc (focus back on More) and on a tap on the text`,
+    ...PHONE,
+    run: async ({ page }) => {
+      const open = async () => {
+        await page.click('#moreButton');
+        assert(await isExpanded(page) === 'true', 'More did not open the panel');
+      };
+      const assertClosed = async when => {
+        assert(await isExpanded(page) === 'false', `${when}: aria-expanded is still true`);
+        assert(await box(page, '#wrapButton') === null, `${when}: the panel's controls are still displayed`);
+      };
+      await open();
+      const widthBefore = await page.textContent('#widthValue');
+      await page.click('#widthSlider', { position: { x: 5, y: 10 } });
+      assert(await page.textContent('#widthValue') !== widthBefore, 'the slider did not move');
+      assert(await isExpanded(page) === 'true', 'the panel closed when the slider moved');
+      await page.click('#wrapButton');
+      assert(await isExpanded(page) === 'true' && await box(page, '#wrapButton') !== null, 'the panel closed on Wrap Text');
+      await page.click('#moreButton');
+      await assertClosed('after More again');
+      await open();
+      await page.keyboard.press('Escape');
+      await assertClosed('after Esc');
+      assert(await page.evaluate(() => document.activeElement.id) === 'moreButton', 'Esc did not return focus to More');
+      await open();
+      // A point on the text that the panel does not cover.
+      await page.click('#input', { position: { x: 20, y: 10 } });
+      await assertClosed('after a tap on the text');
+    },
+  },
+  {
+    name: `phone at ${PHONE.width}x${PHONE.height}: every control works from the bar and the More panel`,
+    ...PHONE,
+    run: async ({ page }) => {
+      const text = () => page.inputValue('#input');
+      const original = await text();
+      await page.click('[data-method="word-scramble"]');
+      const cut = await text();
+      assert(cut !== original, 'the technique did not cut the text');
+      assert(await page.$eval('[data-method="word-scramble"]', el => el.getAttribute('aria-pressed')) === 'true', 'the technique does not show as pressed');
+      await page.click('#undoButton');
+      assert(await text() === original, 'Undo in the bar did not undo the cut');
+      await page.click('#moreButton');
+      await page.click('#redoButton');
+      assert(await text() === cut, 'Redo did not bring back the cut');
+      await page.click('#copyButton');
+      await page.waitForFunction(() => document.getElementById('copyStatus').textContent === 'Copied');
+      assert(await page.evaluate(() => navigator.clipboard.readText()) === cut, 'Copy did not copy the text');
+      const [download] = await Promise.all([page.waitForEvent('download'), page.click('#downloadButton')]);
+      assert(/\.txt$/.test(download.suggestedFilename()), `Download saved ${download.suggestedFilename()}`);
+      await page.$eval('#widthSlider', el => { el.value = el.min; el.dispatchEvent(new Event('input', { bubbles: true })); });
+      await page.click('#wrapButton');
+      const wrapped = await text();
+      const min = Number(await page.$eval('#widthSlider', el => el.min));
+      assert(wrapped !== cut && wrapped.split('\n').every(line => line.length <= min), `Wrap Text did not wrap to ${min}`);
+      await page.click('#clearButton');
+      assert(await text() === '', 'Clear did not empty the text');
+      await showWikipediaStatus(page);
+      assert(/Could not load/.test(await page.textContent('#wikipediaStatus')), 'Random Wikipedia did not try to load an article');
+    },
+  },
+  {
+    name: 'element ids are unique, and exactly one Undo button is visible at every width',
+    run: async ({ page }) => {
+      const duplicates = await page.$$eval('[id]', els => els.map(el => el.id).filter((id, i, ids) => ids.indexOf(id) !== i));
+      assert(duplicates.length === 0, `duplicate ids: ${duplicates.join(', ')}`);
+      for (const width of [320, ...VIEWPORT_WIDTHS, 600, 601, 769]) {
+        await page.setViewportSize({ width, height: PHONE.height });
+        const undos = await page.getByRole('button', { name: 'Undo', exact: true }).evaluateAll(els => els.filter(el => el.checkVisibility()).length);
+        assert(undos === 1, `${undos} Undo buttons are visible at ${width}px`);
+      }
+    },
+  },
+  {
+    name: 'from 601px up there is no More button or bottom bar: the controls sit above the text',
+    run: async ({ page }) => {
+      for (const width of [601, 768, 769, 1280]) {
+        await page.setViewportSize({ width, height: 900 });
+        assert(!await page.isVisible('#moreButton'), `More is visible at ${width}px`);
+        const [bar, input] = [await box(page, BAR), await box(page, '#input')];
+        assert(bar.bottom <= input.top, `at ${width}px the controls are not above the text`);
+        const shown = await visibleControls(page, BAR);
+        assert([...METHODS, 'widthSlider', 'wrapButton', 'wikipediaButton', ...TEXT_ACTION_BUTTONS.map(([id]) => id)].every(c => shown.includes(c)),
+          `at ${width}px the controls show only ${shown.join(', ')}`);
+      }
     },
   },
   {

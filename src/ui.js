@@ -27,6 +27,8 @@ export function initializeUI() {
   const wikipediaStatus = document.getElementById('wikipediaStatus');
   const helpToggle = document.getElementById('helpToggle');
   const helpDialog = document.getElementById('helpDialog');
+  const moreButton = document.getElementById('moreButton');
+  const morePanel = document.getElementById('morePanel');
 
   // Initialize state
   const initialWidth = getSelectedWidth();
@@ -187,6 +189,29 @@ export function initializeUI() {
   clearButton.addEventListener('click', () => setInputText(''));
   downloadButton.addEventListener('click', performDownload);
   wikipediaButton.addEventListener('click', performInsertWikipedia);
+
+  // The More panel only exists as a panel on phones (style.css); elsewhere
+  // its controls are always shown and More is hidden.
+  function setMoreOpen(open) {
+    moreButton.setAttribute('aria-expanded', String(open));
+    morePanel.classList.toggle('is-open', open);
+  }
+
+  function isMoreOpen() {
+    return moreButton.getAttribute('aria-expanded') === 'true';
+  }
+
+  // The panel stays open while its controls are used; it closes on More,
+  // on Esc and on a tap on the text it covers.
+  moreButton.addEventListener('click', () => setMoreOpen(!isMoreOpen()));
+  inputEl.addEventListener('click', () => setMoreOpen(false));
+  document.addEventListener('keydown', event => {
+    // Esc in the open Help dialog closes the dialog, not the panel behind it.
+    if (event.key === 'Escape' && isMoreOpen() && !helpDialog.open) {
+      setMoreOpen(false);
+      moreButton.focus();
+    }
+  });
 
   helpToggle.addEventListener('click', () => helpDialog.showModal());
   // 'close' fires for both the Close button and Esc. Focus is returned

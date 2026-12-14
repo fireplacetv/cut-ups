@@ -173,9 +173,21 @@ textarea {
   flex: 0 0 auto;
 }
 
-.control-group + .control-group {
+/* The groups after Technique. They sit in .more-panel, which is a box only on
+   phones; elsewhere display: contents leaves them in the controls' row or column. */
+.more-panel > .control-group {
   border-left: 1px solid var(--rule);
   padding-left: 12px;
+}
+
+.more-panel {
+  display: contents;
+}
+
+/* Phone-only: the More button and the techniques' short names. */
+.more-btn,
+.method-short {
+  display: none;
 }
 
 .group-label,
@@ -469,7 +481,7 @@ textarea {
     flex-direction: column;
   }
 
-  .control-group + .control-group {
+  .more-panel > .control-group {
     border-left: none;
     padding-left: 0;
     border-top: 1px solid var(--rule);
@@ -554,5 +566,145 @@ textarea {
 
   .help-btn {
     min-width: 44px;
+  }
+
+  /* Bottom bar: the five techniques, Undo and More, docked to the bottom of
+     the screen rather than floating over the text, so no line is hidden. */
+  :root {
+    --bar-pad: 6px;
+    --bar-gap: 4px;
+    --bar-button-height: 48px;
+    --bar-icon-width: 44px;
+    /* The 1px is the bar's top border. */
+    --bar-height: calc(var(--bar-button-height) + 2 * var(--bar-pad) + 1px);
+  }
+
+  .controls-panel {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 10;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    gap: var(--bar-gap);
+    padding: var(--bar-pad);
+    border-top: 1px solid var(--ink);
+    border-bottom: none;
+    background: var(--paper);
+  }
+
+  /* Keeps the end of the page out from under the fixed bar. */
+  .app-main {
+    padding-bottom: calc(var(--bar-height) + 20px);
+  }
+
+  .controls-panel > .control-group {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .controls-panel > .control-group > .group-label {
+    display: none;
+  }
+
+  .method-buttons {
+    flex-wrap: nowrap;
+    gap: var(--bar-gap);
+  }
+
+  /* Icon over a short name, so five fit next to Undo and More at 375px. */
+  .btn-method,
+  .more-btn {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    min-height: var(--bar-button-height);
+    padding: 2px;
+    font-size: 0.6875rem;
+    line-height: 1;
+  }
+
+  .btn-method {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .btn-method .method-icon,
+  .more-btn .method-icon {
+    width: 16px;
+    height: 16px;
+    margin-right: 0;
+  }
+
+  .method-name {
+    display: none;
+  }
+
+  .method-short {
+    display: inline;
+  }
+
+  /* margin-left leaves the slot Undo is fixed into, between the techniques and More. */
+  .more-btn {
+    flex: 0 0 var(--bar-icon-width);
+    margin-left: calc(var(--bar-icon-width) + var(--bar-gap));
+  }
+
+  .more-btn[aria-expanded="true"] {
+    background: var(--ink);
+    color: var(--paper-raised);
+  }
+
+  /* Undo lives in the Text group (the More panel) but shows in the bar, open
+     or closed, so it is fixed into the slot left of More. */
+  #undoButton {
+    position: fixed;
+    bottom: var(--bar-pad);
+    right: calc(var(--bar-pad) + var(--bar-icon-width) + var(--bar-gap));
+    width: var(--bar-icon-width);
+    min-height: 0;
+    height: var(--bar-button-height);
+  }
+
+  /* The More panel floats over the text, above the bar, only while open. */
+  .more-panel {
+    display: block;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: var(--bar-height);
+  }
+
+  .more-panel:not(.is-open) > .control-group:not(.text-group),
+  .more-panel:not(.is-open) .text-group > .group-label,
+  .more-panel:not(.is-open) .icon-buttons > :not(#undoButton) {
+    display: none;
+  }
+
+  /* Closed, only fixed-position Undo is left, so the panel draws nothing. */
+  .more-panel:not(.is-open) > .text-group {
+    border-top: none;
+    padding-top: 0;
+  }
+
+  .more-panel.is-open {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    max-height: calc(100vh - var(--bar-height));
+    max-height: calc(100dvh - var(--bar-height));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 12px;
+    background: var(--paper);
+    border-top: 1px solid var(--ink);
+  }
+
+  .more-panel > .control-group:first-child {
+    border-top: none;
+    padding-top: 0;
   }
 }
