@@ -9,7 +9,7 @@
   --rule: #8a8374;
   --accent: #b3261e;
   --backdrop: rgba(27, 26, 23, 0.55);
-  /* --paper at zero alpha: the far end of the phone strip's edge fades. */
+  /* --paper at zero alpha: the far end of the bar's edge fades. */
   --paper-clear: rgba(245, 241, 230, 0);
 
   --font-mono: ui-monospace, 'SFMono-Regular', Menlo, Monaco, Consolas, 'Liberation Mono', 'Ubuntu Mono', monospace;
@@ -17,6 +17,14 @@
 
   --radius: 2px;
   --radius-round: 50%;
+
+  /* The bottom bar (#74). */
+  --bar-pad: 6px;
+  --bar-gap: 4px;
+  --bar-button-height: 48px;
+  --bar-fade-width: 16px;
+  /* The 1px is the bar's top border. */
+  --bar-height: calc(var(--bar-button-height) + 2 * var(--bar-pad) + 1px);
 }
 
 * {
@@ -35,8 +43,11 @@ body {
   color: var(--ink);
   display: flex;
   flex-direction: column;
-  min-height: 100vh;
-  min-height: 100dvh;
+  /* The page is exactly the screen's height and never scrolls: the textarea
+     takes the space between the header and the bar and scrolls on its own
+     (#75). dvh leaves out Safari's toolbars; vh is the fallback. */
+  height: 100vh;
+  height: 100dvh;
 }
 
 /* Visible on keyboard focus for every button, link, the slider and the textarea. */
@@ -108,16 +119,15 @@ textarea:focus-visible {
   font-weight: 700;
 }
 
-/* Main layout */
+/* Main layout: the text, then the status lines, then the bar. min-height: 0
+   on the flex items lets them shrink to the screen instead of growing with
+   the text. */
 .app-main {
-  max-width: 1400px;
-  margin: 0 auto;
+  flex: 1;
+  min-height: 0;
   width: 100%;
-  padding: 20px;
   display: flex;
   flex-direction: column;
-  gap: 20px;
-  flex: 1;
 }
 
 /* Panels */
@@ -128,7 +138,6 @@ textarea:focus-visible {
 }
 
 .panel label,
-.group-label,
 .width-group label {
   font-family: var(--font-mono);
   font-size: 0.75rem;
@@ -138,86 +147,166 @@ textarea:focus-visible {
 }
 
 .input-panel {
+  position: relative;
   flex: 1;
-  min-height: 500px;
+  min-height: 0;
+  width: 100%;
+  max-width: 1400px;
+  margin: 0 auto;
+  padding: 14px 20px 12px;
 }
 
-/* Textarea: monospace because the quadrant method's columns depend on it. */
+/* Set into the textarea's top border, like a fieldset's legend, so the text
+   starts right under the header. The background is the page above the
+   border and the textarea below it. */
+.input-panel label {
+  position: absolute;
+  z-index: 1;
+  top: 14px;
+  left: 30px;
+  transform: translateY(-50%);
+  padding: 0 6px;
+  line-height: 1.5;
+  background: linear-gradient(var(--paper) 50%, var(--paper-raised) 50%);
+}
+
+/* Textarea: monospace because the quadrant method's columns depend on it.
+   It can't be resized, since the page is exactly the screen's height, and
+   overscroll-behavior: contain keeps scrolling past its end from moving the
+   page. */
 textarea {
   flex: 1;
+  min-height: 0;
   padding: 12px;
   border: 1px solid var(--ink);
   border-radius: var(--radius);
   font-family: var(--font-mono);
   font-size: 0.9rem;
-  resize: vertical;
-  min-height: 450px;
+  resize: none;
+  overscroll-behavior: contain;
   background: var(--paper-raised);
   color: var(--ink);
 }
 
-/* Controls panel: four labeled groups (Technique, Format, Source, Text)
-   in one row on wide screens, stacked on narrow ones. */
+/* The bar: every control in one row docked to the bottom of the screen at
+   every width (#74), rather than floating over the text, so no line is
+   hidden. Five sections, split by dividers. Where it doesn't fit it scrolls
+   sideways inside itself; the cut-off control at the edge and the edge fades
+   show there is more. */
 .controls-panel {
-  display: flex;
-  flex-direction: row;
-  flex-wrap: wrap;
-  gap: 12px;
-  border-bottom: 1px solid var(--rule);
-  padding: 0 0 16px;
   flex-shrink: 0;
-}
-
-.control-group {
   display: flex;
-  flex-direction: column;
-  gap: 8px;
-  flex: 0 0 auto;
+  align-items: center;
+  gap: var(--bar-gap);
+  padding: var(--bar-pad);
+  border-top: 1px solid var(--ink);
+  background: var(--paper);
+  overflow-x: auto;
+  overflow-y: hidden;
+  /* A swipe past either end doesn't move the page or go back a page. */
+  overscroll-behavior-x: contain;
+  /* A control scrolled into view by Tab clears the edge fade. */
+  scroll-padding-inline: var(--bar-fade-width);
+  scrollbar-width: none;
 }
 
-.control-group + .control-group {
-  border-left: 1px solid var(--rule);
-  padding-left: 12px;
-}
-
-/* Phone-only: the techniques' short names and the line-width -/+ buttons
-   (.width-group outranks .btn-icon's display). */
-.method-short,
-.width-group .width-step {
+.controls-panel::-webkit-scrollbar {
   display: none;
 }
 
-.group-label,
-.width-group label {
-  white-space: nowrap;
+/* Centered where the bar fits. Auto margins drop to 0 when it overflows, so
+   unlike justify-content: center they never cut off its start. */
+.controls-panel > :first-child {
+  margin-left: auto;
 }
 
-.group-controls {
+.controls-panel > :last-child {
+  margin-right: auto;
+}
+
+.control-group {
+  flex: 0 0 auto;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: var(--bar-gap);
 }
 
-/* Method buttons */
-.method-buttons {
-  display: flex;
+.bar-divider {
+  flex: 0 0 1px;
+  align-self: stretch;
+  margin: 4px 2px;
+  background: var(--rule);
+}
+
+/* Fixed, so they stay at the bar's edges while its controls scroll; the bar
+   is always at the bottom of the screen. ui.js sets fade-start and fade-end
+   while there is more that way. */
+.controls-panel::before,
+.controls-panel::after {
+  content: '';
+  position: fixed;
+  bottom: 0;
+  z-index: 1;
+  width: var(--bar-fade-width);
+  height: calc(var(--bar-height) - 1px);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.controls-panel::before {
+  left: 0;
+  background: linear-gradient(to right, var(--paper), var(--paper-clear));
+}
+
+.controls-panel::after {
+  right: 0;
+  background: linear-gradient(to left, var(--paper), var(--paper-clear));
+}
+
+.controls-panel.fade-start::before,
+.controls-panel.fade-end::after {
+  opacity: 1;
+}
+
+/* Every bar button: its icon over its name. Narrower bars drop the names
+   (see the media queries at the end). */
+.controls-panel .btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
   gap: 4px;
-  flex-wrap: wrap;
+  min-width: 44px;
+  min-height: var(--bar-button-height);
+  padding: 4px 8px;
+  font-size: 0.75rem;
+  line-height: 1;
+  /* A long press shows the tooltip, not the phone's selection or callout menu. */
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
-.method-icon {
-  width: 14px;
-  height: 14px;
-  display: inline;
-  margin-right: 4px;
-  vertical-align: -2px;
+.method-icon,
+.action-icon {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+}
+
+/* Narrow bars only: the techniques' short names and the line-width -/+
+   buttons (.width-group outranks .controls-panel .btn's display). */
+.method-short,
+.width-group .width-step {
+  display: none;
 }
 
 /* Width slider */
 .width-slider {
   width: 120px;
   height: 18px;
+  margin: 0;
   background: none;
   -webkit-appearance: none;
   appearance: none;
@@ -253,6 +342,19 @@ textarea {
   background: var(--paper-raised);
 }
 
+/* Label above the slider, so the pair fits the bar's height. */
+.width-group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 0 4px;
+}
+
+.width-group label {
+  white-space: nowrap;
+}
+
 /* Buttons: flat, thin rule, ink inverts on hover. No shadows, no lift. */
 .btn {
   padding: 6px 10px;
@@ -279,11 +381,6 @@ textarea {
   cursor: not-allowed;
 }
 
-.btn-method {
-  font-size: 0.75rem;
-  text-align: center;
-}
-
 /* The last-applied technique: the one place the accent fills a surface. */
 .btn-method[aria-pressed="true"] {
   background: var(--accent);
@@ -292,45 +389,44 @@ textarea {
   font-weight: 700;
 }
 
-/* Text action buttons: icon only, named by title and aria-label. */
-.icon-buttons {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
+/* Status lines sit just above the bar while they have text and take no
+   space otherwise. */
+.status-lines {
+  flex-shrink: 0;
 }
 
-.btn-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 6px;
-}
-
-.action-icon {
-  width: 16px;
-  height: 16px;
-}
-
-/* Label above the slider so all the groups fit in one row at 1280px. */
-.width-group {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-/* On its own line under the buttons. contain keeps a long message from
-   widening the group and pushing it onto a second row. */
 .control-status {
-  flex-basis: 100%;
-  contain: inline-size;
+  display: block;
+  padding: 6px 20px;
+  border-top: 1px solid var(--rule);
+  background: var(--paper);
   font-family: var(--font-mono);
   font-size: 0.75rem;
+  line-height: 18px;
   color: var(--ink-muted);
 }
 
 .control-status:empty {
   display: none;
+}
+
+/* The bar's one tooltip, which ui.js places above the bar over the control
+   it names. pointer-events: none, so it never takes a click. */
+.bar-tooltip {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 20;
+  width: max-content;
+  max-width: min(40rem, 100vw - 16px);
+  padding: 4px 8px;
+  border-radius: var(--radius);
+  background: var(--ink);
+  color: var(--paper-raised);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  line-height: 1.4;
+  pointer-events: none;
 }
 
 /* Help dialog. Centered by the browser's default modal styles; it scrolls
@@ -474,65 +570,78 @@ textarea {
     padding: 10px;
   }
 
-  .controls-panel {
-    flex-direction: column;
-  }
-
-  .control-group + .control-group {
-    border-left: none;
-    padding-left: 0;
-    border-top: 1px solid var(--rule);
-    padding-top: 12px;
-  }
-
-  .group-controls {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  /* contain is only for the one-row desktop layout. In a column, Chrome sizes
-     a contained item's height at zero width, one word per line. */
-  .control-status {
-    contain: none;
-  }
-
-  .btn-method {
-    flex: 1 1 calc(50% - 4px);
-    min-height: 44px;
-    padding: 10px 8px;
-    font-size: 0.85rem;
-  }
-
-  /* The browser's default range-input margin would push a 100% width past the panel. */
-  .width-slider {
-    width: 100%;
-    height: 44px;
-    margin: 0;
-  }
-
+  /* Help's Close button. */
   .btn-secondary {
     width: 100%;
-    min-height: 44px;
-  }
-
-  .btn-icon {
-    min-width: 44px;
     min-height: 44px;
   }
 
   textarea {
     font-size: 16px;
   }
+}
 
-  .input-panel {
-    min-height: 350px;
+/* The bar's labels shrink with the width (#74). Each step starts where the
+   richer one no longer fits without scrolling, with about 5% to spare for
+   wider monospace fonts, so the slider only shows in a bar that doesn't
+   scroll (a slider in a bar you swipe would fight the swipe). With every
+   name the bar is about 1060px wide, with only the techniques' names about
+   880px, and with short names and - / + about 820px. */
+
+/* Below 1120px: the techniques keep their names; the other buttons are icons. */
+@media (max-width: 1119px) {
+  .controls-panel .btn-label {
+    display: none;
   }
 }
 
-/* Phone layout (epic #72), for portrait phones: a one-row header, every
-   control in one strip at the bottom that scrolls sideways, and a page that
-   fits the screen so only the text scrolls. Comes after the 768px block so
-   it overrides it. */
+/* Below 920px: the techniques' short names, and - / + for the line width.
+   The bar scrolls below about 820px. */
+@media (max-width: 919px) {
+  :root {
+    /* Five of these, Undo, Redo and Random Wikipedia, with their dividers,
+       leave the fourth technique cut off at 375px. */
+    --bar-method-width: 56px;
+  }
+
+  .controls-panel .btn-method {
+    width: var(--bar-method-width);
+    padding: 2px;
+    gap: 3px;
+    font-size: 0.6875rem;
+  }
+
+  .method-name,
+  .width-slider,
+  .width-label-text {
+    display: none;
+  }
+
+  .method-short {
+    display: inline;
+  }
+
+  .width-group {
+    flex-direction: row;
+    gap: var(--bar-gap);
+    padding: 0;
+  }
+
+  .width-group .width-step {
+    display: inline-flex;
+    font-size: 1.125rem;
+  }
+
+  /* Wide enough for "120ch", so the bar doesn't shift as the width changes. */
+  .width-group label {
+    min-width: 5ch;
+    text-align: center;
+    text-transform: none;
+    letter-spacing: 0;
+  }
+}
+
+/* Phones (epic #72): a one-row header, and the textarea gets every pixel. */
 @media (max-width: 600px) {
   .app-header {
     padding: 4px 12px;
@@ -567,191 +676,8 @@ textarea {
     min-width: 44px;
   }
 
-  /* The strip: every control in one row, docked to the bottom of the screen
-     rather than floating over the text, so no line is hidden. It scrolls
-     sideways inside itself; the cut-off control at the edge and the edge
-     fades show there is more. */
-  :root {
-    --bar-pad: 6px;
-    --bar-gap: 4px;
-    --bar-button-height: 48px;
-    /* Five of these, Undo and part of Redo fit across 375px. */
-    --bar-method-width: 56px;
-    --bar-fade-width: 16px;
-    /* The 1px is the strip's top border. */
-    --bar-height: calc(var(--bar-button-height) + 2 * var(--bar-pad) + 1px);
-    --status-line-height: 18px;
-    --status-pad: 6px;
-  }
-
-  .controls-panel {
-    position: fixed;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    z-index: 10;
-    flex-direction: row;
-    flex-wrap: nowrap;
-    align-items: center;
-    gap: var(--bar-gap);
-    padding: var(--bar-pad);
-    border-top: 1px solid var(--ink);
-    border-bottom: none;
-    background: var(--paper);
-    overflow-x: auto;
-    overflow-y: hidden;
-    /* A swipe past either end doesn't move the page or go back a page. */
-    overscroll-behavior-x: contain;
-    /* A control scrolled into view by Tab clears the edge fade. */
-    scroll-padding-inline: var(--bar-fade-width);
-    scrollbar-width: none;
-  }
-
-  .controls-panel::-webkit-scrollbar {
-    display: none;
-  }
-
-  /* The groups and their inner rows hand their controls to the strip. */
-  .controls-panel .control-group,
-  .controls-panel .method-buttons,
-  .controls-panel .group-controls,
-  .controls-panel .width-group,
-  .controls-panel .icon-buttons {
-    display: contents;
-  }
-
-  .controls-panel .group-label,
-  .width-slider,
-  .width-label-text {
-    display: none;
-  }
-
-  .controls-panel .btn {
-    flex: 0 0 auto;
-    width: auto;
-    min-height: var(--bar-button-height);
-  }
-
-  /* Techniques, then Undo and Redo, then the rest in page order. */
-  .controls-panel .btn-method {
-    order: -2;
-  }
-
-  #undoButton,
-  #redoButton {
-    order: -1;
-  }
-
-  /* Fixed, so they stay at the strip's edges while its controls scroll.
-     ui.js sets fade-start and fade-end while there is more that way. */
-  .controls-panel::before,
-  .controls-panel::after {
-    content: '';
-    position: fixed;
-    bottom: 0;
-    z-index: 1;
-    width: var(--bar-fade-width);
-    height: calc(var(--bar-height) - 1px);
-    opacity: 0;
-    pointer-events: none;
-  }
-
-  .controls-panel::before {
-    left: 0;
-    background: linear-gradient(to right, var(--paper), var(--paper-clear));
-  }
-
-  .controls-panel::after {
-    right: 0;
-    background: linear-gradient(to left, var(--paper), var(--paper-clear));
-  }
-
-  .controls-panel.fade-start::before,
-  .controls-panel.fade-end::after {
-    opacity: 1;
-  }
-
-  /* Icon over a short name. */
-  .controls-panel .btn-method {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 3px;
-    flex-basis: var(--bar-method-width);
-    padding: 2px;
-    font-size: 0.6875rem;
-    line-height: 1;
-  }
-
-  .btn-method .method-icon {
-    width: 16px;
-    height: 16px;
-    margin-right: 0;
-  }
-
-  .method-name {
-    display: none;
-  }
-
-  .method-short {
-    display: inline;
-  }
-
-  .width-group .width-step {
-    display: inline-flex;
-    font-size: 1.125rem;
-  }
-
-  /* Wide enough for "120ch", so the strip doesn't shift as the width changes. */
-  .width-group label {
-    min-width: 5ch;
-    text-align: center;
-    text-transform: none;
-    letter-spacing: 0;
-  }
-
-  /* Status lines sit just above the strip while they have text; :empty
-     (above) hides them otherwise. Fixed, so the strip's sideways scroll
-     doesn't clip them. Copy's message is one short line, so when both show,
-     Wikipedia's goes above it. */
-  .control-status {
-    position: fixed;
-    left: 0;
-    right: 0;
-    bottom: var(--bar-height);
-    padding: var(--status-pad) 12px;
-    line-height: var(--status-line-height);
-    background: var(--paper);
-    border-top: 1px solid var(--rule);
-  }
-
-  #copyStatus {
-    white-space: nowrap;
-  }
-
-  .controls-panel:has(#copyStatus:not(:empty)) #wikipediaStatus {
-    bottom: calc(var(--bar-height) + var(--status-line-height) + 2 * var(--status-pad) + 1px);
-  }
-
-  /* The page is exactly the screen's height and never scrolls: the textarea
-     takes the space between the header and the strip and scrolls on its own.
-     dvh leaves out Safari's toolbars; vh is the fallback. */
-  body {
-    height: 100vh;
-    height: 100dvh;
-  }
-
-  /* min-height: 0 on the flex items lets them shrink to the screen instead
-     of growing with the text. The bottom padding keeps the text out from
-     under the fixed strip. */
-  .app-main {
-    min-height: 0;
-    padding: 8px 12px calc(var(--bar-height) + 8px);
-  }
-
   .input-panel {
-    min-height: 0;
+    padding: 8px 12px;
   }
 
   /* The textarea is still named by it, through aria-labelledby. */
@@ -759,12 +685,12 @@ textarea {
     display: none;
   }
 
-  /* contain: scrolling past the end of the text doesn't move the page.
-     16px stops iOS zooming in on focus. */
+  .control-status {
+    padding: 6px 12px;
+  }
+
+  /* 16px stops iOS zooming in on focus. */
   textarea {
-    min-height: 0;
-    resize: none;
-    overscroll-behavior: contain;
     font-size: 16px;
   }
 }

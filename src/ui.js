@@ -1,5 +1,5 @@
 import { cutUp, smartWrap } from './cutup.js';
-import { DEFAULT_LINE_WIDTH, WIDTH_SLIDER_MIN, WIDTH_SLIDER_MAX, WIDTH_SLIDER_STEP, WIDTH_BUTTON_STEP, DEFAULT_INPUT_TEXT, COPY_STATUS_CLEAR_MS, WIKIPEDIA_STATUS_CLEAR_MS } from './constants.js';
+import { DEFAULT_LINE_WIDTH, WIDTH_SLIDER_MIN, WIDTH_SLIDER_MAX, WIDTH_SLIDER_STEP, WIDTH_BUTTON_STEP, DEFAULT_INPUT_TEXT, COPY_STATUS_CLEAR_MS, WIKIPEDIA_STATUS_CLEAR_MS, TOOLTIP_HOVER_DELAY_MS, TOOLTIP_LONG_PRESS_MS, TOOLTIP_GAP_PX, TOOLTIP_EDGE_PX } from './constants.js';
 import { getSelectedMethod, setSelectedMethod, getSelectedWidth, setSelectedWidth } from './state.js';
 import { fetchRandomWikipediaText, appendSourceText } from './wikipedia.js';
 import { buildExportPayload } from './export.js';
@@ -30,6 +30,7 @@ export function initializeUI() {
   const wikipediaStatus = document.getElementById('wikipediaStatus');
   const helpToggle = document.getElementById('helpToggle');
   const helpDialog = document.getElementById('helpDialog');
+  const barTooltip = document.getElementById('barTooltip');
 
   // Initialize state
   const initialWidth = getSelectedWidth();
@@ -180,7 +181,7 @@ export function initializeUI() {
     });
   });
 
-  // The phone layout's -/+ buttons, which stand in for the hidden slider.
+  // The narrow bar's -/+ buttons, which stand in for the hidden slider.
   function updateWidthButtons(width) {
     widthNarrower.disabled = width <= WIDTH_SLIDER_MIN;
     widthWider.disabled = width >= WIDTH_SLIDER_MAX;
@@ -214,30 +215,168 @@ export function initializeUI() {
   downloadButton.addEventListener('click', performDownload);
   wikipediaButton.addEventListener('click', performInsertWikipedia);
 
-  // On phones the controls are a strip that scrolls sideways; style.css
-  // fades each edge that has more controls past it. Elsewhere the panel
-  // doesn't scroll, so neither class is set.
-  function updateStripFades() {
+  // Where the bar doesn't fit it scrolls sideways; style.css fades each edge
+  // that has more controls past it. Where it fits, neither class is set.
+  function updateBarFades() {
     const hidden = controlsPanel.scrollWidth - controlsPanel.clientWidth;
     controlsPanel.classList.toggle('fade-start', controlsPanel.scrollLeft > 1);
     controlsPanel.classList.toggle('fade-end', hidden - controlsPanel.scrollLeft > 1);
   }
 
-  controlsPanel.addEventListener('scroll', updateStripFades, { passive: true });
-  window.addEventListener('resize', updateStripFades);
-  updateStripFades();
+  controlsPanel.addEventListener('scroll', updateBarFades, { passive: true });
+  window.addEventListener('resize', updateBarFades);
+  updateBarFades();
 
-  // Browsers leave a control that Tab reaches half cut off at the strip's
+  // Browsers leave a control that Tab reaches half cut off at the bar's
   // edge, so keyboard focus scrolls it fully into view. A tap doesn't, so the
-  // strip doesn't jump under the finger.
+  // bar doesn't jump under the finger.
   controlsPanel.addEventListener('focusin', event => {
     if (event.target.matches(':focus-visible')) {
       event.target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
   });
 
+  initializeBarTooltips(controlsPanel, barTooltip);
+
   helpToggle.addEventListener('click', () => helpDialog.showModal());
   // 'close' fires for both the Close button and Esc. Focus is returned
   // explicitly because not every browser restores it to the opener.
   helpDialog.addEventListener('close', () => helpToggle.focus());
+}
+
+/**
+ * Shows each bar control's full name in one tooltip above the bar: on mouse
+ * hover, on keyboard focus, and on a touch held for TOOLTIP_LONG_PRESS_MS,
+ * which then doesn't press the control. Phones have no hover and iOS
+ * ignores `title`, hence a tooltip of our own. Hidden on mouse leave, blur,
+ * Esc and the end of the touch.
+ */
+function initializeBarTooltips(bar, tooltip) {
+  let owner = null;
+  let hoverTimer;
+  let pressTimer;
+  let pressing = false;
+  // Set once a long press has shown the tooltip, so the click that can
+  // follow the press doesn't press the control.
+  let swallowClick = false;
+
+  // The aria-label, or for the slider its <label>.
+  function nameOf(control) {
+    return control.getAttribute('aria-label') ?? control.labels[0]?.textContent.trim() ?? '';
+  }
+
+  // Above the bar, centered over the part of the control that is on screen,
+  // and kept inside the screen. left is reset first so the old position
+  // can't squeeze the width that is measured.
+  function place() {
+    const screenWidth = document.documentElement.clientWidth;
+    const target = owner.getBoundingClientRect();
+    tooltip.style.left = '0px';
+    const { width, height } = tooltip.getBoundingClientRect();
+    const center = (Math.max(target.left, 0) + Math.min(target.right, screenWidth)) / 2;
+    const left = Math.min(Math.max(center - width / 2, TOOLTIP_EDGE_PX), screenWidth - TOOLTIP_EDGE_PX - width);
+    tooltip.style.left = `${left}px`;
+    tooltip.style.top = `${bar.getBoundingClientRect().top - TOOLTIP_GAP_PX - height}px`;
+  }
+
+  function show(control) {
+    clearTimeout(hoverTimer);
+    owner = control;
+    tooltip.textContent = nameOf(control);
+    tooltip.hidden = false;
+    place();
+  }
+
+  function hide() {
+    clearTimeout(hoverTimer);
+    owner = null;
+    tooltip.hidden = true;
+  }
+
+  function hideFor(control) {
+    if (owner === control) {
+      hide();
+    }
+  }
+
+  function endPress() {
+    clearTimeout(pressTimer);
+    pressing = false;
+  }
+
+  bar.querySelectorAll('button, input').forEach(control => {
+    // Touch and pen fire these too; only a mouse hovers.
+    control.addEventListener('pointerenter', event => {
+      if (event.pointerType === 'mouse') {
+        clearTimeout(hoverTimer);
+        hoverTimer = setTimeout(() => show(control), TOOLTIP_HOVER_DELAY_MS);
+      }
+    });
+    control.addEventListener('pointerleave', event => {
+      if (event.pointerType === 'mouse') {
+        clearTimeout(hoverTimer);
+        hideFor(control);
+      }
+    });
+
+    // Keyboard focus only: a tap focuses the control too, and shows nothing.
+    control.addEventListener('focus', () => {
+      if (control.matches(':focus-visible')) {
+        show(control);
+      }
+    });
+    control.addEventListener('blur', () => hideFor(control));
+
+    control.addEventListener('pointerdown', event => {
+      swallowClick = false;
+      if (event.pointerType !== 'touch') {
+        return;
+      }
+      endPress();
+      pressing = true;
+      pressTimer = setTimeout(() => {
+        swallowClick = true;
+        show(control);
+      }, TOOLTIP_LONG_PRESS_MS);
+    });
+    // A finger that starts scrolling the bar cancels the press.
+    for (const type of ['pointerup', 'pointercancel']) {
+      control.addEventListener(type, event => {
+        if (event.pointerType === 'touch') {
+          endPress();
+          hideFor(control);
+        }
+      });
+    }
+  });
+
+  // Capture phase, so this runs before the control's own click handler.
+  bar.addEventListener('click', event => {
+    if (swallowClick) {
+      swallowClick = false;
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  }, true);
+
+  // A held touch can also open the browser's context menu.
+  bar.addEventListener('contextmenu', event => {
+    if (pressing || swallowClick) {
+      event.preventDefault();
+    }
+  });
+
+  // Esc only hides the tooltip. It doesn't stop the event, so Esc still
+  // closes the Help dialog. A key press also ends any long press, so Enter
+  // or Space after one presses the control as usual.
+  document.addEventListener('keydown', event => {
+    swallowClick = false;
+    if (event.key === 'Escape') {
+      hide();
+    }
+  });
+
+  // Tab scrolls the bar to bring a control into view, so the tooltip follows.
+  bar.addEventListener('scroll', () => owner && place(), { passive: true });
+  window.addEventListener('resize', () => owner && place());
 }
