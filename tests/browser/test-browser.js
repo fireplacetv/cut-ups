@@ -28,6 +28,11 @@ const BAR = '.controls-panel';
 const MORE_CONTROLS = ['widthSlider', 'wrapButton', 'wikipediaButton', 'redoButton', 'copyButton', 'clearButton', 'downloadButton'];
 const MORE_STATUSES = ['wikipediaStatus', 'copyStatus'];
 const LONG_TEXT = Array(10).fill(DEFAULT_INPUT_TEXT).join('\n\n');
+// The textarea's share of the screen on phones (#75), and how close it sits to the header and the bar.
+const MIN_PHONE_TEXT_SHARE = 0.7;
+const MAX_PHONE_TEXT_GAP_PX = 16;
+// Below 16px iOS zooms the page when the textarea is focused.
+const MIN_PHONE_TEXT_FONT_PX = 16;
 const TEXT_ACTION_BUTTONS = [
   ['undoButton', 'Undo'],
   ['redoButton', 'Redo'],
@@ -124,6 +129,34 @@ function visibleControls(page, selector) {
 
 function isExpanded(page) {
   return page.$eval('#moreButton', el => el.getAttribute('aria-expanded'));
+}
+
+// The name Chromium itself gives an element, from its accessibility tree.
+// Playwright's own role engine still finds a name from a display: none
+// <label for>, which Chromium drops, so it can't be used for this. Compare
+// case-insensitively: a displayed label's CSS uppercase is in the name.
+async function accessibleName(page, selector) {
+  const cdp = await page.context().newCDPSession(page);
+  const { root } = await cdp.send('DOM.getDocument');
+  const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector });
+  const { nodes } = await cdp.send('Accessibility.getPartialAXTree', { nodeId, fetchRelatives: false });
+  await cdp.detach();
+  return nodes[0]?.name?.value;
+}
+
+async function checkPageDoesNotScroll(page, when) {
+  const { scrollHeight, innerHeight } = await page.evaluate(() => ({
+    scrollHeight: document.documentElement.scrollHeight, innerHeight: window.innerHeight,
+  }));
+  assert(scrollHeight <= innerHeight, `${when}: the page is ${scrollHeight}px tall in a ${innerHeight}px viewport`);
+}
+
+async function checkTextFillsScreen(page, when) {
+  const [header, bar, text] = [await box(page, '.app-header'), await box(page, BAR), await box(page, '#input')];
+  const innerHeight = await page.evaluate(() => window.innerHeight);
+  assert(Math.abs(text.top - header.bottom) <= MAX_PHONE_TEXT_GAP_PX, `${when}: the text starts at ${text.top}px, the header ends at ${header.bottom}px`);
+  assert(text.bottom <= bar.top && bar.top - text.bottom <= MAX_PHONE_TEXT_GAP_PX, `${when}: the text ends at ${text.bottom}px, the bar starts at ${bar.top}px`);
+  assert(text.height >= MIN_PHONE_TEXT_SHARE * innerHeight, `${when}: the text is ${text.height}px tall in a ${innerHeight}px viewport`);
 }
 
 function overlapVertically(a, b) {
@@ -515,6 +548,101 @@ const tests = [
         assert([...METHODS, 'widthSlider', 'wrapButton', 'wikipediaButton', ...TEXT_ACTION_BUTTONS.map(([id]) => id)].every(c => shown.includes(c)),
           `at ${width}px the controls show only ${shown.join(', ')}`);
       }
+    },
+  },
+  {
+    name: `phone at ${PHONE.width}x${PHONE.height}: the page does not scroll, on load, after a cut-up and with long text`,
+    ...PHONE,
+    run: async ({ page }) => {
+      await checkPageDoesNotScroll(page, 'on load');
+      await page.click('[data-method="word-scramble"]');
+      await checkPageDoesNotScroll(page, 'after a cut-up');
+      await page.fill('#input', LONG_TEXT);
+      await checkPageDoesNotScroll(page, 'with long text');
+    },
+  },
+  {
+    name: `phone at ${PHONE.width}x${PHONE.height}: the textarea fills the space between the header and the bar`,
+    ...PHONE,
+    run: async ({ page }) => {
+      await checkTextFillsScreen(page, 'on load');
+      await page.fill('#input', LONG_TEXT);
+      await checkTextFillsScreen(page, 'with long text');
+    },
+  },
+  {
+    name: `phone at ${PHONE.width}x${PHONE.height}: with long text the textarea scrolls on its own, and scrolling it past its end does not scroll the page`,
+    ...PHONE,
+    run: async ({ page }) => {
+      await page.fill('#input', LONG_TEXT);
+      const scroll = await page.$eval('#input', el => {
+        const { scrollHeight, clientHeight } = el;
+        el.scrollTop = 100;
+        const moved = el.scrollTop;
+        el.scrollTop = 0;
+        return { scrollHeight, clientHeight, moved };
+      });
+      assert(scroll.scrollHeight > scroll.clientHeight, `the textarea does not scroll (${scroll.scrollHeight}px in ${scroll.clientHeight}px)`);
+      assert(scroll.moved > 0, 'setting scrollTop did not move the textarea');
+      const text = await box(page, '#input');
+      await page.mouse.move(text.left + text.width / 2, text.top + text.height / 2);
+      await page.mouse.wheel(0, scroll.scrollHeight * 2);
+      await page.waitForFunction(() => {
+        const el = document.getElementById('input');
+        return el.scrollTop + el.clientHeight >= el.scrollHeight - 1;
+      });
+      for (let i = 0; i < 3; i++) {
+        await page.mouse.wheel(0, 500);
+      }
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await page.waitForTimeout(200);
+      const scrollY = await page.evaluate(() => window.scrollY);
+      assert(scrollY === 0, `scrolling the textarea past its end scrolled the page to ${scrollY}px`);
+    },
+  },
+  {
+    name: `phone at ${PHONE.width}x${PHONE.height}: the textarea keeps its scrolling to itself, cannot be resized, and its font is at least ${MIN_PHONE_TEXT_FONT_PX}px`,
+    ...PHONE,
+    run: async ({ page }) => {
+      const style = await page.$eval('#input', el => {
+        const css = getComputedStyle(el);
+        return { overscroll: css.overscrollBehaviorY, resize: css.resize, fontSize: parseFloat(css.fontSize) };
+      });
+      assert(['contain', 'none'].includes(style.overscroll), `overscroll-behavior-y is ${style.overscroll}`);
+      assert(style.resize === 'none', `resize is ${style.resize}`);
+      assert(style.fontSize >= MIN_PHONE_TEXT_FONT_PX, `font size is ${style.fontSize}px`);
+    },
+  },
+  {
+    name: 'phone at 375x500 and 390x664: the page does not scroll and the textarea fills the space between the header and the bar',
+    run: async ({ page }) => {
+      for (const [width, height] of [[375, 500], [390, 664]]) {
+        await page.setViewportSize({ width, height });
+        await page.fill('#input', DEFAULT_INPUT_TEXT);
+        await checkPageDoesNotScroll(page, `${width}x${height} on load`);
+        await checkTextFillsScreen(page, `${width}x${height} on load`);
+        await page.fill('#input', LONG_TEXT);
+        await checkPageDoesNotScroll(page, `${width}x${height} with long text`);
+        await checkTextFillsScreen(page, `${width}x${height} with long text`);
+      }
+    },
+  },
+  {
+    name: `phone at ${PHONE.width}x${PHONE.height}: the "Your text:" label is not displayed but still names the textarea`,
+    ...PHONE,
+    run: async ({ page }) => {
+      assert(await box(page, 'label[for="input"]') === null, 'the label is displayed');
+      const name = await accessibleName(page, '#input');
+      assert(name?.toLowerCase() === 'your text:', `the textarea is named "${name}"`);
+    },
+  },
+  {
+    name: 'at 1280x900 the textarea is at least 450px tall and named "Your text:"',
+    run: async ({ page }) => {
+      const text = await box(page, '#input');
+      assert(text.height >= 450, `the textarea is ${text.height}px tall`);
+      const name = await accessibleName(page, '#input');
+      assert(name?.toLowerCase() === 'your text:', `the textarea is named "${name}"`);
     },
   },
   {

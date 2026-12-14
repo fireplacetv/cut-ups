@@ -105,8 +105,9 @@
     </div>
 
     <div class="input-panel panel">
-      <label for="input">Your text:</label>
-      <textarea id="input" placeholder="Paste your source text here..."></textarea>
+      <label id="inputLabel" for="input">Your text:</label>
+      <!-- aria-labelledby keeps the name on phones, where the label is display: none. -->
+      <textarea id="input" aria-labelledby="inputLabel" placeholder="Paste your source text here..."></textarea>
     </div>
   </main>
 

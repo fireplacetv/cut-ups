@@ -532,8 +532,10 @@ textarea {
   }
 }
 
-/* Phone layout (epic #72): portrait phones get a one-row header so the text
-   has the screen. Comes after the 768px block so it overrides it. */
+/* Phone layout (epic #72), for portrait phones: a one-row header, the
+   controls in a bottom bar with a More panel, and a page that fits the
+   screen so only the text scrolls. Comes after the 768px block so it
+   overrides it. */
 @media (max-width: 600px) {
   .app-header {
     padding: 4px 12px;
@@ -592,11 +594,6 @@ textarea {
     border-top: 1px solid var(--ink);
     border-bottom: none;
     background: var(--paper);
-  }
-
-  /* Keeps the end of the page out from under the fixed bar. */
-  .app-main {
-    padding-bottom: calc(var(--bar-height) + 20px);
   }
 
   .controls-panel > .control-group {
@@ -706,5 +703,39 @@ textarea {
   .more-panel > .control-group:first-child {
     border-top: none;
     padding-top: 0;
+  }
+
+  /* The page is exactly the screen's height and never scrolls: the textarea
+     takes the space between the header and the bar and scrolls on its own.
+     dvh leaves out Safari's toolbars; vh is the fallback. */
+  body {
+    height: 100vh;
+    height: 100dvh;
+  }
+
+  /* min-height: 0 on the flex items lets them shrink to the screen instead
+     of growing with the text. The bottom padding keeps the text out from
+     under the fixed bar. */
+  .app-main {
+    min-height: 0;
+    padding: 8px 12px calc(var(--bar-height) + 8px);
+  }
+
+  .input-panel {
+    min-height: 0;
+  }
+
+  /* The textarea is still named by it, through aria-labelledby. */
+  .input-panel label {
+    display: none;
+  }
+
+  /* contain: scrolling past the end of the text doesn't move the page.
+     16px stops iOS zooming in on focus. */
+  textarea {
+    min-height: 0;
+    resize: none;
+    overscroll-behavior: contain;
+    font-size: 16px;
   }
 }
