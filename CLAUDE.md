@@ -157,7 +157,7 @@ Feature and fix work is done by a repeatable loop of Claude Code agents:
   session on a `claude/<slug>` branch.
 - **Merge:** agents never merge and never push to `main`. The PR body says `Closes #N`, so the
   issue closes when the user merges the PR. The closed issue and its merged PR are the record.
-- **Check-ins and PR watch:** `/implement` posts a status line every 2 minutes while an agent
+- **Check-ins and PR watch:** `/implement` posts a status line every 5 minutes while an agent
   runs (`.claude/scripts/heartbeat.sh`). After the PR opens it watches it
   (`.claude/scripts/watch-pr.sh`) and reports failed checks, conflicts and comments. It fixes
   nothing until the user asks. On merge it syncs `main` and removes the issue's worktrees and

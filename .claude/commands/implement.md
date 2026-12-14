@@ -83,14 +83,14 @@ The user should never have to ask for a status update. While a subagent runs:
   implementer 2-6 minutes, reviewer 1-3 minutes, tester 5-7 minutes.
 - Start a heartbeat with the Monitor tool, `timeout_ms: 1800000`:
   ```bash
-  .claude/scripts/heartbeat.sh <role> <agentId> <worktree-path> 120
+  .claude/scripts/heartbeat.sh <role> <agentId> <worktree-path> 300
   ```
   Use the agent id from the Agent tool's launch result. If it doesn't show one, pass `latest`
-  to follow the newest subagent transcript. Every 2 minutes it prints one line: the elapsed
+  to follow the newest subagent transcript. Every 5 minutes it prints one line: the elapsed
   time, the agent's tool-call count and last tool (from its transcript), and the worktree's
   uncommitted file count and latest commit. The reviewer and tester work in worktrees that
   don't change, so judge their progress by the tool-call count. For each line, post a one-line status to the
-  user in plain words (for example "Implementer, 4 minutes in: 3 files changed, no commit
+  user in plain words (for example "Implementer, 5 minutes in: 3 files changed, no commit
   yet."). Do not send a push notification for heartbeats.
 - If an agent passes 15 minutes (implementer), 10 minutes (reviewer) or 20 minutes (tester)
   and the heartbeat shows nothing new, say it may be stuck and ask whether to stop it.
