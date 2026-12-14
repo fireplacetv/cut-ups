@@ -35,6 +35,13 @@ const WIDE_VIEWPORTS = BAR_VIEWPORTS.filter(v => v.width >= 1280);
 const FIT_VIEWPORTS = [{ width: 768, height: 1024 }, { width: 1024, height: 768 }, DESKTOP];
 const MAX_PHONE_HEADER_PX = 56;
 const MAX_PHONE_BAR_PX = 64;
+// Where the bar scrolls, the control cut off at its right edge shows at least
+// this much, so it reads as cut off rather than as a stray line behind the fade.
+const MIN_CUT_OFF_SHOWN_PX = 12;
+// The bar fits without scrolling from here up (#74): a tablet upright and wider.
+const MIN_UNSCROLLED_BAR_WIDTH = 768;
+// Part way through a long press, before the tooltip may show.
+const BEFORE_LONG_PRESS_MS = 300;
 // The bar that holds every control, docked to the bottom of the screen at every
 // width (#74), and the part of it that scrolls sideways where it doesn't fit.
 const BAR = '.control-bar';
@@ -730,6 +737,22 @@ const tests = [
       assert(next.left < innerWidth && next.right > innerWidth, `the next control #${next.id} is at ${next.left}-${next.right}px, not cut off at ${innerWidth}px`);
     },
   },
+  ...BAR_VIEWPORTS.map(viewport => ({
+    name: `bar at ${viewport.width}x${viewport.height}: where it scrolls, the first control past the edge shows at least ${MIN_CUT_OFF_SHOWN_PX}px${viewport.width >= MIN_UNSCROLLED_BAR_WIDTH ? ', and here it does not scroll' : ''}`,
+    ...viewport,
+    run: async ({ page }) => {
+      const scroller = await page.$eval(BAR_SCROLLER, el => ({ scrollWidth: el.scrollWidth, clientWidth: el.clientWidth }));
+      const scrolls = scroller.scrollWidth > scroller.clientWidth;
+      if (scrolls) {
+        const bar = await box(page, BAR);
+        const next = (await barControls(page)).find(c => c.left < bar.left || c.right > bar.right);
+        assert(next, 'the bar scrolls, but every control is fully on screen');
+        const shown = Math.min(next.right, bar.right) - Math.max(next.left, bar.left);
+        assert(shown >= MIN_CUT_OFF_SHOWN_PX, `#${next.id} is at ${next.left}-${next.right}px, so only ${shown}px of it shows in the bar (${bar.left}-${bar.right}px)`);
+      }
+      assert(!scrolls || viewport.width < MIN_UNSCROLLED_BAR_WIDTH, `the bar scrolls (${scroller.scrollWidth}px in ${scroller.clientWidth}px)`);
+    },
+  })),
   {
     name: `bar at ${PHONE.width}x${PHONE.height}: an edge fade shows on the side that has more to scroll`,
     ...PHONE,
@@ -885,13 +908,29 @@ const tests = [
       const text = () => page.inputValue('#input');
       const original = await text();
       const cdp = await page.context().newCDPSession(page);
-      const longPress = async id => {
+      const centerOf = async id => {
         // Words starts cut off at the right edge, so bring it on screen as a swipe would.
         await page.$eval(control(id), el => el.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
         const target = await box(page, control(id));
-        const point = { x: target.left + target.width / 2, y: target.top + target.height / 2 };
+        return { x: target.left + target.width / 2, y: target.top + target.height / 2 };
+      };
+      // A tap that takes a moment, still well short of a long press: no tooltip shows at any point.
+      const tap = async id => {
+        const point = await centerOf(id);
+        const noTooltip = async when => assert(await visibleTooltip(page) === null, `${when} on ${id}, a tooltip shows "${(await visibleTooltip(page))?.text}"`);
         await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
-        await page.clock.runFor(TOOLTIP_LONG_PRESS_MS + 300);
+        await noTooltip('as a tap starts');
+        await page.clock.runFor(BEFORE_LONG_PRESS_MS);
+        await noTooltip(`${BEFORE_LONG_PRESS_MS}ms into a tap`);
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        await noTooltip('as a tap ends');
+      };
+      const longPress = async id => {
+        const point = await centerOf(id);
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+        await page.clock.runFor(BEFORE_LONG_PRESS_MS);
+        assert(await visibleTooltip(page) === null, `${BEFORE_LONG_PRESS_MS}ms into a press on ${id}, before the long press, a tooltip shows "${(await visibleTooltip(page))?.text}"`);
+        await page.clock.runFor(TOOLTIP_LONG_PRESS_MS);
         await checkTooltipFor(page, id, `long press on ${id}`);
         await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
         await checkNoTooltip(page, `after the long press on ${id} ended`);
@@ -901,7 +940,7 @@ const tests = [
       assert(await text() === original, 'the long press cut the text');
       assert(await page.$eval(control('word-scramble'), el => el.getAttribute('aria-pressed')) === 'false', 'the long press pressed Words');
 
-      await page.tap(control('word-scramble'));
+      await tap('word-scramble');
       const cut = await text();
       assert(cut !== original, 'a tap did not cut the text');
       assert(await page.$eval(control('word-scramble'), el => el.getAttribute('aria-pressed')) === 'true', 'a tap did not press Words');
@@ -915,6 +954,33 @@ const tests = [
       await cdp.detach();
     },
   },
+  {
+    // Touch screens keep :hover on the last control tapped until the next tap
+    // elsewhere, so a hover fill would stick to it.
+    name: `bar at ${PHONE.width}x${PHONE.height} on touch: a tapped control keeps its own look, not the hover fill`,
+    ...PHONE,
+    hasTouch: true,
+    run: async ({ page }) => {
+      const background = id => page.$eval(control(id), el => getComputedStyle(el).backgroundColor);
+      for (const id of ['copyButton', 'wrapButton']) {
+        const before = await background(id);
+        await page.tap(control(id));
+        await nextFrame(page);
+        assert(await background(id) === before, `after a tap #${id} is ${await background(id)}, not ${before} as before it`);
+      }
+      // A tapped technique shows as pressed, the accent fill.
+      const pressed = await page.evaluate(() => {
+        const probe = document.body.appendChild(document.createElement('div'));
+        probe.style.background = 'var(--accent)';
+        const color = getComputedStyle(probe).backgroundColor;
+        probe.remove();
+        return color;
+      });
+      await page.tap(control('quadrant'));
+      await nextFrame(page);
+      assert(await background('quadrant') === pressed, `after a tap Quadrant is ${await background('quadrant')}, not the pressed ${pressed}`);
+    },
+  },
   ...[PHONE, DESKTOP].map(viewport => ({
     name: `status lines at ${viewport.width}x${viewport.height}: no space while empty; shown directly above the bar while they have text, then gone`,
     ...viewport,
@@ -925,6 +991,9 @@ const tests = [
         assert(status && status.height > 0, `#${id} is not displayed while it has text`);
         checkInViewport(status, { innerWidth: viewport.width, innerHeight: viewport.height }, `#${id}`, 'while it has text');
         assert(Math.abs(status.bottom - bar.top) <= 1, `#${id} ends at ${status.bottom}px, the bar starts at ${bar.top}px`);
+        // In the page's flow, not over the text (epic #72: nothing opens over the text).
+        const text = await box(page, '#input');
+        assert(text.bottom <= status.top + 0.5, `the text ends at ${text.bottom}px, under #${id}, which starts at ${status.top}px`);
       };
       for (const id of STATUSES) {
         assert(await box(page, `#${id}`) === null, `#${id} takes up space while empty`);
