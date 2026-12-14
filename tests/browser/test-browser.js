@@ -248,16 +248,18 @@ function visibleTooltip(page) {
   });
 }
 
-// Waits for a tooltip that starts with the control's full name and checks it
-// is fully on screen above the bar.
+// Waits for a tooltip that reads exactly the control's full name, and checks
+// it is fully on screen above the bar. A technique's aria-label goes on to
+// describe it, but its tooltip is the name alone (#79).
 async function checkTooltipFor(page, id, when) {
-  const name = FULL_NAMES[id];
+  // The slider's tooltip is its <label>, which also shows the width.
+  const name = id === 'widthSlider' ? `${FULL_NAMES[id]}: ${await page.inputValue('#widthSlider')}ch` : FULL_NAMES[id];
   try {
     await page.waitForFunction(n => [...document.querySelectorAll('[role="tooltip"]')]
-      .some(el => el.checkVisibility() && el.textContent.trim().startsWith(n)), name, { timeout: 2000 });
+      .some(el => el.checkVisibility() && el.textContent.trim() === n), name, { timeout: 2000 });
   } catch {
     const tip = await visibleTooltip(page);
-    throw new Error(`${when}: no tooltip for ${id} starting "${name}" (showing: ${tip ? `"${tip.text}"` : 'none'})`);
+    throw new Error(`${when}: no tooltip for ${id} reading exactly "${name}" (showing: ${tip ? `"${tip.text}"` : 'none'})`);
   }
   const { tips, barTop, viewport, label } = await page.evaluate(([barSel, controlSel]) => ({
     tips: [...document.querySelectorAll('[role="tooltip"]')].filter(el => el.checkVisibility()).map(el => {
@@ -270,9 +272,33 @@ async function checkTooltipFor(page, id, when) {
   }), [BAR, control(id)]);
   assert(tips.length === 1, `${when}: ${tips.length} tooltips are showing`);
   const [tip] = tips;
+  assert(tip.text === name, `${when}: the tooltip reads "${tip.text}", not "${name}"`);
+  assert(label === null || METHODS.includes(id) || tip.text === label, `${when}: the tooltip reads "${tip.text}", the aria-label "${label}"`);
   checkInViewport(tip, viewport, 'the tooltip', when);
   assert(tip.bottom <= barTop + 0.5, `${when}: the tooltip ends at ${tip.bottom}px, below the bar's top at ${barTop}px`);
-  assert(label === null || tip.text === label, `${when}: the tooltip reads "${tip.text}", the aria-label "${label}"`);
+}
+
+// The middle of a bar control, scrolled on screen first as a swipe would
+// where the bar is cut off at the right edge.
+async function centerOf(page, id) {
+  await page.$eval(control(id), el => el.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
+  const target = await box(page, control(id));
+  return { x: target.left + target.width / 2, y: target.top + target.height / 2 };
+}
+
+// Holds a touch on a control past TOOLTIP_LONG_PRESS_MS, checking no tooltip
+// shows before then, that its tooltip shows after, and that it hides once
+// the touch ends. Needs a page with hasTouch and clock.
+async function longPress(page, cdp, id) {
+  const point = await centerOf(page, id);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+  await page.clock.runFor(BEFORE_LONG_PRESS_MS);
+  assert(await visibleTooltip(page) === null, `${BEFORE_LONG_PRESS_MS}ms into a press on ${id}, before the long press, a tooltip shows "${(await visibleTooltip(page))?.text}"`);
+  await page.clock.runFor(TOOLTIP_LONG_PRESS_MS);
+  await checkTooltipFor(page, id, `long press on ${id}`);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await checkNoTooltip(page, `after the long press on ${id} ended`);
+  await page.clock.runFor(300);
 }
 
 function checkInViewport(rect, { innerWidth, innerHeight }, what, when) {
@@ -908,15 +934,9 @@ const tests = [
       const text = () => page.inputValue('#input');
       const original = await text();
       const cdp = await page.context().newCDPSession(page);
-      const centerOf = async id => {
-        // Words starts cut off at the right edge, so bring it on screen as a swipe would.
-        await page.$eval(control(id), el => el.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
-        const target = await box(page, control(id));
-        return { x: target.left + target.width / 2, y: target.top + target.height / 2 };
-      };
       // A tap that takes a moment, still well short of a long press: no tooltip shows at any point.
       const tap = async id => {
-        const point = await centerOf(id);
+        const point = await centerOf(page, id);
         const noTooltip = async when => assert(await visibleTooltip(page) === null, `${when} on ${id}, a tooltip shows "${(await visibleTooltip(page))?.text}"`);
         await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
         await noTooltip('as a tap starts');
@@ -925,18 +945,7 @@ const tests = [
         await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
         await noTooltip('as a tap ends');
       };
-      const longPress = async id => {
-        const point = await centerOf(id);
-        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
-        await page.clock.runFor(BEFORE_LONG_PRESS_MS);
-        assert(await visibleTooltip(page) === null, `${BEFORE_LONG_PRESS_MS}ms into a press on ${id}, before the long press, a tooltip shows "${(await visibleTooltip(page))?.text}"`);
-        await page.clock.runFor(TOOLTIP_LONG_PRESS_MS);
-        await checkTooltipFor(page, id, `long press on ${id}`);
-        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-        await checkNoTooltip(page, `after the long press on ${id} ended`);
-        await page.clock.runFor(300);
-      };
-      await longPress('word-scramble');
+      await longPress(page, cdp, 'word-scramble');
       assert(await text() === original, 'the long press cut the text');
       assert(await page.$eval(control('word-scramble'), el => el.getAttribute('aria-pressed')) === 'false', 'the long press pressed Words');
 
@@ -947,13 +956,54 @@ const tests = [
       await page.clock.runFor(TOOLTIP_LONG_PRESS_MS + 300);
       assert(await visibleTooltip(page) === null, `a tap showed the tooltip "${(await visibleTooltip(page))?.text}"`);
 
-      await longPress('undoButton');
+      await longPress(page, cdp, 'undoButton');
       assert(await text() === cut, 'the long press on Undo undid the cut');
       await page.tap('#undoButton');
       assert(await text() === original, 'a tap on Undo after a long press did not undo');
       await cdp.detach();
     },
   },
+  ...BAR_VIEWPORTS.map(viewport => ({
+    name: `tooltips at ${viewport.width}x${viewport.height}: each technique's tooltip is its name alone on keyboard focus, hover and a long press, and its accessible name keeps the description (#79)`,
+    ...viewport,
+    hasTouch: true,
+    clock: true,
+    run: async ({ page }) => {
+      for (const id of METHODS) {
+        const label = await page.$eval(control(id), el => el.getAttribute('aria-label'));
+        const description = label?.slice(`${FULL_NAMES[id]}: `.length);
+        assert(label?.startsWith(`${FULL_NAMES[id]}: `) && description.length > 0, `${id}'s aria-label is "${label}", not "${FULL_NAMES[id]}: <description>"`);
+        const name = await accessibleName(page, control(id));
+        assert(name === label, `${id}'s accessible name is "${name}", not its aria-label "${label}"`);
+      }
+
+      await page.focus('#input');
+      await page.keyboard.press('Tab'); // Undo and Redo are disabled on load
+      await checkTooltipFor(page, 'wikipediaButton', 'Tab to Random Wikipedia');
+      for (const id of METHODS) {
+        await page.keyboard.press('Tab');
+        await checkTooltipFor(page, id, `Tab to ${id}`);
+      }
+      await page.click('#input');
+      await checkNoTooltip(page, 'after focus left the techniques');
+
+      const away = await box(page, '#input');
+      for (const id of METHODS) {
+        await page.$eval(control(id), el => el.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
+        await page.hover(control(id));
+        await page.clock.runFor(TOOLTIP_HOVER_DELAY_MS);
+        await checkTooltipFor(page, id, `hovering ${id}`);
+        await page.mouse.move(away.left + away.width / 2, away.top + away.height / 2);
+        await checkNoTooltip(page, `after the mouse left ${id}`);
+      }
+
+      const cdp = await page.context().newCDPSession(page);
+      for (const id of METHODS) {
+        await longPress(page, cdp, id);
+      }
+      await cdp.detach();
+    },
+  })),
   {
     // Touch screens keep :hover on the last control tapped until the next tap
     // elsewhere, so a hover fill would stick to it.

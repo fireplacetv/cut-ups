@@ -275,9 +275,11 @@ function initializeBar(bar, tooltip) {
     return target instanceof Element ? target.closest('button, input') : null;
   }
 
-  // The aria-label, or for the slider its <label>.
+  // The aria-label, or for the slider its <label>. A technique's aria-label
+  // goes on to describe it for screen readers, so its tooltip is the shorter
+  // data-tooltip, just its name.
   function nameOf(control) {
-    return control.getAttribute('aria-label') ?? control.labels[0]?.textContent.trim() ?? '';
+    return control.dataset.tooltip ?? control.getAttribute('aria-label') ?? control.labels[0]?.textContent.trim() ?? '';
   }
 
   // Above the bar, centered over the part of the control that is on screen,
