@@ -17,7 +17,7 @@ export const DEFAULT_SEGMENT_COUNT = 4;
 export const WIDTH_SLIDER_MIN = 40;
 export const WIDTH_SLIDER_MAX = 120;
 export const WIDTH_SLIDER_STEP = 1;
-// How far each press of the phone layout's -/+ line-width buttons moves the width.
+// How far each press of the bar's -/+ line-width buttons (narrow screens) moves the width.
 export const WIDTH_BUTTON_STEP = 5;
 
 // Maps each cut-up method to the text unit (word/line/sentence/quadrant)
@@ -51,6 +51,16 @@ export const COPY_STATUS_CLEAR_MS = 2000;
 // How long the Random Wikipedia error stays up: long enough to read its
 // sentence, after which it stops covering the bottom of the text on phones (#74).
 export const WIKIPEDIA_STATUS_CLEAR_MS = 4000;
+
+// The bar's tooltips (#74). Hovering waits a moment, so sweeping the mouse
+// across the bar doesn't flash a tooltip per control. A touch held this long
+// shows the tooltip instead of pressing the control.
+export const TOOLTIP_HOVER_DELAY_MS = 300;
+export const TOOLTIP_LONG_PRESS_MS = 500;
+// Space between a tooltip and the top of the bar, and the least space it
+// keeps from the sides of the screen.
+export const TOOLTIP_GAP_PX = 6;
+export const TOOLTIP_EDGE_PX = 8;
 
 // "Random Wikipedia Article" insert: each click inserts at least this many
 // words (not counting the title line) from a single article, trying up to
