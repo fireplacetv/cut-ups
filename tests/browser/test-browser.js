@@ -106,10 +106,17 @@ async function checkLayout(page, when) {
     // from the scrollWidth check (#50's status was off-screen). The one
     // exception is content of a sideways-scrolling container that is itself
     // on screen, such as the phone strip (#74), as far as scrolling it reaches.
+    // A fixed element (or one inside a fixed element) below the scroller
+    // doesn't move when it scrolls, such as the phone status lines, so it
+    // gets no exception.
     offscreen: [...document.body.querySelectorAll('*')]
       .filter(el => el.getClientRects().length > 0 && el.getBoundingClientRect().right > window.innerWidth + 0.5)
       .filter(el => {
-        for (let s = el.parentElement; s; s = s.parentElement) {
+        for (let a = el; a.parentElement; a = a.parentElement) {
+          if (getComputedStyle(a).position === 'fixed') {
+            return true;
+          }
+          const s = a.parentElement;
           const scrolls = ['auto', 'scroll'].includes(getComputedStyle(s).overflowX) && s.scrollWidth > s.clientWidth;
           if (scrolls) {
             const room = s.scrollWidth - s.clientWidth - s.scrollLeft;
@@ -438,8 +445,11 @@ const tests = [
       const before = await pageWidth();
       assert(before.scrollWidth <= before.innerWidth, `before: the page is ${before.scrollWidth}px wide in a ${before.innerWidth}px viewport`);
       const strip = await page.$eval(BAR, el => ({
-        scrollWidth: el.scrollWidth, clientWidth: el.clientWidth, overscroll: getComputedStyle(el).overscrollBehaviorX,
+        scrollWidth: el.scrollWidth, clientWidth: el.clientWidth,
+        overflow: getComputedStyle(el).overflowX, overscroll: getComputedStyle(el).overscrollBehaviorX,
       }));
+      // Setting scrollLeft below works with overflow-x: hidden too, but a finger can't scroll that.
+      assert(['auto', 'scroll'].includes(strip.overflow), `the strip's overflow-x is ${strip.overflow}, so it can't be scrolled by hand`);
       assert(strip.scrollWidth > strip.clientWidth, `the strip does not scroll (${strip.scrollWidth}px in ${strip.clientWidth}px)`);
       assert(['contain', 'none'].includes(strip.overscroll), `overscroll-behavior-x is ${strip.overscroll}`);
       await page.$eval(BAR, el => { el.scrollLeft = el.scrollWidth; });
@@ -617,9 +627,12 @@ const tests = [
       const [download] = await Promise.all([page.waitForEvent('download'), page.click('#downloadButton')]);
       assert(/\.txt$/.test(download.suggestedFilename()), `Download saved ${download.suggestedFilename()}`);
       const narrower = page.getByRole('button', { name: 'Narrower lines', exact: true });
-      while (await narrower.isEnabled()) {
+      // Bounded, so a - that never disables fails here instead of hanging.
+      const maxPresses = (WIDTH_MAX - WIDTH_MIN) / WIDTH_BUTTON_STEP + 1;
+      for (let presses = 0; presses < maxPresses && await narrower.isEnabled(); presses++) {
         await narrower.click();
       }
+      assert(await narrower.isDisabled(), `- is still enabled after ${maxPresses} presses, at ${await page.textContent('#widthValue')}`);
       await page.click('#wrapButton');
       const wrapped = await text();
       assert(wrapped !== cut && wrapped.split('\n').every(line => line.length <= WIDTH_MIN), `Wrap Text did not wrap to ${WIDTH_MIN}`);
