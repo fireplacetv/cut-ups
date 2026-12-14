@@ -1,5 +1,15 @@
 // Default wrap width (in characters) used by smartWrap and the quadrant method.
 export const DEFAULT_LINE_WIDTH = 80;
+// Smallest lineWidth cutUp() accepts: the narrowest width at which quadrant's
+// half-line wrap width (floor(lineWidth / 2) - 1) is still at least 1.
+export const MIN_LINE_WIDTH = 4;
+// Smallest width smartWrap() accepts.
+export const MIN_WRAP_WIDTH = 1;
+
+// Words whose final period does not end a sentence in tokenize(text,
+// 'sentence'). Matched case-insensitively against the whole word.
+export const SENTENCE_ABBREVIATIONS = ['Dr.', 'Mr.', 'Mrs.', 'Ms.', 'St.', 'e.g.', 'i.e.', 'vs.'];
+
 // Default number of segments for methods that split text into chunks.
 export const DEFAULT_SEGMENT_COUNT = 4;
 

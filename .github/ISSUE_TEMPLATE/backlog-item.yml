@@ -1,5 +1,5 @@
 name: Backlog item
-description: A change for /implement to build. One item is one PR that passes the suites on its own.
+description: A change for /implement to build, small enough to be one PR that passes the suites on its own.
 body:
   - type: markdown
     attributes:
