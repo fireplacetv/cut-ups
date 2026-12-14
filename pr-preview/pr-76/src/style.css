@@ -114,8 +114,12 @@ textarea:focus-visible {
   border-radius: var(--radius);
 }
 
-.github-link:hover {
-  color: var(--accent);
+/* Only where there is a real hover: a touch screen keeps :hover on whatever
+   was tapped last, so the hover look would stick to it until the next tap. */
+@media (hover: hover) {
+  .github-link:hover {
+    color: var(--accent);
+  }
 }
 
 .help-btn span:first-child {
@@ -187,7 +191,8 @@ textarea {
   color: var(--ink);
 }
 
-/* Buttons: flat, thin rule, ink inverts on hover. No shadows, no lift. */
+/* Buttons: flat, thin rule, ink inverts on hover (where there is one, see
+   .github-link:hover). No shadows, no lift. */
 .btn {
   padding: 6px 10px;
   border: 1px solid var(--ink);
@@ -200,9 +205,11 @@ textarea {
   white-space: nowrap;
 }
 
-.btn:hover {
-  background: var(--ink);
-  color: var(--paper-raised);
+@media (hover: hover) {
+  .btn:hover {
+    background: var(--ink);
+    color: var(--paper-raised);
+  }
 }
 
 .btn:disabled,
@@ -582,7 +589,8 @@ textarea {
    wider monospace fonts, so the slider only shows in a bar that doesn't
    scroll (a slider in a bar you swipe would fight the swipe). With every
    name the bar is about 1060px wide, with only the techniques' names about
-   880px, and with short names and - / + about 820px. */
+   880px, and with short names and - / + about 820px on phones and 760px
+   from 601px up. */
 
 /* Below 1120px (at the default 16px font size; em lets the steps follow the
    user's font size): the techniques keep their names; the other buttons are icons. */
@@ -593,7 +601,8 @@ textarea {
 }
 
 /* Below 920px: the techniques' short names, and - / + for the line width.
-   The bar scrolls below about 820px. */
+   The bar is about 760px wide from 601px up, so it fits from 768px, and
+   about 820px on phones, where it always scrolls. */
 @media (max-width: 57.49em) {
   .controls-panel .btn-method {
     /* Five of these, Undo, Redo and Random Wikipedia, with their dividers,
@@ -631,6 +640,24 @@ textarea {
     text-align: center;
     text-transform: none;
     letter-spacing: 0;
+  }
+}
+
+/* From 601px to 920px: the same bar a little tighter, so it fits a tablet
+   upright (768px) without scrolling instead of hiding all but a sliver of
+   Download behind the edge fade. Phones keep the roomier spacing, which
+   leaves the fourth technique clearly cut off at 375px. */
+@media (min-width: 601px) and (max-width: 57.49em) {
+  :root {
+    --bar-pad: 4px;
+  }
+
+  .bar-divider {
+    margin-inline: 0;
+  }
+
+  .controls-panel .btn-method {
+    width: 3rem;
   }
 }
 

@@ -49,7 +49,8 @@ export const EXPORT_MIME_TYPE = 'text/plain;charset=utf-8';
 export const COPY_STATUS_CLEAR_MS = 2000;
 
 // How long the Random Wikipedia error stays up: long enough to read its
-// sentence, after which it stops covering the bottom of the text on phones (#74).
+// sentence, after which the strip above the bar collapses and the text gets
+// its room back (#74).
 export const WIKIPEDIA_STATUS_CLEAR_MS = 4000;
 
 // The bar's tooltips (#74). Hovering waits a moment, so sweeping the mouse
