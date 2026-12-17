@@ -85,7 +85,7 @@ fails when they differ, so bump both together.
 
 These properties must hold across ALL methods:
 - ✓ Word count preserved (shuffle methods)
-- ✓ Line count preserved (line-based methods)
+- ✓ Line count equals that of the input after lines longer than the line width are wrapped (line-based methods)
 - ✓ Sentence count preserved (sentence methods)
 - ✓ Empty input returns empty output
 - ✓ Single token returns unchanged

@@ -74,7 +74,9 @@ function tokenize(text, unit) {
       if (current.trim()) {
         sentences.push(current.trim());
       }
-      return sentences.filter(s => s.length > 0);
+      // Wrapped text has line breaks inside its sentences; collapsing every
+      // whitespace run keeps them from scattering once sentences are shuffled.
+      return sentences.filter(s => s.length > 0).map(s => s.replace(/\s+/g, ' '));
     }
 
     default:
@@ -311,9 +313,12 @@ function reassemble(chunks, unit) {
  * @param {string} text - Source text.
  * @param {'quadrant'|'fold-in'|'line-shuffle'|'sentence-shuffle'|'word-scramble'} method
  * @param {{lineWidth?: number}} [options] - lineWidth (an integer >= 4) is
- *   only used by 'quadrant', which uses it (via prepareQuadrantLines()) to
- *   build lines whose column midpoint always falls on a word boundary before
- *   splitting into a 2D grid. It is validated for every method.
+ *   used by 'quadrant', which uses it (via prepareQuadrantLines()) to build
+ *   lines whose column midpoint always falls on a word boundary before
+ *   splitting into a 2D grid, and by the line methods ('fold-in',
+ *   'line-shuffle'), which first wrap lines longer than it (via
+ *   wrapLongLines()) so a paragraph on one line still has lines to cut. It is
+ *   validated for every method.
  * @returns {string} Transformed text. Empty/blank input and single-chunk
  *   input are returned unchanged (see "Key Invariants" in CLAUDE.md).
  * @throws {Error} If text is not a string; or, for non-blank text, if method
@@ -352,7 +357,8 @@ function cutUp(text, method, options = {}) {
     }
     chunks = quadrantCut2D(chunks, lineWidth);
   } else {
-    chunks = tokenize(text, unit);
+    const source = unit === 'line' ? wrapLongLines(text, lineWidth) : text;
+    chunks = tokenize(source, unit);
     if (chunks.length < 2) {
       return text;
     }
@@ -427,4 +433,20 @@ function smartWrap(text, width) {
   return wrappedParagraphs.join('\n\n');
 }
 
-export { cutUp, tokenize, smartWrap, reassemble };
+/**
+ * Wraps every line longer than width at word boundaries, each on its own as
+ * smartWrap(line, width) would. Lines of width characters or fewer, blank
+ * lines and the breaks between them are kept exactly; short lines are never
+ * joined. A word longer than width stays whole on a line of its own.
+ * @param {string} text
+ * @param {number} width - Max characters per wrapped line; an integer >= 1.
+ * @returns {string} Text with its long lines wrapped; empty text is returned as-is.
+ */
+function wrapLongLines(text, width) {
+  return text
+    .split('\n')
+    .map(line => (line.length > width ? smartWrap(line, width) : line))
+    .join('\n');
+}
+
+export { cutUp, tokenize, smartWrap, wrapLongLines, reassemble };
