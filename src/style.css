@@ -28,6 +28,7 @@
   --bar-gap: 4px;
   --bar-button-height: 48px;
   --bar-fade-width: 16px;
+  --bar-clear-space: 16px;
 }
 
 * {
@@ -230,7 +231,7 @@ textarea {
 
 /* The bar: every control in one row docked to the bottom of the screen at
    every width (#74), rather than floating over the text, so no line is
-   hidden. Five sections, split by dividers. Where it doesn't fit, the inner
+   hidden. Six sections, split by dividers (#84). Where it doesn't fit, the inner
    .controls-panel scrolls sideways; the cut-off control at the edge and the
    edge fades show there is more. The fades belong to the outer .control-bar,
    which doesn't scroll, so they stay at its edges. */
@@ -281,6 +282,12 @@ textarea {
   align-self: stretch;
   margin: 4px 2px;
   background: var(--rule);
+}
+
+/* Clear wipes the text, so it sits apart from Download beside it (#84): at
+   least twice the space between the other sections. */
+.controls-panel > .clear-group {
+  margin-left: var(--bar-clear-space);
 }
 
 /* ui.js sets fade-start and fade-end while there is more that way. */
@@ -430,6 +437,8 @@ textarea {
   font-family: var(--font-mono);
   font-size: 0.75rem;
   line-height: 1.4;
+  /* Keeps the line break in data-tooltip (#85). */
+  white-space: pre-line;
   pointer-events: none;
 }
 
@@ -588,25 +597,26 @@ textarea {
    richer one no longer fits without scrolling, with about 5% to spare for
    wider monospace fonts, so the slider only shows in a bar that doesn't
    scroll (a slider in a bar you swipe would fight the swipe). With every
-   name the bar is about 1060px wide, with only the techniques' names about
-   880px, and with short names and - / + about 820px on phones and 760px
-   from 601px up. */
+   name the bar is about 1080px wide, with only the techniques' names about
+   900px, and with short names and - / + about 840px on phones and 750px
+   from 601px up (#84's sixth section and the space before Clear added
+   about 25px to each). */
 
-/* Below 1120px (at the default 16px font size; em lets the steps follow the
+/* Below 1136px (at the default 16px font size; em lets the steps follow the
    user's font size): the techniques keep their names; the other buttons are icons. */
-@media (max-width: 69.99em) {
+@media (max-width: 70.99em) {
   .controls-panel .btn-label {
     display: none;
   }
 }
 
-/* Below 920px: the techniques' short names, and - / + for the line width.
-   The bar is about 760px wide from 601px up, so it fits from 768px, and
-   about 820px on phones, where it always scrolls. */
-@media (max-width: 57.49em) {
+/* Below 948px: the techniques' short names, and - / + for the line width.
+   The bar is about 750px wide from 601px up, so it fits from 768px, and
+   about 840px on phones, where it always scrolls. */
+@media (max-width: 59.24em) {
   .controls-panel .btn-method {
-    /* Five of these, Undo, Redo and Random Wikipedia, with their dividers,
-       leave the fourth technique cut off at 375px. */
+    /* At 375px History, Source and Format, with their dividers, leave the
+       first of these, Quadrant, cut off at the right edge. */
     width: 3.5rem;
     padding: 2px;
     gap: 3px;
@@ -643,21 +653,24 @@ textarea {
   }
 }
 
-/* From 601px to 920px: the same bar a little tighter, so it fits a tablet
+/* From 601px to 948px: the same bar a little tighter, so it fits a tablet
    upright (768px) without scrolling instead of hiding all but a sliver of
-   Download behind the edge fade. Phones keep the roomier spacing, which
-   leaves the fourth technique clearly cut off at 375px. */
-@media (min-width: 601px) and (max-width: 57.49em) {
+   Clear behind the edge fade. Phones keep the roomier spacing. The space
+   before Clear is still twice that between the other sections, which have
+   no margin on their dividers here (#84). */
+@media (min-width: 601px) and (max-width: 59.24em) {
   :root {
     --bar-pad: 4px;
+    --bar-clear-space: 10px;
   }
 
   .bar-divider {
     margin-inline: 0;
   }
 
+  /* Still a 44px touch target. */
   .controls-panel .btn-method {
-    width: 3rem;
+    width: 2.75rem;
   }
 }
 
