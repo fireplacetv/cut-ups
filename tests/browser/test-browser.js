@@ -46,20 +46,24 @@ const BEFORE_LONG_PRESS_MS = 300;
 // width (#74), and the part of it that scrolls sideways where it doesn't fit.
 const BAR = '.control-bar';
 const BAR_SCROLLER = '.controls-panel';
-// The bar's five sections, left to right, which is also the page's order. Line
+// The bar's six sections, left to right, which is also the page's order (#84):
+// the format before the cuts it governs, and Clear on its own at the end. Line
 // width is the slider where the bar has room and - / + where it doesn't.
 const barSections = slider => [
   ['undoButton', 'redoButton'],
   ['wikipediaButton'],
-  METHODS,
   [...(slider ? ['widthSlider'] : ['widthNarrower', 'widthWider']), 'wrapButton'],
-  ['copyButton', 'clearButton', 'downloadButton'],
+  METHODS,
+  ['copyButton', 'downloadButton'],
+  ['clearButton'],
 ];
-// What each button shows beside its icon at 1280px and up.
+// Each section's group name, in the same order.
+const BAR_SECTION_NAMES = ['History', 'Source', 'Format', 'Technique', 'Output', 'Clear'];
+// What each button shows beside its icon at 1280px and up, in the bar's order.
 const FULL_LABELS = {
-  undoButton: 'Undo', redoButton: 'Redo', wikipediaButton: 'Random Wikipedia',
+  undoButton: 'Undo', redoButton: 'Redo', wikipediaButton: 'Random Wikipedia', wrapButton: 'Wrap Text',
   quadrant: 'Quadrant', 'fold-in': 'Fold-In', 'line-shuffle': 'Lines', 'sentence-shuffle': 'Sentences', 'word-scramble': 'Words',
-  wrapButton: 'Wrap Text', copyButton: 'Copy', clearButton: 'Clear', downloadButton: 'Download',
+  copyButton: 'Copy', downloadButton: 'Download', clearButton: 'Clear',
 };
 // The techniques' short names under their icons on phones.
 const SHORT_LABELS = { quadrant: 'Quad', 'fold-in': 'Fold', 'line-shuffle': 'Lines', 'sentence-shuffle': 'Sent.', 'word-scramble': 'Words' };
@@ -69,6 +73,29 @@ const FULL_NAMES = {
   quadrant: 'Quadrant', 'fold-in': 'Fold-In', 'line-shuffle': 'Line Shuffle', 'sentence-shuffle': 'Sentence Shuffle', 'word-scramble': 'Word Scramble',
   widthSlider: 'Line width', widthNarrower: 'Narrower lines', widthWider: 'Wider lines', wrapButton: 'Wrap Text',
   copyButton: 'Copy', clearButton: 'Clear', downloadButton: 'Download .txt',
+};
+// The second line of a tooltip, under the name (#85): each technique's example,
+// with "e.g." for the random ones, and Clear's undo hint. Every other tooltip
+// is the name alone.
+const TOOLTIP_SECOND_LINES = {
+  quadrant: 'quarters [A B / C D] → e.g. [D A / C B]',
+  'fold-in': 'lines [1 2 3 4] → [1 3 2 4]',
+  'line-shuffle': 'lines [1 2 3 4] → e.g. [3 1 4 2]',
+  'sentence-shuffle': 'sentences [1 2 3 4] → e.g. [3 1 4 2]',
+  'word-scramble': 'words [a b c d] → e.g. [c a d b]',
+  clearButton: 'Undo brings it back',
+};
+// Every bar control's aria-label, which #85's tooltips leave as they were.
+// The slider has none: its <label> names it.
+const ARIA_LABELS = {
+  undoButton: 'Undo', redoButton: 'Redo', wikipediaButton: 'Random Wikipedia',
+  widthNarrower: 'Narrower lines', widthWider: 'Wider lines', wrapButton: 'Wrap Text',
+  quadrant: 'Quadrant: wraps text into a 2D grid and shuffles the 4 quadrants',
+  'fold-in': 'Fold-In: splits text by lines and interleaves them together',
+  'line-shuffle': 'Line Shuffle: cuts text into lines and randomly shuffles them',
+  'sentence-shuffle': 'Sentence Shuffle: cuts text into sentences and randomly shuffles them',
+  'word-scramble': 'Word Scramble: cuts text into words and randomly shuffles them',
+  copyButton: 'Copy', downloadButton: 'Download .txt', clearButton: 'Clear',
 };
 const STATUSES = ['wikipediaStatus', 'copyStatus'];
 const LONG_TEXT = Array(10).fill(DEFAULT_INPUT_TEXT).join('\n\n');
@@ -244,27 +271,45 @@ function visibleTooltip(page) {
       return shown.length === 0 ? null : { count: shown.length };
     }
     const { top, bottom, left, right } = shown[0].getBoundingClientRect();
-    return { count: 1, text: shown[0].textContent.trim(), top, bottom, left, right };
+    return { count: 1, text: shown[0].innerText.trim(), top, bottom, left, right };
   });
 }
 
-// Waits for a tooltip that reads exactly the control's full name, and checks
-// it is fully on screen above the bar. A technique's aria-label goes on to
-// describe it, but its tooltip is the name alone (#79).
-async function checkTooltipFor(page, id, when) {
+// The lines a control's tooltip shows: its full name, then for a technique
+// and Clear a second line (#85).
+async function tooltipLinesFor(page, id) {
   // The slider's tooltip is its <label>, which also shows the width.
   const name = id === 'widthSlider' ? `${FULL_NAMES[id]}: ${await page.inputValue('#widthSlider')}ch` : FULL_NAMES[id];
+  return TOOLTIP_SECOND_LINES[id] ? [name, TOOLTIP_SECOND_LINES[id]] : [name];
+}
+
+// Waits for a tooltip that reads exactly the control's lines, and checks no
+// line wraps, it is hidden from screen readers, and it is fully on screen
+// above the bar. A technique's aria-label goes on to describe it for screen
+// readers; its tooltip is its name and an example (#79, #85).
+async function checkTooltipFor(page, id, when) {
+  const lines = await tooltipLinesFor(page, id);
+  const expected = lines.join('\n');
   try {
+    // innerText puts a newline between the lines as they are shown.
     await page.waitForFunction(n => [...document.querySelectorAll('[role="tooltip"]')]
-      .some(el => el.checkVisibility() && el.textContent.trim() === n), name, { timeout: 2000 });
+      .some(el => el.checkVisibility() && el.innerText.trim() === n), expected, { timeout: 2000 });
   } catch {
     const tip = await visibleTooltip(page);
-    throw new Error(`${when}: no tooltip for ${id} reading exactly "${name}" (showing: ${tip ? `"${tip.text}"` : 'none'})`);
+    throw new Error(`${when}: no tooltip for ${id} reading exactly ${JSON.stringify(expected)} (showing: ${tip ? JSON.stringify(tip.text) : 'none'})`);
   }
   const { tips, barTop, viewport, label } = await page.evaluate(([barSel, controlSel]) => ({
     tips: [...document.querySelectorAll('[role="tooltip"]')].filter(el => el.checkVisibility()).map(el => {
       const { top, bottom, left, right } = el.getBoundingClientRect();
-      return { text: el.textContent.trim(), top, bottom, left, right };
+      // The rows its text takes on screen: more than its lines means a line wrapped.
+      const rows = new Set();
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) {
+        const range = document.createRange();
+        range.selectNodeContents(walker.currentNode);
+        [...range.getClientRects()].filter(r => r.width > 0).forEach(r => rows.add(Math.round(r.top)));
+      }
+      return { text: el.innerText.trim(), rows: rows.size, hidden: el.closest('[aria-hidden="true"]') !== null, top, bottom, left, right };
     }),
     barTop: document.querySelector(barSel).getBoundingClientRect().top,
     viewport: { innerWidth: window.innerWidth, innerHeight: window.innerHeight },
@@ -272,8 +317,10 @@ async function checkTooltipFor(page, id, when) {
   }), [BAR, control(id)]);
   assert(tips.length === 1, `${when}: ${tips.length} tooltips are showing`);
   const [tip] = tips;
-  assert(tip.text === name, `${when}: the tooltip reads "${tip.text}", not "${name}"`);
-  assert(label === null || METHODS.includes(id) || tip.text === label, `${when}: the tooltip reads "${tip.text}", the aria-label "${label}"`);
+  assert(tip.text === expected, `${when}: the tooltip reads ${JSON.stringify(tip.text)}, not ${JSON.stringify(expected)}`);
+  assert(tip.rows === lines.length, `${when}: the tooltip's ${lines.length} line(s) take ${tip.rows} rows, so a line wraps`);
+  assert(tip.hidden, `${when}: the tooltip is not aria-hidden, so screen readers read it`);
+  assert(label === null || METHODS.includes(id) || lines[0] === label, `${when}: the tooltip's name is "${lines[0]}", the aria-label "${label}"`);
   checkInViewport(tip, viewport, 'the tooltip', when);
   assert(tip.bottom <= barTop + 0.5, `${when}: the tooltip ends at ${tip.bottom}px, below the bar's top at ${barTop}px`);
 }
@@ -328,6 +375,20 @@ async function tabThroughBar(page, start) {
     reached.push(focused);
   }
   return reached;
+}
+
+// Presses Tab until focus is on the bar control `id`, checking the tooltip of
+// each control it passes on the way. Bounded, like tabThroughBar().
+async function tabTo(page, id) {
+  for (let i = 0; i <= barSections(false).flat().length; i++) {
+    await page.keyboard.press('Tab');
+    const focused = await page.evaluate(() => document.activeElement.id || document.activeElement.dataset.method);
+    await checkTooltipFor(page, focused, `Tab to ${focused}`);
+    if (focused === id) {
+      return;
+    }
+  }
+  throw new Error(`Tab never reached ${id}`);
 }
 
 async function checkNoTooltip(page, when) {
@@ -576,9 +637,10 @@ const tests = [
   },
   // Replaces main's "the controls form four labeled groups holding the right
   // controls": #74 puts the controls in five sections in one bottom bar at
-  // every width.
+  // every width, and #84 regroups them into six: History, Source, Format,
+  // Technique, Output and Clear.
   ...BAR_VIEWPORTS.map(viewport => ({
-    name: `bar at ${viewport.width}x${viewport.height}: every control in five named sections in order with four dividers, nothing above the text, docked to the bottom`,
+    name: `bar at ${viewport.width}x${viewport.height}: every control in six sections named ${BAR_SECTION_NAMES.join(', ')}, in that order, with five dividers, nothing above the text, docked to the bottom`,
     ...viewport,
     run: async ({ page }) => {
       const layout = await page.$eval(BAR, bar => {
@@ -617,12 +679,13 @@ const tests = [
       assert(layout.groups.map(g => g.ids.join()).join(' | ') === expected.map(ids => ids.join()).join(' | '),
         `the bar's sections hold ${layout.groups.map(g => g.ids.join()).join(' | ')}`);
       const names = layout.groups.map(g => g.name);
-      assert(names.every(n => n.length > 0) && new Set(names).size === names.length, `the sections are named ${names.map(n => `"${n}"`).join(', ')}`);
+      assert(names.join() === BAR_SECTION_NAMES.join(), `the sections are named ${names.map(n => `"${n}"`).join(', ')}`);
       assert(layout.groupsOutside === 0, `${layout.groupsOutside} groups sit outside the bar`);
       assert(layout.outside.length === 0, `controls outside the bar: ${layout.outside.join(', ')}`);
 
-      assert(layout.dividers.length === 4, `the bar shows ${layout.dividers.length} dividers: ${layout.dividers.map(d => d.id).join(', ')}`);
-      for (let i = 0; i < 4; i++) {
+      const dividers = BAR_SECTION_NAMES.length - 1;
+      assert(layout.dividers.length === dividers, `the bar shows ${layout.dividers.length} dividers: ${layout.dividers.map(d => d.id).join(', ')}`);
+      for (let i = 0; i < dividers; i++) {
         const [before, after] = [layout.groups[i], layout.groups[i + 1]];
         const divider = layout.dividers.find(d => d.left >= before.right - 0.5 && d.right <= after.left + 0.5);
         assert(divider, `no divider between sections ${i + 1} and ${i + 2}`);
@@ -650,6 +713,32 @@ const tests = [
       await page.$eval('#input', el => { el.scrollTop = el.scrollHeight / 2; });
       await nextFrame(page);
       await bottomGap('after the textarea is scrolled');
+    },
+  })),
+  // Clear wipes the text, so it sits apart from Download, which it used to
+  // sit beside (#84). The gaps don't depend on how far the bar is scrolled,
+  // but each is measured with both of its controls on screen.
+  ...BAR_VIEWPORTS.map(viewport => ({
+    name: `bar at ${viewport.width}x${viewport.height}: Clear is set apart, at least twice as far from Download as Random Wikipedia is from Redo`,
+    ...viewport,
+    run: async ({ page }) => {
+      const onScreen = async (ids, scrollTo) => {
+        await page.$eval(BAR_SCROLLER, (el, end) => { el.scrollLeft = end ? el.scrollWidth : 0; }, scrollTo === 'end');
+        await nextFrame(page);
+        const bar = await box(page, BAR);
+        const boxes = [];
+        for (const id of ids) {
+          const b = await box(page, `#${id}`);
+          assert(b && b.left >= bar.left - 0.5 && b.right <= bar.right + 0.5, `#${id} is at ${b?.left}-${b?.right}px, not on screen in the bar (${bar.left}-${bar.right}px)`);
+          boxes.push(b);
+        }
+        return boxes;
+      };
+      const [redo, wikipedia] = await onScreen(['redoButton', 'wikipediaButton'], 'start');
+      const [download, clear] = await onScreen(['downloadButton', 'clearButton'], 'end');
+      const [sectionGap, clearGap] = [wikipedia.left - redo.right, clear.left - download.right];
+      assert(sectionGap > 0 && clearGap >= 2 * sectionGap,
+        `Clear is ${clearGap}px from Download, less than twice the ${sectionGap}px between Redo and Random Wikipedia`);
     },
   })),
   ...[PHONE, DESKTOP].map(viewport => ({
@@ -696,7 +785,7 @@ const tests = [
     name: 'bar from 601px to 1600px: wherever line width is the slider, the bar does not scroll, and the labels only grow with the width',
     run: async ({ page }) => {
       let shownBefore = 0;
-      for (const width of [601, 768, 919, 920, 1024, 1119, 1120, 1280, 1600]) {
+      for (const width of [601, 768, 947, 948, 1024, 1135, 1136, 1280, 1600]) {
         await page.setViewportSize({ width, height: 900 });
         const state = await page.$eval(BAR_SCROLLER, el => ({
           slider: document.getElementById('widthSlider').checkVisibility(),
@@ -749,13 +838,15 @@ const tests = [
     },
   },
   {
-    name: `bar at ${PHONE.width}x${PHONE.height}: on load Undo, Redo, Random Wikipedia and at least three techniques are fully on screen, and the next control is cut off at the right edge`,
+    // Was "Undo, Redo, Random Wikipedia and at least three techniques": #84
+    // puts line width and Wrap Text before the techniques.
+    name: `bar at ${PHONE.width}x${PHONE.height}: on load Undo, Redo, Random Wikipedia, line width and Wrap Text are fully on screen, and the next control is cut off at the right edge`,
     ...PHONE,
     run: async ({ page }) => {
       const controls = await barControls(page);
       const innerWidth = await page.evaluate(() => window.innerWidth);
       const fullyOn = c => c.left >= 0 && c.right <= innerWidth;
-      const mustShow = ['undoButton', 'redoButton', 'wikipediaButton', ...METHODS.slice(0, 3)];
+      const mustShow = barSections(false).slice(0, 3).flat();
       assert(controls.slice(0, mustShow.length).map(c => c.id).join() === mustShow.join(), `the bar starts with ${controls.map(c => c.id).join(', ')}`);
       const cut = controls.findIndex(c => !fullyOn(c));
       assert(cut >= mustShow.length, `#${controls[cut]?.id} is at ${controls[cut]?.left}-${controls[cut]?.right}px, not fully on a ${innerWidth}px screen`);
@@ -902,8 +993,7 @@ const tests = [
       await page.focus('#input');
       await page.keyboard.press('Tab'); // Undo and Redo are disabled on load
       await checkTooltipFor(page, 'wikipediaButton', 'Tab to Random Wikipedia');
-      await page.keyboard.press('Tab');
-      await checkTooltipFor(page, 'quadrant', 'Tab to Quadrant');
+      await tabTo(page, 'quadrant'); // past line width and Wrap Text (#84)
       await page.keyboard.press('Escape');
       await checkNoTooltip(page, 'Esc on Quadrant');
       assert(await page.evaluate(() => document.activeElement.dataset.method) === 'quadrant', 'Esc moved focus off Quadrant');
@@ -963,32 +1053,34 @@ const tests = [
       await cdp.detach();
     },
   },
+  // Was "each technique's tooltip is its name alone" (#79). #85 adds a second
+  // line to the techniques' and Clear's tooltips; every other control's stays
+  // its name alone, which tabbing through the whole bar checks.
   ...BAR_VIEWPORTS.map(viewport => ({
-    name: `tooltips at ${viewport.width}x${viewport.height}: each technique's tooltip is its name alone on keyboard focus, hover and a long press, and its accessible name keeps the description (#79)`,
+    name: `tooltips at ${viewport.width}x${viewport.height}: each technique shows its name and an example, Clear "Clear" and "Undo brings it back", every other control its name alone, on keyboard focus, hover and a long press; no line wraps, and every aria-label and accessible name is unchanged (#85)`,
     ...viewport,
     hasTouch: true,
     clock: true,
     run: async ({ page }) => {
-      for (const id of METHODS) {
+      const twoLines = Object.keys(TOOLTIP_SECOND_LINES);
+      const controls = (await barControls(page)).map(c => c.id);
+      for (const id of controls.filter(c => c !== 'widthSlider')) {
         const label = await page.$eval(control(id), el => el.getAttribute('aria-label'));
-        const description = label?.slice(`${FULL_NAMES[id]}: `.length);
-        assert(label?.startsWith(`${FULL_NAMES[id]}: `) && description.length > 0, `${id}'s aria-label is "${label}", not "${FULL_NAMES[id]}: <description>"`);
+        assert(label === ARIA_LABELS[id], `${id}'s aria-label is "${label}", not "${ARIA_LABELS[id]}"`);
         const name = await accessibleName(page, control(id));
         assert(name === label, `${id}'s accessible name is "${name}", not its aria-label "${label}"`);
       }
 
+      // Every control Tab reaches; Redo is disabled, so a cut enables Undo only.
+      await page.click(control('word-scramble'));
+      await page.mouse.move(0, 0);
       await page.focus('#input');
-      await page.keyboard.press('Tab'); // Undo and Redo are disabled on load
-      await checkTooltipFor(page, 'wikipediaButton', 'Tab to Random Wikipedia');
-      for (const id of METHODS) {
-        await page.keyboard.press('Tab');
-        await checkTooltipFor(page, id, `Tab to ${id}`);
-      }
+      await tabTo(page, 'clearButton');
       await page.click('#input');
-      await checkNoTooltip(page, 'after focus left the techniques');
+      await checkNoTooltip(page, 'after focus left the bar');
 
       const away = await box(page, '#input');
-      for (const id of METHODS) {
+      for (const id of twoLines) {
         await page.$eval(control(id), el => el.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
         await page.hover(control(id));
         await page.clock.runFor(TOOLTIP_HOVER_DELAY_MS);
@@ -997,11 +1089,13 @@ const tests = [
         await checkNoTooltip(page, `after the mouse left ${id}`);
       }
 
+      const text = await page.inputValue('#input');
       const cdp = await page.context().newCDPSession(page);
-      for (const id of METHODS) {
+      for (const id of twoLines) {
         await longPress(page, cdp, id);
       }
       await cdp.detach();
+      assert(await page.inputValue('#input') === text, 'a long press changed the text');
     },
   })),
   {

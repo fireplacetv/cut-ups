@@ -243,7 +243,8 @@ function createStatus(el, clearMs) {
 /**
  * The bar's own behavior, apart from what its controls do: edge fades where
  * it scrolls sideways, keyboard focus scrolled into view, and one tooltip
- * with each control's full name.
+ * with each control's full name, and for the techniques and Clear a second
+ * line (#85).
  *
  * The tooltip shows on mouse hover, on keyboard focus, and on a touch held
  * for TOOLTIP_LONG_PRESS_MS, which then doesn't press the control. Phones
@@ -295,10 +296,22 @@ function initializeBar(bar, tooltip) {
     tooltip.style.top = `${barTop - TOOLTIP_GAP_PX - height}px`;
   }
 
+  // Its name, then data-tooltip-detail where there is one: a technique's
+  // example, or Clear's undo hint. Each on a line of its own.
+  function linesOf(control) {
+    const detail = control.dataset.tooltipDetail;
+    return detail ? [nameOf(control), detail] : [nameOf(control)];
+  }
+
   function show(control) {
     clearTimeout(hoverTimer);
     owner = control;
-    tooltip.textContent = nameOf(control);
+    tooltip.replaceChildren(...linesOf(control).map(text => {
+      const line = document.createElement('span');
+      line.className = 'bar-tooltip-line';
+      line.textContent = text;
+      return line;
+    }));
     tooltip.hidden = false;
     place();
   }

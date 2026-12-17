@@ -30,6 +30,14 @@ const testCases = [
     checksWordCount: true,
   },
   {
+    // Fold-In's tooltip shows "lines [1 2 3 4] → [1 3 2 4]" (#85), so the
+    // example can't drift from what the code does.
+    name: 'fold-in on lines 1..4 gives 1 3 2 4, the example in its tooltip',
+    input: '1\n2\n3\n4',
+    method: 'fold-in',
+    expected: '1\n3\n2\n4',
+  },
+  {
     name: 'line-shuffle preserves lines',
     input: 'first line\nsecond line\nthird line',
     method: 'line-shuffle',
