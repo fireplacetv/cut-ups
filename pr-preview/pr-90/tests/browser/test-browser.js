@@ -1471,13 +1471,36 @@ const tests = [
     },
   },
   {
-    name: 'the help for Fold-In and Line Shuffle says lines longer than the line width are wrapped first',
+    name: 'at width 40 Sentence Shuffle and Word Scramble on the loaded text each leave more than one line, none over 40',
+    run: async ({ page }) => {
+      await setWidth(page, 40);
+      const loaded = await page.inputValue('#input');
+      for (const method of ['sentence-shuffle', 'word-scramble']) {
+        await page.fill('#input', loaded);
+        await page.click(control(method));
+        const result = await page.inputValue('#input');
+        assert(wordsOf(result).split(' ').sort().join(' ') === wordsOf(loaded).split(' ').sort().join(' '), `${method} changed the words`);
+        assert(result.split('\n').length > 1, `${method} gave ${result.split('\n').length} line`);
+        assert(longestLine(result) <= 40, `after ${method} a line is ${longestLine(result)} characters`);
+      }
+    },
+  },
+  {
+    name: 'the help for Fold-In and Line Shuffle says long lines are wrapped first, and for Sentence Shuffle and Word Scramble that the result is wrapped to the line width',
     run: async ({ page }) => {
       const texts = await page.$$eval('#helpDialog .method-help', sections => sections.map(s => s.textContent.replace(/\s+/g, ' ')));
-      for (const heading of ['Fold-In', 'Line Shuffle']) {
+      const sectionFor = heading => {
         const section = texts.find(text => text.trim().startsWith(heading));
         assert(section, `no help section for ${heading}`);
+        return section;
+      };
+      for (const heading of ['Fold-In', 'Line Shuffle']) {
+        const section = sectionFor(heading);
         assert(/lines longer than the line width are wrapped first/i.test(section), `the ${heading} help does not say long lines are wrapped first: ${section}`);
+      }
+      for (const heading of ['Sentence Shuffle', 'Word Scramble']) {
+        const section = sectionFor(heading);
+        assert(/the result is wrapped to the line width/i.test(section), `the ${heading} help does not say the result is wrapped to the line width: ${section}`);
       }
     },
   },
