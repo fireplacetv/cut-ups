@@ -30,9 +30,9 @@ const testCases = [
     checksWordCount: true,
   },
   {
-    // Fold-In's tooltip shows "lines [1 2 3 4] → [1 3 2 4]" (#85), so the
-    // example can't drift from what the code does.
-    name: 'fold-in on lines 1..4 gives 1 3 2 4, the example in its tooltip',
+    // Fold-In's tooltip says it "Interleaves the lines of the two halves"
+    // (#85), so the description can't drift from what the code does.
+    name: 'fold-in interleaves the lines of the two halves: lines 1..4 give 1 3 2 4',
     input: '1\n2\n3\n4',
     method: 'fold-in',
     expected: '1\n3\n2\n4',
