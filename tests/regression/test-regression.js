@@ -1114,20 +1114,22 @@ const longLineWrapTestCases = [
       }
     },
   }))),
-  {
-    name: 'Sentence Shuffle on wrapped DEFAULT_INPUT_TEXT has no line breaks, the same words and the same sentence count',
+  ...['sentence-shuffle', 'word-scramble'].flatMap(method => [40, 80].map(width => ({
+    name: `${method} at width ${width} on wrapped DEFAULT_INPUT_TEXT returns more than one line, none over ${width}, with the same words${method === 'sentence-shuffle' ? ' and sentence count' : ''}`,
     check: () => {
-      const wrapped = wrapTextForTest(DEFAULT_INPUT_TEXT, 80);
+      const wrapped = wrapTextForTest(DEFAULT_INPUT_TEXT, width);
       for (let run = 0; run < LINE_METHOD_RUNS; run++) {
-        const result = cutUp(wrapped, 'sentence-shuffle', { lineWidth: 80 });
-        if (result.includes('\n')) throw new Error(`output has a line break: ${JSON.stringify(result)}`);
+        const result = cutUp(wrapped, method, { lineWidth: width });
+        const lines = result.split('\n').length;
+        if (lines <= 1) throw new Error(`only ${lines} line: ${JSON.stringify(result)}`);
+        if (longestLine(result) > width) throw new Error(`a line is ${longestLine(result)} characters`);
         if (!sameWords(result, wrapped)) throw new Error(`words changed: ${JSON.stringify(result)}`);
-        if (countSentences(result) !== countSentences(wrapped)) {
+        if (method === 'sentence-shuffle' && countSentences(result) !== countSentences(wrapped)) {
           throw new Error(`sentence count ${countSentences(wrapped)} -> ${countSentences(result)}`);
         }
       }
     },
-  },
+  }))),
   {
     name: "tokenize(text, 'sentence') collapses whitespace runs inside a sentence to one space",
     check: () => {

@@ -317,8 +317,9 @@ function reassemble(chunks, unit) {
  *   lines whose column midpoint always falls on a word boundary before
  *   splitting into a 2D grid, and by the line methods ('fold-in',
  *   'line-shuffle'), which first wrap lines longer than it (via
- *   wrapLongLines()) so a paragraph on one line still has lines to cut. It is
- *   validated for every method.
+ *   wrapLongLines()) so a paragraph on one line still has lines to cut, and
+ *   by 'sentence-shuffle' and 'word-scramble', whose joined result is wrapped
+ *   to it the same way. It is validated for every method.
  * @returns {string} Transformed text. Empty/blank input and single-chunk
  *   input are returned unchanged (see "Key Invariants" in CLAUDE.md).
  * @throws {Error} If text is not a string; or, for non-blank text, if method
@@ -379,7 +380,9 @@ function cutUp(text, method, options = {}) {
     chunks = result;
   }
 
-  return reassemble(chunks, unit);
+  const joined = reassemble(chunks, unit);
+  // Sentences and words rejoin on one line, so wrap them like the line methods' input.
+  return unit === 'sentence' || unit === 'word' ? wrapLongLines(joined, lineWidth) : joined;
 }
 
 /**
