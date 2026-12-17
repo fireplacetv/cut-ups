@@ -74,16 +74,16 @@ const FULL_NAMES = {
   widthSlider: 'Line width', widthNarrower: 'Narrower lines', widthWider: 'Wider lines', wrapButton: 'Wrap Text',
   copyButton: 'Copy', clearButton: 'Clear', downloadButton: 'Download .txt',
 };
-// The second line of a tooltip, under the name (#85): each technique's example,
-// with "e.g." for the random ones, and Clear's undo hint. Every other tooltip
-// is the name alone.
-const TOOLTIP_SECOND_LINES = {
-  quadrant: 'quarters [A B / C D] → e.g. [D A / C B]',
-  'fold-in': 'lines [1 2 3 4] → [1 3 2 4]',
-  'line-shuffle': 'lines [1 2 3 4] → e.g. [3 1 4 2]',
-  'sentence-shuffle': 'sentences [1 2 3 4] → e.g. [3 1 4 2]',
-  'word-scramble': 'words [a b c d] → e.g. [c a d b]',
-  clearButton: 'Undo brings it back',
+// Each bar control's full tooltip text, where it is more than its name (#85):
+// a technique's name and a one-line description of what it does, and Clear's
+// undo hint, each after a line break. Every other tooltip is FULL_NAMES alone.
+const TOOLTIP_TEXT = {
+  quadrant: 'Quadrant\nShuffles the four quarters of the text',
+  'fold-in': 'Fold-In\nInterleaves the lines of the two halves',
+  'line-shuffle': 'Line Shuffle\nShuffles the order of the lines',
+  'sentence-shuffle': 'Sentence Shuffle\nShuffles the order of the sentences',
+  'word-scramble': 'Word Scramble\nShuffles the order of the words',
+  clearButton: 'Clear\nUndo brings it back',
 };
 // Every bar control's aria-label, which #85's tooltips leave as they were.
 // The slider has none: its <label> names it.
@@ -275,23 +275,24 @@ function visibleTooltip(page) {
   });
 }
 
-// The lines a control's tooltip shows: its full name, then for a technique
-// and Clear a second line (#85).
-async function tooltipLinesFor(page, id) {
+// The text a control's tooltip shows: TOOLTIP_TEXT, or else its full name.
+async function tooltipTextFor(page, id) {
   // The slider's tooltip is its <label>, which also shows the width.
-  const name = id === 'widthSlider' ? `${FULL_NAMES[id]}: ${await page.inputValue('#widthSlider')}ch` : FULL_NAMES[id];
-  return TOOLTIP_SECOND_LINES[id] ? [name, TOOLTIP_SECOND_LINES[id]] : [name];
+  if (id === 'widthSlider') {
+    return `${FULL_NAMES[id]}: ${await page.inputValue('#widthSlider')}ch`;
+  }
+  return TOOLTIP_TEXT[id] ?? FULL_NAMES[id];
 }
 
-// Waits for a tooltip that reads exactly the control's lines, and checks no
-// line wraps, it is hidden from screen readers, and it is fully on screen
-// above the bar. A technique's aria-label goes on to describe it for screen
-// readers; its tooltip is its name and an example (#79, #85).
+// Waits for a tooltip that reads exactly the control's text, line break and
+// all, and checks no line wraps, it is hidden from screen readers, and it is
+// fully on screen above the bar. A technique's aria-label goes on to describe
+// it for screen readers; its tooltip is its name and a description (#79, #85).
 async function checkTooltipFor(page, id, when) {
-  const lines = await tooltipLinesFor(page, id);
-  const expected = lines.join('\n');
+  const expected = await tooltipTextFor(page, id);
+  const lines = expected.split('\n');
   try {
-    // innerText puts a newline between the lines as they are shown.
+    // innerText keeps the line break as it is shown.
     await page.waitForFunction(n => [...document.querySelectorAll('[role="tooltip"]')]
       .some(el => el.checkVisibility() && el.innerText.trim() === n), expected, { timeout: 2000 });
   } catch {
@@ -1053,16 +1054,17 @@ const tests = [
       await cdp.detach();
     },
   },
-  // Was "each technique's tooltip is its name alone" (#79). #85 adds a second
-  // line to the techniques' and Clear's tooltips; every other control's stays
-  // its name alone, which tabbing through the whole bar checks.
+  // Was "each technique's tooltip is its name alone" (#79). #85 adds a line
+  // break and a description to the techniques' and Clear's tooltips; every
+  // other control's stays its name alone, which tabbing through the whole bar
+  // checks.
   ...BAR_VIEWPORTS.map(viewport => ({
-    name: `tooltips at ${viewport.width}x${viewport.height}: each technique shows its name and an example, Clear "Clear" and "Undo brings it back", every other control its name alone, on keyboard focus, hover and a long press; no line wraps, and every aria-label and accessible name is unchanged (#85)`,
+    name: `tooltips at ${viewport.width}x${viewport.height}: each technique shows its name and a one-line description, Clear "Clear" and "Undo brings it back", every other control its name alone, on keyboard focus, hover and a long press; no line wraps, and every aria-label and accessible name is unchanged (#85)`,
     ...viewport,
     hasTouch: true,
     clock: true,
     run: async ({ page }) => {
-      const twoLines = Object.keys(TOOLTIP_SECOND_LINES);
+      const described = Object.keys(TOOLTIP_TEXT);
       const controls = (await barControls(page)).map(c => c.id);
       for (const id of controls.filter(c => c !== 'widthSlider')) {
         const label = await page.$eval(control(id), el => el.getAttribute('aria-label'));
@@ -1080,7 +1082,7 @@ const tests = [
       await checkNoTooltip(page, 'after focus left the bar');
 
       const away = await box(page, '#input');
-      for (const id of twoLines) {
+      for (const id of described) {
         await page.$eval(control(id), el => el.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
         await page.hover(control(id));
         await page.clock.runFor(TOOLTIP_HOVER_DELAY_MS);
@@ -1091,7 +1093,7 @@ const tests = [
 
       const text = await page.inputValue('#input');
       const cdp = await page.context().newCDPSession(page);
-      for (const id of twoLines) {
+      for (const id of described) {
         await longPress(page, cdp, id);
       }
       await cdp.detach();

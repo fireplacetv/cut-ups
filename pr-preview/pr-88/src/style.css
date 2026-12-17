@@ -437,13 +437,9 @@ textarea {
   font-family: var(--font-mono);
   font-size: 0.75rem;
   line-height: 1.4;
+  /* Keeps the line break in data-tooltip (#85). */
+  white-space: pre-line;
   pointer-events: none;
-}
-
-/* Each tooltip line, a name or an example (#85), reads as one unit, so it never wraps. */
-.bar-tooltip-line {
-  display: block;
-  white-space: nowrap;
 }
 
 /* Help dialog. Centered by the browser's default modal styles; it scrolls
