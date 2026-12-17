@@ -30,6 +30,14 @@ const testCases = [
     checksWordCount: true,
   },
   {
+    // Fold-In's tooltip says it "Interleaves the lines of the two halves"
+    // (#85), so the description can't drift from what the code does.
+    name: 'fold-in interleaves the lines of the two halves: lines 1..4 give 1 3 2 4',
+    input: '1\n2\n3\n4',
+    method: 'fold-in',
+    expected: '1\n3\n2\n4',
+  },
+  {
     name: 'line-shuffle preserves lines',
     input: 'first line\nsecond line\nthird line',
     method: 'line-shuffle',

@@ -243,7 +243,8 @@ function createStatus(el, clearMs) {
 /**
  * The bar's own behavior, apart from what its controls do: edge fades where
  * it scrolls sideways, keyboard focus scrolled into view, and one tooltip
- * with each control's full name.
+ * with each control's full name, which for the techniques and Clear goes on
+ * to a line that says more (#85).
  *
  * The tooltip shows on mouse hover, on keyboard focus, and on a touch held
  * for TOOLTIP_LONG_PRESS_MS, which then doesn't press the control. Phones
@@ -275,9 +276,9 @@ function initializeBar(bar, tooltip) {
     return target instanceof Element ? target.closest('button, input') : null;
   }
 
-  // The aria-label, or for the slider its <label>. A technique's aria-label
-  // goes on to describe it for screen readers, so its tooltip is the shorter
-  // data-tooltip, just its name.
+  // data-tooltip where there is one: a technique's name and what it does, or
+  // Clear's undo hint, after a line break. Otherwise the aria-label, or for
+  // the slider its <label>.
   function nameOf(control) {
     return control.dataset.tooltip ?? control.getAttribute('aria-label') ?? control.labels[0]?.textContent.trim() ?? '';
   }
