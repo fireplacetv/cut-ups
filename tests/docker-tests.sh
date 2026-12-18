@@ -2,12 +2,13 @@
 
 # Runs ./tests/run-tests.sh inside a container, so the host needs only Docker:
 # no Node, no node_modules and no Playwright browser download on this machine.
-# Run from anywhere: ./tests/docker-tests.sh
+# Run from anywhere: ./tests/docker-tests.sh [--quiet]  (--quiet is passed to run-tests.sh)
 # Exits with the suites' exit code. The only files left in the checkout are the
 # golden masters that run-tests.sh writes to tests/regression/ (gitignored).
 #
 # Without Docker (for example in a cloud sandbox), run instead:
 #   npm run setup --prefix tests/browser && ./tests/run-tests.sh
+# (set CHROMIUM_PATH first if the browser download is blocked; see tests/browser/launch-options.js)
 
 set -euo pipefail
 
@@ -45,4 +46,4 @@ exec docker run --rm --init \
     --env HOME=/tmp \
     --shm-size=1g \
     --volume "$REPO_ROOT:/cutups/repo" \
-    "$IMAGE" ./tests/run-tests.sh
+    "$IMAGE" ./tests/run-tests.sh "$@"

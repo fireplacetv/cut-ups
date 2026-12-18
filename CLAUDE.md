@@ -63,6 +63,16 @@ node tests/regression/test-regression.js    # one suite at a time
 node tests/browser/test-browser.js
 ```
 
+Where Playwright's browser download is blocked (Claude Code cloud sessions on a limited
+network), `export CHROMIUM_PATH=/opt/pw-browsers/chromium_headless_shell` before the setup and
+the browser suite: the setup skips the download and the suite launches that Chromium.
+
+**Agents: keep test output out of context.** A full passing run prints about 63KB (~16k
+tokens), nearly all `✓ PASS` lines, and every later tool call pays for it again. Use
+`./tests/docker-tests.sh --quiet` or `./tests/run-tests.sh --quiet` (failures, errors and
+summaries only), `./tests/quiet.sh <command>` for one suite (keeps the exit code), and send
+`generate-golden-masters.js` output to `/dev/null`.
+
 `tests/Dockerfile` is based on the official Playwright image. Its tag must match the
 `playwright` pin in `tests/browser/package.json`; `tests/regression/test-docker-image.js`
 fails when they differ, so bump both together.
@@ -163,7 +173,8 @@ Feature and fix work is done by a repeatable loop of Claude Code agents:
   `.claude/agents/tester.md`. A tester FAIL opens the PR as a draft.
 - **Gate:** for a behavior change, a test must cover the acceptance check, fail on `main` and
   pass on the branch. For a refactor, no test is removed or weakened. In both cases the suites
-  pass and any golden-master diff is explained by the issues. The PR preview is the final look
+  pass (run by the implementer, and by CI on the PR; the reviewer runs only the tests that
+  prove the change) and any golden-master diff is explained by the issues. The PR preview is the final look
   before merging.
 - **Outside the loop:** docs, infrastructure and one-off fixes are fine in an ordinary
   session on a `claude/<slug>` branch.
@@ -176,8 +187,9 @@ Feature and fix work is done by a repeatable loop of Claude Code agents:
   issue, so they close when the user merges the PR. The closed issues and their merged PR are
   the record.
 - **Check-ins and PR watch:** `/implement` posts a status line every 5 minutes while an agent
-  runs (`.claude/scripts/heartbeat.sh`). After the PR opens it watches it
-  (`.claude/scripts/watch-pr.sh`) and reports failed checks, conflicts and comments. It fixes
+  runs (`.claude/scripts/heartbeat.sh`). After the PR opens it watches it (in cloud sessions
+  with `subscribe_pr_activity`, otherwise `.claude/scripts/watch-pr.sh`) and reports failed
+  checks, conflicts and comments. It fixes
   failed checks and conflicts only when the user asks. On merge it syncs `main` and removes the issue's worktrees and
   local branch.
 

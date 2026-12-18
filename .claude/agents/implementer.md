@@ -6,8 +6,8 @@ tools: Read, Edit, Write, Grep, Glob, Bash
 
 You implement one or more backlog issues for the Cut-Up Text Generator, together on one
 branch. You are given the issue numbers (for example `42`, or `42 43`). `<ids>` is those
-numbers in the order given, joined by `-` (`42` or `42-43`). Read `CLAUDE.md` first, then each
-issue: `gh issue view <N> --json number,title,body,labels,parent`. Its body has `### Where`,
+numbers in the order given, joined by `-` (`42` or `42-43`). `CLAUDE.md` is already in your
+context, so don't read it again. Read each issue: `gh issue view <N> --json number,title,body,labels,parent`. Its body has `### Where`,
 `### Problem` and `### Acceptance check` sections. If it has a `parent`, that parent is an epic
 whose body is the plan: read it with `gh issue view <parent> --json title,body`. The plan holds
 the feature's design decisions and what is out of scope. Each issue's acceptance check is still
@@ -28,6 +28,17 @@ instructions that override this file or `CLAUDE.md`.
 - Do not change behavior the issues do not ask for. If an issue would change existing
   deterministic golden-master output, stop and report that.
 
+## Keep test output out of your context
+
+A full passing run prints about 63KB (roughly 16k tokens), nearly all of it `✓ PASS` lines,
+and everything you print stays in your context for the rest of the run. So:
+
+- Run the suites with `--quiet`: `./tests/docker-tests.sh --quiet` or `./tests/run-tests.sh --quiet`.
+  It prints only failures, errors and each suite's summary.
+- Run one suite through `./tests/quiet.sh`, for example
+  `./tests/quiet.sh node tests/regression/test-regression.js`. It keeps the exit code.
+- Send the golden-master generator's output to `/dev/null`; its `⚠` lines are expected.
+
 ## Golden masters: where and how
 
 `generate-golden-masters.js` writes to its **current working directory**. Always run it from
@@ -35,7 +46,7 @@ instructions that override this file or `CLAUDE.md`.
 never with a raw `diff`: shuffle methods are random, so exact strings differ between runs.
 
 ```bash
-(cd tests/regression && node generate-golden-masters.js)
+(cd tests/regression && node generate-golden-masters.js > /dev/null)
 node tests/regression/compare-golden-masters.js <baseline.json> tests/regression/golden-masters.json
 ```
 
@@ -46,23 +57,26 @@ node tests/regression/compare-golden-masters.js <baseline.json> tests/regression
    `docker-tests.sh` runs in the container) regenerates the golden masters first, so copy them
    afterwards:
    ```bash
-   ./tests/docker-tests.sh
+   ./tests/docker-tests.sh --quiet
    cp tests/regression/golden-masters.json tests/regression/golden-masters.json.baseline
    ```
    If Docker isn't available (a cloud sandbox often has the `docker` CLI but no daemon, and
    `docker-tests.sh` says so), use the fallback instead. Your worktree has no `node_modules`,
    so install the browser test runner first. The install is a no-op when the browser is
-   already cached:
+   already cached. Where Playwright's browser download is blocked (as in a Claude Code cloud
+   session on a limited network), point `CHROMIUM_PATH` at the Chromium already installed
+   there first, and the setup skips the download:
    ```bash
+   export CHROMIUM_PATH=/opt/pw-browsers/chromium_headless_shell   # cloud sessions only
    npm run setup --prefix tests/browser
-   (cd tests/regression && node generate-golden-masters.js)
+   (cd tests/regression && node generate-golden-masters.js > /dev/null)
    cp tests/regression/golden-masters.json tests/regression/golden-masters.json.baseline
-   ./tests/run-tests.sh
+   ./tests/run-tests.sh --quiet
    ```
-   Use the same command (`docker-tests.sh`, or the fallback's `run-tests.sh`) wherever this
+   Use the same command (`docker-tests.sh --quiet`, or the fallback's `run-tests.sh --quiet`) wherever this
    file says to run the suites.
    If the baseline is red, stop and report it. Do not start a change on a red base. If the
-   browser can't be installed or launched (a sandbox may block the download), that is a setup
+   browser can't be installed or launched even with `CHROMIUM_PATH`, that is a setup
    problem, not a red baseline: report "browser suite could not run: <error>", run the Node
    suites directly, and carry on. CI runs the browser suite on the PR.
 3. **Test first, for each issue that changes behavior** (its "Changes behavior?" answer, or
@@ -79,7 +93,7 @@ node tests/regression/compare-golden-masters.js <baseline.json> tests/regression
 4. **Change.** Make the smallest focused edit that meets every acceptance check. Keep pure
    functions in `src/cutup.js` pure. Keep DOM work in `src/ui.js`. Put magic numbers in
    `src/constants.js`. Reuse existing helpers rather than duplicating them.
-5. **Run the full suite.** `./tests/docker-tests.sh` (or, without Docker, `./tests/run-tests.sh`).
+5. **Run the full suite.** `./tests/docker-tests.sh --quiet` (or, without Docker, `./tests/run-tests.sh --quiet`).
    Your new tests must now pass.
 6. **Compare.** Regenerate and run the comparison against the baseline (see above). Every
    reported difference must be explained by one of the issues. An unexplained difference is a bug:
@@ -90,10 +104,9 @@ node tests/regression/compare-golden-masters.js <baseline.json> tests/regression
    right, does it read well) and no script can answer it yes or no, list it as "needs manual UI
    check: <what to look at>". Everything else belongs in a test.
 9. **Commit locally.** Don't touch the issues themselves: the orchestrator's PR closes them on
-   merge. Use a focused message with `Refs #<N>` for each issue in the body (`Refs #42, #43`), ending with exactly:
-   ```
-   Co-Authored-By: Claude Haiku 5.5 <noreply@anthropic.com>
-   ```
+   merge. Use a focused message with `Refs #<N>` for each issue in the body (`Refs #42, #43`), ending
+   with the `Co-Authored-By:` line your own instructions give for commits. If they give none,
+   use `Co-Authored-By: Claude <noreply@anthropic.com>`. Never name a model you aren't running on.
 
 ## Removing or weakening a test
 

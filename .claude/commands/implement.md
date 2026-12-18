@@ -46,7 +46,8 @@ all of them.
    and does not push. Start its heartbeat (see **Check-ins**). Its worktree is
    `.claude/worktrees/agent-<agentId>`.
 3. **Review.** When the implementer reports back, stop its heartbeat and launch the `reviewer`
-   subagent with the branch name and issue numbers. The reviewer works in a detached worktree,
+   subagent with the branch name, the issue numbers and the implementer's report (its suite
+   results stand in for a second full run). The reviewer works in a detached worktree,
    `.claude/worktrees/review-<slug>`, and does not modify the branch. Start its heartbeat.
 4. **Judgment-call test (only if labeled).** Only if one of the issues has the
    `needs-ui-check` label, launch the `tester` subagent with the branch, the labeled issue
@@ -106,20 +107,31 @@ The user should never have to ask for a status update. While a subagent runs:
 
 ## Watching the PR
 
-After the PR opens, watch it with the Monitor tool, `timeout_ms: 1800000`:
+After the PR opens, watch it in one of two ways:
 
-```bash
-.claude/scripts/watch-pr.sh <pr-number> 60
-```
+- **In a Claude Code cloud session** (you have the `subscribe_pr_activity` tool): call it for
+  the PR and end your turn. Checks, reviews, comments, conflicts and the merge or close arrive
+  as turns of their own, with no polling and nothing to re-arm. Don't also run `watch-pr.sh`.
+  Where the subscription's own rules differ from this file (for example, fixing a failed
+  check or a conflict without being asked), this file wins. When the PR is merged or closed,
+  call `unsubscribe_pr_activity`.
+- **Otherwise** (the local CLI), watch it with the Monitor tool, `timeout_ms: 1800000`:
+  ```bash
+  .claude/scripts/watch-pr.sh <pr-number> 60
+  ```
+  It prints one line for each change and exits when the PR is merged or closed. It remembers
+  lines it already printed, so when the monitor expires, re-arm it with the same command and
+  nothing repeats.
 
-It prints one line for each change and exits when the PR is merged or closed. It remembers
-lines it already printed, so when the monitor expires, re-arm it with the same command and
-nothing repeats. The watch lasts only as long as this session; if the session must end, tell
-the user the PR is no longer being watched.
+Either way, the watch lasts only as long as this session; if the session must end, tell the
+user the PR is no longer being watched.
 
-Handle each line:
+Handle each event (the lines below are `watch-pr.sh`'s; a subscription event of the same kind
+is handled the same way):
 
-- `state: OPEN`, `checks: all passed`: post one line. No notification.
+- `state: OPEN`, `checks passed`: post one line. No notification. CI is the only place the
+  full suites run on the branch after the implementer (the reviewer runs only the tests that
+  prove the change), so a passing check is part of the gate.
 - `check failed: <name>`: get the failing log with `gh pr checks <n>` and
   `gh run view <run-id> --log-failed`. Report the failing test and the output, send a
   `PushNotification`, and ask whether to fix it.
@@ -169,5 +181,5 @@ and keep watching. On `FAIL`, don't push; report the failure. Use the same check
   issues when the user merges it. Never close, edit, label or comment on issues yourself;
   changing the backlog is `/backlog`'s job.
 - Remove any review worktree the reviewer left behind.
-- Never run more than one heartbeat at a time, and never leave a heartbeat or PR watch
-  running after the run ends.
+- Never run more than one heartbeat at a time, and never leave a heartbeat, PR watch or PR
+  subscription running after the run ends.
