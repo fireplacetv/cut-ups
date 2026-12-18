@@ -195,60 +195,69 @@ function prepareQuadrantLines(text, lineWidth) {
  * held-out line keeps prepareQuadrantLines()'s trailing space, and it is
  * its own row, so it cannot glue onto a neighbor.
  *
+ * For planCutUp() it also reports the cut as chunks: each grid line's left
+ * and right fragment in order, then the held-out line, with the order they
+ * appear in the result and the quadrant each came from.
+ *
  * @param {string[]} lines - Text split into lines (see prepareQuadrantLines()).
  * @param {number} lineWidth - Character width used to find the column midpoint.
- * @returns {string[]} Reassembled lines with quadrants shuffled.
+ * @returns {{rows: string[], chunks: string[], order: number[], groups: (string|null)[]}}
+ *   rows: the reassembled lines with quadrants shuffled. chunks: the
+ *   fragments in `lines` order; order: their indices in `rows` order;
+ *   groups: each chunk's quadrant, or null for the held-out line.
  */
 function quadrantCut2D(lines, lineWidth) {
-  if (lines.length < 2) return lines;
+  if (lines.length < 2) return { rows: lines, chunks: lines, order: lines.map((_, i) => i), groups: lines.map(() => null) };
 
   const heldOut = lines.length % 2 === 1 ? lines[lines.length - 1] : null;
   const gridLines = heldOut === null ? lines : lines.slice(0, -1);
 
   const midRow = Math.floor(gridLines.length / 2);
-  const topLines = gridLines.slice(0, midRow);
-  const bottomLines = gridLines.slice(midRow);
-
-  const topLeft = [];
-  const topRight = [];
-  const bottomLeft = [];
-  const bottomRight = [];
-
   const midCol = Math.floor(lineWidth / 2);
 
-  for (const line of topLines) {
-    topLeft.push(line.slice(0, midCol));
-    topRight.push(line.slice(midCol));
-  }
+  // Chunk 2r is grid line r's left fragment and 2r + 1 its right fragment;
+  // each quadrant is a list of chunk indices.
+  const chunks = [];
+  const groups = [];
+  const quadrants = [[], [], [], []];
+  gridLines.forEach((line, r) => {
+    const half = r < midRow ? 'top' : 'bottom';
+    const q = r < midRow ? 0 : 2;
+    quadrants[q].push(chunks.length);
+    chunks.push(line.slice(0, midCol));
+    groups.push(`${half}-left`);
+    quadrants[q + 1].push(chunks.length);
+    chunks.push(line.slice(midCol));
+    groups.push(`${half}-right`);
+  });
 
-  for (const line of bottomLines) {
-    bottomLeft.push(line.slice(0, midCol));
-    bottomRight.push(line.slice(midCol));
-  }
-
-  const quadrants = [topLeft, topRight, bottomLeft, bottomRight];
   const shuffled = shuffle(quadrants);
 
-  const result = [];
+  const rows = [];
+  const order = [];
   const maxLines = Math.max(...shuffled.map(q => q.length));
+  const cell = (q, i) => {
+    if (i >= q.length) return ''.padEnd(midCol);
+    order.push(q[i]);
+    return chunks[q[i]].padEnd(midCol);
+  };
 
   for (let i = 0; i < maxLines; i++) {
-    let row = '';
-    row += (shuffled[0][i] || '').padEnd(midCol);
-    row += (shuffled[1][i] || '').padEnd(midCol);
-    result.push(row);
+    rows.push(cell(shuffled[0], i) + cell(shuffled[1], i));
   }
 
   for (let i = 0; i < maxLines; i++) {
-    let row = '';
-    row += (shuffled[2][i] || '').padEnd(midCol);
-    row += (shuffled[3][i] || '').padEnd(midCol);
-    result.push(row);
+    rows.push(cell(shuffled[2], i) + cell(shuffled[3], i));
   }
 
-  if (heldOut !== null) result.push(heldOut);
+  if (heldOut !== null) {
+    order.push(chunks.length);
+    chunks.push(heldOut);
+    groups.push(null);
+    rows.push(heldOut);
+  }
 
-  return result;
+  return { rows, chunks, order, groups };
 }
 
 /**
@@ -309,7 +318,7 @@ function reassemble(chunks, unit) {
 /**
  * Applies a cut-up method to text: tokenizes into the method's unit,
  * transforms the chunks (shuffle, fold-in, or 2D quadrant split), then
- * reassembles into a string.
+ * reassembles into a string. The same as planCutUp(...).after.
  * @param {string} text - Source text.
  * @param {'quadrant'|'fold-in'|'line-shuffle'|'sentence-shuffle'|'word-scramble'} method
  * @param {{lineWidth?: number}} [options] - lineWidth (an integer >= 4) is
@@ -326,14 +335,42 @@ function reassemble(chunks, unit) {
  *   is not a recognized cut-up method or lineWidth is not an integer >= 4.
  */
 function cutUp(text, method, options = {}) {
+  return planCutUp(text, method, options).after;
+}
+
+/**
+ * Applies a cut-up method like cutUp(), and describes the cut as pieces of
+ * text moving from the layout it cut to the result, so the cut can be shown
+ * as it happens (#82). cutUp() is built on it, so the two can't differ.
+ *
+ * Each technique only reports its chunks in `before` order, the order they
+ * take in the result and the group each moves with; locatePieces() finds
+ * every piece's position in both texts.
+ * @param {string} text - Source text.
+ * @param {string} method - As for cutUp().
+ * @param {{lineWidth?: number}} [options] - As for cutUp().
+ * @returns {{input: string, before: string, after: string,
+ *   pieces: {from: number[], to: number[], group: string|null}[]}}
+ *   input: the text passed in. before: the layout the cut works on (the text
+ *   with its long lines wrapped for the line methods, Quadrant's composed
+ *   lines, or the text itself). after: the result, as cutUp() returns it.
+ *   pieces: [start, end) character positions of each piece in `before` and
+ *   in `after`, in `before` order, with the group of pieces that move
+ *   together (Fold-In's halves, Quadrant's quadrants) or null. Whitespace-only
+ *   chunks are not pieces. With nothing to cut, before and after are the
+ *   input and there are no pieces.
+ * @throws {Error} As for cutUp().
+ */
+function planCutUp(text, method, options = {}) {
   const { lineWidth = DEFAULT_LINE_WIDTH } = options;
 
   if (typeof text !== 'string') {
     throw new Error(`cutUp(): text must be a string, got ${describeArgument(text)}`);
   }
 
+  const noCut = { input: text, before: text, after: text, pieces: [] };
   if (!text.trim()) {
-    return text;
+    return noCut;
   }
 
   const unit = METHOD_TO_UNIT[method];
@@ -347,42 +384,121 @@ function cutUp(text, method, options = {}) {
     );
   }
 
-  let chunks;
+  let before;
+  let after;
+  let cut;
 
   // Quadrant uses lines as its unit, and needs them pre-processed so its
   // column midpoint always falls on a word boundary (see prepareQuadrantLines()).
   if (method === 'quadrant') {
-    chunks = prepareQuadrantLines(text, lineWidth);
-    if (chunks.length < 2) {
-      return text;
+    const lines = prepareQuadrantLines(text, lineWidth);
+    if (lines.length < 2) {
+      return noCut;
     }
-    chunks = quadrantCut2D(chunks, lineWidth);
+    cut = quadrantCut2D(lines, lineWidth);
+    before = lines.join('\n');
+    after = reassemble(cut.rows, unit);
   } else {
-    const source = unit === 'line' ? wrapLongLines(text, lineWidth) : text;
-    chunks = tokenize(source, unit);
+    before = unit === 'line' ? wrapLongLines(text, lineWidth) : text;
+    const chunks = tokenize(before, unit);
     if (chunks.length < 2) {
-      return text;
+      return noCut;
     }
 
-    let result;
+    // The techniques reorder chunk indices; that draws the same random
+    // numbers as reordering the chunks, so the result is the same.
+    const indices = chunks.map((_, i) => i);
+    let order;
+    let groups = null;
     switch (method) {
-      case 'fold-in':
-        result = foldIn(chunks);
+      case 'fold-in': {
+        order = foldIn(indices);
+        const mid = Math.floor(chunks.length / 2);
+        groups = indices.map(i => (i < mid ? 'first' : 'second'));
         break;
+      }
       case 'line-shuffle':
       case 'sentence-shuffle':
       case 'word-scramble':
-        result = shuffle(chunks);
+        order = shuffle(indices);
         break;
       default:
-        result = chunks;
+        order = indices;
     }
-    chunks = result;
+    cut = { chunks, order, groups };
+
+    const joined = reassemble(order.map(i => chunks[i]), unit);
+    // Sentences and words rejoin on one line, so wrap them like the line methods' input.
+    after = unit === 'sentence' || unit === 'word' ? wrapLongLines(joined, lineWidth) : joined;
   }
 
-  const joined = reassemble(chunks, unit);
-  // Sentences and words rejoin on one line, so wrap them like the line methods' input.
-  return unit === 'sentence' || unit === 'word' ? wrapLongLines(joined, lineWidth) : joined;
+  return { input: text, before, after, pieces: locatePieces(before, after, cut) };
+}
+
+/**
+ * Finds where `chunk` next appears in `text` at or after `from`, ignoring
+ * whitespace: its non-whitespace characters, in order, with any whitespace
+ * between them. Chunks are searched in the order they appear in the text,
+ * so a repeated line or word is matched to its own occurrence.
+ * @returns {number[]} [start, end): the first and one past the last
+ *   non-whitespace character matched.
+ * @throws {Error} If it isn't found, which would be a bug in a technique.
+ */
+function findIgnoringWhitespace(text, chunk, from) {
+  const wanted = chunk.replace(/\s+/g, '');
+  for (let start = from; start < text.length; start++) {
+    if (/\s/.test(text[start])) continue;
+    let i = start;
+    let k = 0;
+    let end = start;
+    while (k < wanted.length && i < text.length) {
+      if (/\s/.test(text[i])) {
+        i++;
+      } else if (text[i] === wanted[k]) {
+        k++;
+        i++;
+        end = i;
+      } else {
+        break;
+      }
+    }
+    if (k === wanted.length) return [start, end];
+  }
+  throw new Error(`planCutUp(): ${JSON.stringify(chunk)} not found after position ${from}`);
+}
+
+/**
+ * The positions of every piece of a cut, shared by all the techniques.
+ * Searches forward through `before` in chunk order and through `after` in
+ * the new order, so no technique computes positions itself. Chunks that are
+ * only whitespace (Quadrant's blank halves, blank lines) are not pieces.
+ * @param {string} before
+ * @param {string} after
+ * @param {{chunks: string[], order: number[], groups: (string|null)[]|null}} cut
+ *   The chunks in `before` order, their indices in `after` order, and each
+ *   chunk's group (or null for none).
+ * @returns {{from: number[], to: number[], group: string|null}[]} In `before` order.
+ */
+function locatePieces(before, after, { chunks, order, groups }) {
+  const isPiece = i => /\S/.test(chunks[i]);
+  const to = new Map();
+  let cursor = 0;
+  for (const i of order) {
+    if (!isPiece(i)) continue;
+    const range = findIgnoringWhitespace(after, chunks[i], cursor);
+    to.set(i, range);
+    cursor = range[1];
+  }
+
+  const pieces = [];
+  cursor = 0;
+  chunks.forEach((chunk, i) => {
+    if (!isPiece(i)) return;
+    const from = findIgnoringWhitespace(before, chunk, cursor);
+    cursor = from[1];
+    pieces.push({ from, to: to.get(i), group: groups ? groups[i] : null });
+  });
+  return pieces;
 }
 
 /**
@@ -452,4 +568,4 @@ function wrapLongLines(text, width) {
     .join('\n');
 }
 
-export { cutUp, tokenize, smartWrap, wrapLongLines, reassemble };
+export { cutUp, planCutUp, tokenize, smartWrap, wrapLongLines, reassemble, prepareQuadrantLines };

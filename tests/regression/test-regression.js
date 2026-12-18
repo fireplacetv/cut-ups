@@ -1,8 +1,13 @@
 import * as cutupModule from '../../src/cutup.js';
 import { buildExportFilename, buildExportPayload } from '../../src/export.js';
 import { createHistory, record, undo, redo } from '../../src/history.js';
-import { HISTORY_LIMIT, METHODS, DEFAULT_INPUT_TEXT } from '../../src/constants.js';
+import { HISTORY_LIMIT, METHODS, METHOD_TO_UNIT, DEFAULT_INPUT_TEXT } from '../../src/constants.js';
 import { readFileSync } from 'node:fs';
+import * as constants from '../../src/constants.js';
+
+// Loaded here rather than imported at the top, so a missing module fails only
+// its own tests. Importing it in Node, where there is no DOM, must not throw.
+const cutAnimationModule = await import('../../src/cutAnimation.js').catch(error => ({ loadError: error }));
 
 // Read through the module namespace so a missing export fails only the tests
 // that use it, not the whole file at import time.
@@ -1170,6 +1175,314 @@ function runSentenceDetectionTests() {
   return runCheckCases('SENTENCE DETECTION TESTS', sentenceDetectionTestCases);
 }
 
+// The cut plan (#95): planCutUp() describes each cut as pieces of text moving
+// from `before` to `after`, so the animation (#82) can show what happened.
+// The generic checks loop over METHODS, so a new technique is covered by them
+// with no new test.
+
+// The inputs generate-golden-masters.js uses (it runs on import, so they are
+// copied here), plus the cases where finding a piece's position is easiest to
+// get wrong.
+const GOLDEN_MASTER_INPUTS = [
+  'The quick brown fox jumps over the lazy dog',
+  'Hello world. This is a test. It should work.',
+  'one\ntwo\nthree\nfour\nfive',
+  'apple banana cherry',
+  'First sentence. Second sentence. Third sentence.',
+  'a\nb\nc\nd',
+  '',
+];
+const PLAN_INPUTS = [
+  ...GOLDEN_MASTER_INPUTS.map(text => ({ name: JSON.stringify(text.slice(0, 30)), text })),
+  { name: 'duplicate lines', text: 'same line\nother line\nsame line\nsame line\nother line\nlast line' },
+  { name: 'repeated words', text: 'the the the cat the the. The cat the the! the cat cat the?' },
+  { name: 'blank and space-only lines', text: 'first\n\nsecond\n   \nthird\nfourth' },
+  { name: 'an odd line count for Quadrant', text: Array.from({ length: 7 }, (_, i) => `line ${i} has a few words in it`).join('\n'), lineWidth: 20 },
+  { name: 'a word longer than half the width at width 15', text: 'alpha extraordinary beta gamma delta epsilon zeta eta theta iota kappa lambda', lineWidth: 15 },
+  { name: 'the default text', text: DEFAULT_INPUT_TEXT },
+  { name: 'the default text at width 15', text: DEFAULT_INPUT_TEXT, lineWidth: 15 },
+];
+const QUADRANT_GROUPS = ['top-left', 'top-right', 'bottom-left', 'bottom-right'];
+const PLAN_SEEDS = [1, 2, 3, 42, 1234];
+// Quadrant's column cut, as cutup.js computes it.
+const midColumn = lineWidth => Math.floor(lineWidth / 2);
+
+// A small deterministic stand-in for Math.random (a linear congruential
+// generator), so two calls can be given the same random sequence.
+function withSeededRandom(seed, fn) {
+  const realRandom = Math.random;
+  let state = seed >>> 0;
+  Math.random = () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 2 ** 32;
+  };
+  try {
+    return fn();
+  } finally {
+    Math.random = realRandom;
+  }
+}
+
+const withoutSpace = text => text.replace(/\s+/g, '');
+const sliceOf = (text, [start, end]) => text.slice(start, end);
+// The line (0-based) and column a character position falls on.
+function lineAndColumn(text, position) {
+  const lines = text.slice(0, position).split('\n');
+  return { line: lines.length - 1, column: lines[lines.length - 1].length };
+}
+
+function checkNoOverlap(ranges, what) {
+  const sorted = [...ranges].sort((a, b) => a[0] - b[0]);
+  for (let i = 1; i < sorted.length; i++) {
+    if (sorted[i][0] < sorted[i - 1][1]) {
+      throw new Error(`${what} ranges overlap: [${sorted[i - 1]}] and [${sorted[i]}]`);
+    }
+  }
+}
+
+// Every non-whitespace character of text lies in one of the ranges.
+function checkCovered(text, ranges, what) {
+  const covered = new Array(text.length).fill(false);
+  for (const [start, end] of ranges) {
+    for (let i = start; i < end; i++) covered[i] = true;
+  }
+  for (let i = 0; i < text.length; i++) {
+    if (!/\s/.test(text[i]) && !covered[i]) {
+      throw new Error(`character ${i} (${JSON.stringify(text[i])}) of ${what} is in no piece: ...${JSON.stringify(text.slice(Math.max(0, i - 10), i + 10))}...`);
+    }
+  }
+}
+
+function expectedBefore(text, method, lineWidth) {
+  switch (method) {
+    case 'fold-in':
+    case 'line-shuffle':
+      return wrapLongLines(text, lineWidth);
+    case 'quadrant':
+      return cutupModule.prepareQuadrantLines(text, lineWidth).join('\n');
+    default:
+      return text;
+  }
+}
+
+// The groups a piece should have, from where its `from` range starts in `before`.
+function checkGroups(plan, method, lineWidth) {
+  const lines = plan.before.split('\n');
+  for (const piece of plan.pieces) {
+    const { line, column } = lineAndColumn(plan.before, piece.from[0]);
+    let expected = null;
+    if (method === 'fold-in') {
+      expected = line < Math.floor(lines.length / 2) ? 'first' : 'second';
+    } else if (method === 'quadrant') {
+      const gridLines = lines.length % 2 === 1 ? lines.length - 1 : lines.length;
+      if (line < gridLines) {
+        expected = `${line < gridLines / 2 ? 'top' : 'bottom'}-${column < midColumn(lineWidth) ? 'left' : 'right'}`;
+      }
+    }
+    if (piece.group !== expected) {
+      throw new Error(`the piece at line ${line}, column ${column} of before has group ${JSON.stringify(piece.group)}, expected ${JSON.stringify(expected)}`);
+    }
+  }
+}
+
+function checkPlan(text, method, lineWidth) {
+  const original = String(text);
+  const plan = cutupModule.planCutUp(text, method, { lineWidth });
+  if (text !== original) throw new Error('planCutUp() changed its input');
+  if (plan.input !== text) throw new Error(`input is ${JSON.stringify(plan.input)}, not the text passed in`);
+  if (plan.pieces.length === 0) {
+    if (plan.before !== text || plan.after !== text) {
+      throw new Error(`no pieces, but before/after are not the input: ${JSON.stringify(plan.before)} / ${JSON.stringify(plan.after)}`);
+    }
+    if (text.trim() && withoutSpace(text)) {
+      // Only text with fewer than 2 units to cut may have no pieces.
+      const unit = METHOD_TO_UNIT[method];
+      const count = unit === 'quadrant'
+        ? cutupModule.prepareQuadrantLines(text, lineWidth).length
+        : tokenize(unit === 'line' ? wrapLongLines(text, lineWidth) : text, unit).length;
+      if (count >= 2) throw new Error(`${count} units to cut, but no pieces`);
+    }
+    return plan;
+  }
+  const before = expectedBefore(text, method, lineWidth);
+  if (plan.before !== before) {
+    throw new Error(`before is ${JSON.stringify(plan.before)}, expected ${JSON.stringify(before)}`);
+  }
+  for (const piece of plan.pieces) {
+    const from = sliceOf(plan.before, piece.from);
+    const to = sliceOf(plan.after, piece.to);
+    if (!withoutSpace(from)) throw new Error(`piece [${piece.from}] -> [${piece.to}] is empty or whitespace: ${JSON.stringify(from)}`);
+    if (withoutSpace(from) !== withoutSpace(to)) {
+      throw new Error(`piece [${piece.from}] -> [${piece.to}] reads ${JSON.stringify(from)} in before but ${JSON.stringify(to)} in after`);
+    }
+  }
+  checkNoOverlap(plan.pieces.map(p => p.from), 'from');
+  checkNoOverlap(plan.pieces.map(p => p.to), 'to');
+  checkCovered(plan.before, plan.pieces.map(p => p.from), 'before');
+  checkCovered(plan.after, plan.pieces.map(p => p.to), 'after');
+  checkGroups(plan, method, lineWidth);
+  return plan;
+}
+
+const planTestCases = [
+  {
+    name: 'planCutUp() is exported',
+    check: () => {
+      if (typeof cutupModule.planCutUp !== 'function') throw new Error('src/cutup.js does not export planCutUp()');
+    },
+  },
+  ...METHODS.flatMap(method => PLAN_INPUTS.map(({ name, text, lineWidth = 80 }) => ({
+    name: `${method} on ${name} at width ${lineWidth}: with the same random sequence, cutUp() equals planCutUp().after`,
+    check: () => {
+      for (const seed of PLAN_SEEDS) {
+        const cut = withSeededRandom(seed, () => cutUp(text, method, { lineWidth }));
+        const plan = withSeededRandom(seed, () => cutupModule.planCutUp(text, method, { lineWidth }));
+        if (cut !== plan.after) {
+          throw new Error(`seed ${seed}: cutUp() gave ${JSON.stringify(cut)}, planCutUp().after ${JSON.stringify(plan.after)}`);
+        }
+      }
+    },
+  }))),
+  ...METHODS.flatMap(method => PLAN_INPUTS.map(({ name, text, lineWidth = 80 }) => ({
+    name: `${method} on ${name} at width ${lineWidth}: before is the layout cut, and the pieces cover both texts exactly once, in their groups`,
+    check: () => {
+      for (const seed of PLAN_SEEDS) {
+        withSeededRandom(seed, () => checkPlan(text, method, lineWidth));
+      }
+    },
+  }))),
+  {
+    name: 'Fold-In on a 5-line input: the lines of after come from lines 0, 2, 1, 3, 4 of before',
+    check: () => {
+      const text = 'line zero\nline one\nline two\nline three\nline four';
+      const plan = checkPlan(text, 'fold-in', 80);
+      const sources = [...plan.pieces]
+        .sort((a, b) => a.to[0] - b.to[0])
+        .map(piece => lineAndColumn(plan.before, piece.from[0]).line);
+      if (sources.join() !== '0,2,1,3,4') throw new Error(`the lines of after come from lines ${sources.join(', ')}`);
+      const groups = plan.pieces.map(p => p.group).join();
+      if (groups !== 'first,first,second,second,second') throw new Error(`groups are ${groups}`);
+    },
+  },
+  {
+    name: 'Quadrant with an odd line count: four groups of row fragments, and the held-out last line has group null',
+    check: () => {
+      const { text, lineWidth } = PLAN_INPUTS.find(input => input.name === 'an odd line count for Quadrant');
+      for (const seed of PLAN_SEEDS) {
+        const plan = withSeededRandom(seed, () => checkPlan(text, 'quadrant', lineWidth));
+        const lines = plan.before.split('\n');
+        if (lines.length % 2 !== 1) throw new Error(`before has ${lines.length} lines, expected an odd count`);
+        const groups = new Set(plan.pieces.map(p => p.group));
+        if (QUADRANT_GROUPS.some(g => !groups.has(g)) || !groups.has(null) || groups.size !== 5) {
+          throw new Error(`groups are ${[...groups].join(', ')}`);
+        }
+        const held = plan.pieces.filter(p => p.group === null);
+        if (held.length !== 1 || lineAndColumn(plan.before, held[0].from[0]).line !== lines.length - 1) {
+          throw new Error('the ungrouped piece is not the last line of before');
+        }
+      }
+    },
+  },
+];
+
+// Inputs with nothing to cut: no pieces, and before, after and input are equal.
+const PLAN_NO_OP_CASES = [
+  ...METHODS.flatMap(method => ['', '   ', ' \n \n'].map(text => ({ method, text, why: `blank text ${JSON.stringify(text)}` }))),
+  { method: 'fold-in', text: 'just one line', why: 'one line' },
+  { method: 'line-shuffle', text: 'just one line', why: 'one line' },
+  { method: 'sentence-shuffle', text: 'Only one sentence here.', why: 'one sentence' },
+  { method: 'sentence-shuffle', text: 'No terminator at all', why: 'one sentence without a terminator' },
+  { method: 'word-scramble', text: 'hello', why: 'one word' },
+  { method: 'word-scramble', text: '  hello\n', why: 'one word with whitespace around it' },
+  { method: 'quadrant', text: 'tiny text', why: 'text that composes to one line' },
+];
+const planNoOpTestCases = PLAN_NO_OP_CASES.map(({ method, text, why }) => ({
+  name: `${method} on ${why}: no pieces, and before, after and input are the text`,
+  check: () => {
+    const plan = cutupModule.planCutUp(text, method, { lineWidth: 80 });
+    if (plan.pieces.length !== 0) throw new Error(`${plan.pieces.length} pieces`);
+    for (const key of ['input', 'before', 'after']) {
+      if (plan[key] !== text) throw new Error(`${key} is ${JSON.stringify(plan[key])}, not ${JSON.stringify(text)}`);
+    }
+  },
+}));
+
+// The cut animation (#82): one staged animation for every technique, slowed
+// down at the owner's request on PR #97. A cut with lines draws them first,
+// highlights the pieces and clears the lines before the pieces move; a cut
+// without lines plays no line stages. Each stage's length is its own
+// constant, and each total follows from its list.
+const LINE_STAGES = ['draw-lines', 'lines-drawn', 'clear-lines', 'lines-cleared'];
+const CUT_STAGE_LISTS = [
+  {
+    list: 'CUT_STAGES_WITH_LINES',
+    total: 'CUT_STAGES_WITH_LINES_MS',
+    stages: [
+      ['draw-lines', 'CUT_LINE_DRAW_MS'], ['lines-drawn', 'CUT_LINE_PAUSE_MS'],
+      ['highlight', 'CUT_HIGHLIGHT_MS'], ['highlighted', 'CUT_HIGHLIGHT_PAUSE_MS'],
+      ['clear-lines', 'CUT_LINE_CLEAR_MS'], ['lines-cleared', 'CUT_LINE_PAUSE_MS'],
+      ['move', 'CUT_MOVE_MS'], ['moved', 'CUT_MOVE_PAUSE_MS'], ['clear', 'CUT_CLEAR_MS'],
+    ],
+  },
+  {
+    list: 'CUT_STAGES_WITHOUT_LINES',
+    total: 'CUT_STAGES_WITHOUT_LINES_MS',
+    stages: [
+      ['highlight', 'CUT_HIGHLIGHT_MS'], ['highlighted', 'CUT_HIGHLIGHT_PAUSE_MS'],
+      ['move', 'CUT_MOVE_MS'], ['moved', 'CUT_MOVE_PAUSE_MS'], ['clear', 'CUT_CLEAR_MS'],
+    ],
+  },
+];
+const cutAnimationTestCases = [
+  {
+    name: 'src/cutAnimation.js imports in Node, with no DOM, and exports playCutAnimation()',
+    check: () => {
+      if (cutAnimationModule.loadError) throw new Error(`import failed: ${cutAnimationModule.loadError.message}`);
+      if (typeof cutAnimationModule.playCutAnimation !== 'function') throw new Error('no playCutAnimation() export');
+    },
+  },
+  ...CUT_STAGE_LISTS.map(({ list, total, stages }) => ({
+    name: `${list} plays its stages in order, each of positive length from its own constant, and ${total} is their sum`,
+    check: () => {
+      const expected = stages.map(([name, key]) => {
+        const ms = constants[key];
+        if (!Number.isFinite(ms) || ms <= 0) throw new Error(`${key} is ${ms}`);
+        return `${name} ${ms}`;
+      });
+      const actual = (constants[list] ?? []).map(stage => `${stage.name} ${stage.ms}`);
+      if (actual.join() !== expected.join()) throw new Error(`${list} is [${actual.join(', ')}], expected [${expected.join(', ')}]`);
+      const sum = constants[list].reduce((acc, stage) => acc + stage.ms, 0);
+      if (constants[total] !== sum) throw new Error(`${total} is ${constants[total]}, the stages add up to ${sum}`);
+    },
+  })),
+  {
+    name: 'a cut without lines plays no line stages, and CUT_ANIMATION_MS is the longer of the two sequences',
+    check: () => {
+      const lineStages = (constants.CUT_STAGES_WITHOUT_LINES ?? []).filter(stage => LINE_STAGES.includes(stage.name));
+      if (lineStages.length > 0) throw new Error(`the stages without lines include ${lineStages.map(stage => stage.name).join(', ')}`);
+      const longest = Math.max(constants.CUT_STAGES_WITH_LINES_MS, constants.CUT_STAGES_WITHOUT_LINES_MS);
+      if (constants.CUT_ANIMATION_MS !== longest) throw new Error(`CUT_ANIMATION_MS is ${constants.CUT_ANIMATION_MS}, the longer sequence ${longest}`);
+      if ('CUT_ANIMATION_STAGES' in constants) throw new Error('constants.js still exports CUT_ANIMATION_STAGES, the single stage list');
+    },
+  },
+  {
+    name: 'every technique plays the same animation: no per-technique style, typewriter or fallback is left',
+    check: () => {
+      const left = ['CUT_ANIMATION_STYLE', 'DEFAULT_CUT_ANIMATION_STYLE', 'TYPEWRITER_MS', 'MAX_MOVING_PIECES'].filter(key => key in constants);
+      if (left.length > 0) throw new Error(`still exported from constants.js: ${left.join(', ')}`);
+      if ('chooseAnimationStyle' in cutAnimationModule) throw new Error('cutAnimation.js still exports chooseAnimationStyle()');
+    },
+  },
+];
+
+function runCutAnimationTests() {
+  return runCheckCases('CUT ANIMATION TESTS', cutAnimationTestCases);
+}
+
+function runPlanTests() {
+  return runCheckCases('CUT PLAN TESTS', [...planTestCases, ...planNoOpTestCases]);
+}
+
 export {
   runRegressionTests,
   runSmartWrapTests,
@@ -1181,6 +1494,8 @@ export {
   runInputValidationTests,
   runSentenceDetectionTests,
   runLongLineWrapTests,
+  runPlanTests,
+  runCutAnimationTests,
 };
 
 // Only auto-run when this file is executed directly (e.g. `node
@@ -1196,10 +1511,12 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const inputValidationSuccess = runInputValidationTests();
   const sentenceDetectionSuccess = runSentenceDetectionTests();
   const longLineWrapSuccess = runLongLineWrapTests();
+  const planSuccess = runPlanTests();
+  const cutAnimationSuccess = runCutAnimationTests();
   process.exit(
     regressionSuccess && smartWrapSuccess && reassembleSuccess && quadrantWordIntegritySuccess &&
       exportSuccess && historySuccess && styleSuccess && inputValidationSuccess && sentenceDetectionSuccess &&
-      longLineWrapSuccess
+      longLineWrapSuccess && planSuccess && cutAnimationSuccess
       ? 0
       : 1
   );

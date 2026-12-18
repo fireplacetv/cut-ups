@@ -1,9 +1,10 @@
-import { cutUp, smartWrap, wrapLongLines } from './cutup.js';
+import { planCutUp, smartWrap, wrapLongLines } from './cutup.js';
 import { DEFAULT_LINE_WIDTH, WIDTH_SLIDER_MIN, WIDTH_SLIDER_MAX, WIDTH_SLIDER_STEP, WIDTH_BUTTON_STEP, DEFAULT_INPUT_TEXT, COPY_STATUS_CLEAR_MS, WIKIPEDIA_STATUS_CLEAR_MS, TOOLTIP_HOVER_DELAY_MS, TOOLTIP_LONG_PRESS_MS, TOOLTIP_GAP_PX, TOOLTIP_EDGE_PX } from './constants.js';
 import { getSelectedMethod, setSelectedMethod, getSelectedWidth, setSelectedWidth } from './state.js';
 import { fetchRandomWikipediaText, appendSourceText } from './wikipedia.js';
 import { buildExportPayload } from './export.js';
 import { createHistory, record, undo, redo } from './history.js';
+import { playCutAnimation } from './cutAnimation.js';
 
 /**
  * Wires up all DOM event listeners for the cut-up UI: method buttons,
@@ -50,6 +51,16 @@ export function initializeUI() {
   // text the next control records.
   let history = createHistory();
 
+  // The cut now playing over the text, if any (#82). It only draws, so it
+  // can be ended at any moment without touching the text.
+  let cutAnimation = null;
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+  function skipCutAnimation() {
+    cutAnimation?.skip();
+    cutAnimation = null;
+  }
+
   function updateHistoryButtons() {
     undoButton.disabled = history.undo.length === 0;
     redoButton.disabled = history.redo.length === 0;
@@ -58,6 +69,7 @@ export function initializeUI() {
   // Every control that rewrites the textarea goes through here, so the text
   // from just before the change can be undone. No change, no record.
   function setInputText(newText) {
+    skipCutAnimation();
     if (newText === inputEl.value) {
       return;
     }
@@ -69,6 +81,7 @@ export function initializeUI() {
   // Shared by Undo and Redo. The restored text was not produced by the
   // last-pressed technique, so the selected-technique style is cleared.
   function restoreFrom(step) {
+    skipCutAnimation();
     if (!step) {
       return;
     }
@@ -78,17 +91,25 @@ export function initializeUI() {
     methodButtons.forEach(btn => btn.setAttribute('aria-pressed', 'false'));
   }
 
-  // Applies the currently selected method to the input textarea in place.
-  // Errors are logged rather than thrown so a bad transform doesn't leave
-  // the UI's event handlers in a broken state.
+  // Applies the currently selected method to the input textarea in place,
+  // then plays the cut over it (#82): the text and Undo change first, so
+  // the animation can be skipped or interrupted at any point. Errors are
+  // logged rather than thrown so a bad transform doesn't leave the UI's
+  // event handlers in a broken state.
   function performCutUp() {
+    skipCutAnimation();
     const text = inputEl.value;
     if (!text.trim()) {
       return;
     }
 
     try {
-      setInputText(cutUp(text, getSelectedMethod(), { lineWidth: getSelectedWidth() }));
+      const plan = planCutUp(text, getSelectedMethod(), { lineWidth: getSelectedWidth() });
+      setInputText(plan.after);
+      // A cut that leaves the text as it was (Fold-In on 2 or 3 lines) has nothing to show.
+      if (plan.pieces.length > 0 && plan.after !== plan.before && !reducedMotion.matches) {
+        cutAnimation = playCutAnimation(inputEl, plan);
+      }
     } catch (error) {
       console.error('Cut-up error:', error.message);
     }
@@ -149,6 +170,7 @@ export function initializeUI() {
   // built up and cut together. Entirely client-side via Wikipedia's public API.
   // Only the error clears itself: "Loading" stays up however slow the request.
   async function performInsertWikipedia() {
+    skipCutAnimation();
     wikipediaButton.disabled = true;
     wikipediaStatus.show('Loading random article…');
 
@@ -213,6 +235,17 @@ export function initializeUI() {
     }
     event.preventDefault();
     inputEl.setRangeText(wrapLongLines(pasted, getSelectedWidth()), inputEl.selectionStart, inputEl.selectionEnd, 'end');
+  });
+
+  // Reaching for the text or Esc ends a cut that is playing. The layer lets
+  // pointers through, so a press on it reaches the textarea. A new width for
+  // the text ends it too, from inside cutAnimation.js.
+  inputEl.addEventListener('pointerdown', skipCutAnimation);
+  inputEl.addEventListener('focus', skipCutAnimation);
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape') {
+      skipCutAnimation();
+    }
   });
 
   wrapButton.addEventListener('click', performWrap);
