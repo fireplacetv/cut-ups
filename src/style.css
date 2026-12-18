@@ -260,9 +260,17 @@ textarea {
   display: none;
 }
 
+/* Help leads the bar on short screens only (#91), where the header that
+   holds it elsewhere is hidden. */
+.controls-panel > .help-group,
+.controls-panel > .help-group + .bar-divider {
+  display: none;
+}
+
 /* Centered where the bar fits. Auto margins drop to 0 when it overflows, so
-   unlike justify-content: center they never cut off its start. */
-.controls-panel > :first-child {
+   unlike justify-content: center they never cut off its start. The first
+   section shown is History, after the hidden Help and its divider. */
+.controls-panel > .help-group + .bar-divider + * {
   margin-left: auto;
 }
 
@@ -674,12 +682,8 @@ textarea {
   }
 }
 
-/* Phones (epic #72): a one-row header, and the textarea gets every pixel. */
+/* Phones (epic #72): a one-row header. Their text layout follows. */
 @media (max-width: 600px) {
-  :root {
-    --page-gutter: 12px;
-  }
-
   .app-header {
     padding: 4px 12px;
   }
@@ -712,6 +716,14 @@ textarea {
   .help-btn {
     min-width: 44px;
   }
+}
+
+/* Phones, and short screens such as a phone on its side (#91): the textarea
+   gets every pixel. */
+@media (max-width: 600px), (max-height: 500px) {
+  :root {
+    --page-gutter: 12px;
+  }
 
   .input-panel {
     padding-block: 8px;
@@ -719,6 +731,36 @@ textarea {
 
   /* The textarea is still named by it, through aria-labelledby. */
   .input-panel label {
+    display: none;
+  }
+}
+
+/* Short screens (#91): the header would leave the text about 3 lines, so it
+   is hidden, the GitHub link with it, and Help moves to the start of the bar. */
+@media (max-height: 500px) {
+  .app-header {
+    display: none;
+  }
+
+  .controls-panel > .help-group {
+    display: flex;
+    margin-left: auto;
+  }
+
+  .controls-panel > .help-group + .bar-divider {
+    display: block;
+  }
+
+  .controls-panel > .help-group + .bar-divider + * {
+    margin-left: 0;
+  }
+}
+
+/* While typing on a short touch screen the keyboard covers most of what is
+   left, so the bar and the status lines step aside until the text loses
+   focus (#91). A short desktop window keeps its controls. */
+@media (max-height: 500px) and (pointer: coarse) {
+  .app-main:has(#input:focus) :is(.control-bar, .status-lines) {
     display: none;
   }
 }
