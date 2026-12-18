@@ -29,6 +29,7 @@ export function initializeUI() {
   const wikipediaButton = document.getElementById('wikipediaButton');
   const wikipediaStatus = createStatus(document.getElementById('wikipediaStatus'), WIKIPEDIA_STATUS_CLEAR_MS);
   const helpToggle = document.getElementById('helpToggle');
+  const barHelpButton = document.getElementById('barHelpButton');
   const helpDialog = document.getElementById('helpDialog');
   const barTooltip = document.getElementById('barTooltip');
 
@@ -226,10 +227,18 @@ export function initializeUI() {
 
   initializeBar(controlBar, barTooltip);
 
-  helpToggle.addEventListener('click', () => helpDialog.showModal());
+  // Help is in the header, or on short screens in the bar (#91); only one
+  // of them shows at a time.
+  let helpOpener = helpToggle;
+  for (const opener of [helpToggle, barHelpButton]) {
+    opener.addEventListener('click', () => {
+      helpOpener = opener;
+      helpDialog.showModal();
+    });
+  }
   // 'close' fires for both the Close button and Esc. Focus is returned
   // explicitly because not every browser restores it to the opener.
-  helpDialog.addEventListener('close', () => helpToggle.focus());
+  helpDialog.addEventListener('close', () => helpOpener.focus());
 }
 
 /**
