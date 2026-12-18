@@ -17,7 +17,7 @@ import {
 } from '../../src/constants.js';
 // Read through the namespace, so constants a change has yet to add fail only the tests that use them.
 import * as CONSTANTS from '../../src/constants.js';
-import { cutUp, planCutUp, prepareQuadrantLines, smartWrap } from '../../src/cutup.js';
+import { cutUp, planCutUp, prepareQuadrantLines, smartWrap, tokenize } from '../../src/cutup.js';
 
 const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const MIME_TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
@@ -2010,22 +2010,162 @@ const tests = [
     },
   },
   {
-    name: 'at width 40 Sentence Shuffle and Word Scramble on the loaded text each leave more than one line, none over 40',
+    name: 'at width 40 Word Scramble on the loaded text leaves more than one line, none over 40',
     run: async ({ page }) => {
       await setWidth(page, 40);
       const loaded = await page.inputValue('#input');
-      for (const method of ['sentence-shuffle', 'word-scramble']) {
-        await page.fill('#input', loaded);
-        await page.click(control(method));
-        const result = await page.inputValue('#input');
-        assert(wordsOf(result).split(' ').sort().join(' ') === wordsOf(loaded).split(' ').sort().join(' '), `${method} changed the words`);
-        assert(result.split('\n').length > 1, `${method} gave ${result.split('\n').length} line`);
-        assert(longestLine(result) <= 40, `after ${method} a line is ${longestLine(result)} characters`);
+      await page.click(control('word-scramble'));
+      const result = await page.inputValue('#input');
+      assert(wordsOf(result).split(' ').sort().join(' ') === wordsOf(loaded).split(' ').sort().join(' '), 'word-scramble changed the words');
+      assert(result.split('\n').length > 1, `word-scramble gave ${result.split('\n').length} line`);
+      assert(longestLine(result) <= 40, `after word-scramble a line is ${longestLine(result)} characters`);
+    },
+  },
+  // Sentence Shuffle keeps the line breaks and doesn't wrap (#98, PR #104): a
+  // sentence that starts partway along a line moves to its own line, padded so
+  // its characters keep their columns, and the sentences move as blocks. They
+  // are highlighted where they are in the text before they move.
+  {
+    name: 'at width 40 Sentence Shuffle on the loaded text does not reflow it: the result is the planned cut, and every line of it is a line of the text, or the part of one up to or from where a sentence starts, padded to its column',
+    run: async ({ page }) => {
+      await setWidth(page, 40);
+      const loaded = await page.inputValue('#input');
+      await seedPageRandom(page, 5);
+      await page.click(control('sentence-shuffle'));
+      const result = await page.inputValue('#input');
+      const plan = seededPlan(5, loaded, 'sentence-shuffle', 40);
+      assert(result === plan.after, `the result is not the planned cut: ${JSON.stringify(result)}, expected ${JSON.stringify(plan.after)}`);
+      const lines = result.split('\n');
+      const loadedLines = loaded.split('\n');
+      let padded = 0;
+      for (const line of lines) {
+        const column = line.length - line.trimStart().length;
+        const fromLine = column === 0
+          ? loadedLines.some(original => original.startsWith(line))
+          : loadedLines.some(original => /\S/.test(original.slice(0, column)) && original.slice(column).startsWith(line.slice(column)));
+        assert(fromLine, `${JSON.stringify(line)} is not part of a line of the text at its own column: ${JSON.stringify(loaded)}`);
+        if (column > 0) padded++;
       }
+      assert(padded > 0, `no sentence started partway along a line: ${JSON.stringify(result)}`);
+      assert(longestLine(result) <= longestLine(loaded), `a line is ${longestLine(result)} characters, the text's longest ${longestLine(loaded)}`);
+      assert(wordsOf(result).split(' ').sort().join(' ') === wordsOf(loaded).split(' ').sort().join(' '), 'sentence-shuffle changed the words');
+    },
+  },
+  ...[PHONE, DESKTOP].map(viewport => ({
+    name: `Sentence Shuffle at ${viewport.width}px: no sideways scrolling and a one-line status after the cut`,
+    ...viewport,
+    clock: 'paused',
+    run: async ({ page }) => {
+      await page.click(control('sentence-shuffle'));
+      const { stages, total } = cutStages('sentence-shuffle');
+      await page.clock.runFor(stages.moved.mid);
+      await checkLayout(page, 'while the sentences have moved');
+      await page.clock.runFor(total + ANIMATION_MARGIN_MS - stages.moved.mid);
+      assert((await cutState(page)).layerCount === 0, 'the layer is still there after the cut');
+      await checkLayout(page, 'after the cut');
+    },
+  })),
+  {
+    name: 'Sentence Shuffle on the loaded text highlights the sentences where they are in the text: every fragment is drawn where the text area drew its characters before the cut, a sentence that starts partway along a line starts on the row where the one before it ends, and the layer shows the rows the text showed',
+    clock: 'paused',
+    run: async ({ page }) => {
+      const { stages } = cutStages('sentence-shuffle');
+      const original = await page.inputValue('#input');
+      const plan = seededPlan(5, original, 'sentence-shuffle');
+      // Where the text area draws each character of the text before the cut.
+      const chars = await page.evaluate(([source, text]) => (0, eval)(source)(text).chars, [TEXT_MIRROR.toString(), original]);
+      const drawnAt = new Map(chars.map(c => [c.i, c]));
+      await seedPageRandom(page, 5);
+      await page.click(control('sentence-shuffle'));
+      await animationClock(page)(stages.highlighted.mid);
+      const pieces = await page.$$eval(`${CUT_LAYER} .cut-piece`, els => els.map(el => ({
+        fragments: [...el.querySelectorAll('.cut-fragment')].map(fragment => {
+          const range = document.createRange();
+          const first = fragment.textContent.search(/\S/);
+          range.setStart(fragment.firstChild, first);
+          range.setEnd(fragment.firstChild, first + 1);
+          const { left, top } = range.getClientRects()[0];
+          return { text: fragment.textContent, left, top };
+        }),
+      })));
+      assert(pieces.length === plan.pieces.length && pieces.length > 1, `${pieces.length} pieces drawn for ${plan.pieces.length} sentences`);
+      const rows = new Set();
+      let midLine = 0;
+      // Where each sentence's characters that are not spaces are in the text, in order.
+      let next = 0;
+      const sentenceChars = tokenize(original, 'sentence').map(sentence => {
+        const offsets = [];
+        for (let left = sentence.replace(/\s/g, '').length; left > 0; left--) {
+          while (/\s/.test(original[next])) next++;
+          offsets.push(next++);
+        }
+        return offsets;
+      });
+      assert(sentenceChars.length === pieces.length, `${pieces.length} pieces for ${sentenceChars.length} sentences`);
+      pieces.forEach((piece, p) => {
+        // Each fragment starts at the next of its sentence's characters.
+        const offsets = sentenceChars[p];
+        let n = 0;
+        for (const fragment of piece.fragments) {
+          const char = drawnAt.get(offsets[n]);
+          assert(char && Math.abs(fragment.left - char.left) < 0.5 && Math.abs(fragment.top - char.top) < 0.5,
+            `piece ${p}: ${JSON.stringify(fragment.text)} is drawn at (${fragment.left.toFixed(1)}, ${fragment.top.toFixed(1)}), but the text area drew its first character at (${char?.left.toFixed(1)}, ${char?.top.toFixed(1)}) before the cut`);
+          rows.add(Math.round(fragment.top));
+          n += fragment.text.replace(/\s/g, '').length;
+        }
+        assert(n === offsets.length, `piece ${p}'s fragments hold ${n} characters, its sentence ${offsets.length}`);
+        const lineStart = original.lastIndexOf('\n', offsets[0] - 1) + 1;
+        if (p > 0 && /\S/.test(original.slice(lineStart, offsets[0]))) {
+          midLine++;
+          const previous = pieces[p - 1].fragments[pieces[p - 1].fragments.length - 1];
+          assert(Math.abs(piece.fragments[0].top - previous.top) < 0.5,
+            `sentence ${p} starts partway along a line of the text, but its first fragment is at ${piece.fragments[0].top.toFixed(1)}px, the end of the sentence before it at ${previous.top.toFixed(1)}px`);
+        }
+      });
+      assert(midLine > 0, 'no sentence of the loaded text starts partway along a line');
+      const textRows = new Set(chars.map(c => Math.round(c.top)));
+      const lines = original.split('\n').filter(line => /\S/.test(line)).length;
+      assert(rows.size === textRows.size && textRows.size === lines,
+        `the layer shows text on ${rows.size} rows before the sentences move; the text area showed ${textRows.size}, and the text has ${lines} lines with text`);
     },
   },
   {
-    name: 'the help for Fold-In and Line Shuffle says long lines are wrapped first, and for Sentence Shuffle and Word Scramble that the result is wrapped to the line width',
+    name: 'Sentence Shuffle on the loaded text moves every sentence straight up or down: no fragment moves sideways, and the fragments of a piece move by the same amount',
+    clock: 'paused',
+    run: async ({ page }) => {
+      const { stages } = cutStages('sentence-shuffle');
+      const original = await page.inputValue('#input');
+      const plan = seededPlan(5, original, 'sentence-shuffle');
+      assert(plan.after !== plan.before, 'the seeded shuffle left the sentences in order');
+      await seedPageRandom(page, 5);
+      await page.click(control('sentence-shuffle'));
+      const fragments = () => page.$$eval(`${CUT_LAYER} .cut-piece`, pieces => pieces.map(piece => (
+        [...piece.querySelectorAll('.cut-fragment')].map(el => {
+          const { left, top } = el.getBoundingClientRect();
+          return { left, top };
+        })
+      )));
+      const at = animationClock(page);
+      await at(stages.highlighted.mid);
+      const highlighted = await fragments();
+      await at(stages.moved.mid);
+      const moved = await fragments();
+      assert(highlighted.length > 1 && highlighted.length === moved.length, `${highlighted.length} pieces highlighted, ${moved.length} moved`);
+      let movedAny = false;
+      highlighted.forEach((runs, p) => {
+        assert(runs.length > 0 && runs.length === moved[p].length, `piece ${p} has ${runs.length} fragments highlighted, ${moved[p].length} moved`);
+        const dys = runs.map((run, f) => moved[p][f].top - run.top);
+        runs.forEach((run, f) => {
+          assert(Math.abs(moved[p][f].left - run.left) < 0.5, `piece ${p} fragment ${f} moved sideways from ${run.left} to ${moved[p][f].left}`);
+        });
+        assert(dys.every(dy => Math.abs(dy - dys[0]) < 0.5), `the fragments of piece ${p} move by different amounts: ${dys.join(', ')}`);
+        if (Math.abs(dys[0]) >= 0.5) movedAny = true;
+      });
+      assert(movedAny, 'no sentence moved');
+    },
+  },
+  {
+    name: 'the help for Fold-In and Line Shuffle says long lines are wrapped first, for Word Scramble that the result is wrapped to the line width, and for Sentence Shuffle that the line breaks are kept, a sentence starting partway along a line moves to its own line, indented, and the sentences are shuffled as blocks; its example is a Sentence Shuffle result',
     run: async ({ page }) => {
       const texts = await page.$$eval('#helpDialog .method-help', sections => sections.map(s => s.textContent.replace(/\s+/g, ' ')));
       const sectionFor = heading => {
@@ -2037,10 +2177,30 @@ const tests = [
         const section = sectionFor(heading);
         assert(/lines longer than the line width are wrapped first/i.test(section), `the ${heading} help does not say long lines are wrapped first: ${section}`);
       }
-      for (const heading of ['Sentence Shuffle', 'Word Scramble']) {
-        const section = sectionFor(heading);
-        assert(/the result is wrapped to the line width/i.test(section), `the ${heading} help does not say the result is wrapped to the line width: ${section}`);
+      const words = sectionFor('Word Scramble');
+      assert(/the result is wrapped to the line width/i.test(words), `the Word Scramble help does not say the result is wrapped to the line width: ${words}`);
+      const sentences = sectionFor('Sentence Shuffle');
+      assert(/line breaks are kept/i.test(sentences), `the Sentence Shuffle help does not say the line breaks are kept: ${sentences}`);
+      assert(/starts partway along a line moves to its own line/i.test(sentences), `the Sentence Shuffle help does not say a sentence starting partway along a line moves to its own line: ${sentences}`);
+      assert(/indented so its words stay where they were/i.test(sentences), `the Sentence Shuffle help does not say the sentence is indented so its words stay put: ${sentences}`);
+      assert(/shuffled as blocks/i.test(sentences), `the Sentence Shuffle help does not say the sentences are shuffled as blocks: ${sentences}`);
+      assert(!/the result is wrapped to the line width/i.test(sentences), `the Sentence Shuffle help still says the result is wrapped to the line width: ${sentences}`);
+      const [input, output] = await page.$$eval('#helpDialog .method-help', sections => {
+        const section = sections.find(s => s.querySelector('h3')?.textContent.trim() === 'Sentence Shuffle');
+        return [...section.querySelectorAll('.example pre')].map(pre => pre.textContent);
+      });
+      // Trailing spaces don't show in the help, so they aren't compared.
+      const trimLines = text => text.split('\n').map(line => line.trimEnd()).join('\n');
+      const plan = planCutUp(input, 'sentence-shuffle');
+      assert(/\n/.test(input) && plan.pieces.length > 2, `the example input should have line breaks and more than two sentences: ${JSON.stringify(input)}`);
+      assert(plan.after.split('\n').some(line => /^ +\S/.test(line)), `no sentence of the example input starts partway along a line: ${JSON.stringify(input)}`);
+      // The results that move the sentences out of their order.
+      const results = new Set();
+      for (let run = 0; run < 200; run++) {
+        const shuffled = planCutUp(input, 'sentence-shuffle');
+        if (shuffled.pieces.some((piece, i) => i > 0 && piece.to[0] < shuffled.pieces[i - 1].to[0])) results.add(trimLines(shuffled.after));
       }
+      assert(results.has(trimLines(output)), `the example output is not a Sentence Shuffle result of its input: ${JSON.stringify(output)}, expected one of ${JSON.stringify([...results])}`);
     },
   },
   // Short screens (#91): a phone on its side, where the header gave the text
