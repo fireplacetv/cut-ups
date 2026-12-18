@@ -300,9 +300,9 @@ function reassemble(chunks, unit) {
     case 'word':
       return chunks.join(' ');
     case 'line':
-      return chunks.join('\n');
     case 'sentence':
-      return chunks.join(' ');
+      // Sentence Shuffle's chunks are blocks of whole lines (see layOutSentences()).
+      return chunks.join('\n');
     case 'quadrant':
       // quadrantCut2D() returns one string per grid row; rows join like lines.
       return chunks.join('\n');
@@ -327,8 +327,9 @@ function reassemble(chunks, unit) {
  *   splitting into a 2D grid, and by the line methods ('fold-in',
  *   'line-shuffle'), which first wrap lines longer than it (via
  *   wrapLongLines()) so a paragraph on one line still has lines to cut, and
- *   by 'sentence-shuffle' and 'word-scramble', whose joined result is wrapped
- *   to it the same way. It is validated for every method.
+ *   by 'word-scramble', whose joined result is wrapped to it the same way.
+ *   'sentence-shuffle' keeps the text's line breaks and doesn't wrap, so it
+ *   doesn't change that result. It is validated for every method.
  * @returns {string} Transformed text. Empty/blank input and single-chunk
  *   input are returned unchanged (see "Key Invariants" in CLAUDE.md).
  * @throws {Error} If text is not a string; or, for non-blank text, if method
@@ -351,9 +352,13 @@ function cutUp(text, method, options = {}) {
  * @param {{lineWidth?: number}} [options] - As for cutUp().
  * @returns {{input: string, before: string, after: string,
  *   pieces: {from: number[], to: number[], group: string|null}[]}}
- *   input: the text passed in. before: the layout the cut works on (the text
- *   with its long lines wrapped for the line methods, Quadrant's composed
- *   lines, or the text itself). after: the result, as cutUp() returns it.
+ *   input: the text passed in. before: the text the pieces start from (the
+ *   text with its long lines wrapped for the line methods, Quadrant's
+ *   composed lines, or the text itself). For Sentence Shuffle it is the text
+ *   itself, so the sentences are highlighted where they are, and they land
+ *   in after already laid out with each sentence starting its own line (see
+ *   layOutSentences()).
+ *   after: the result, as cutUp() returns it.
  *   pieces: [start, end) character positions of each piece in `before` and
  *   in `after`, in `before` order, with the group of pieces that move
  *   together (Fold-In's halves, Quadrant's quadrants) or null. Whitespace-only
@@ -399,8 +404,19 @@ function planCutUp(text, method, options = {}) {
     before = lines.join('\n');
     after = reassemble(cut.rows, unit);
   } else {
-    before = unit === 'line' ? wrapLongLines(text, lineWidth) : text;
-    const chunks = tokenize(before, unit);
+    let chunks;
+    let top = [];
+    if (unit === 'sentence') {
+      // The sentences start where they are in the text, so nothing reformats
+      // before they are highlighted, and land in after as blocks of whole
+      // lines. Each character keeps its column in both, so each sentence
+      // moves straight up or down as one block (#98).
+      ({ top, blocks: chunks } = layOutSentences(text));
+      before = text;
+    } else {
+      before = unit === 'line' ? wrapLongLines(text, lineWidth) : text;
+      chunks = tokenize(before, unit);
+    }
     if (chunks.length < 2) {
       return noCut;
     }
@@ -428,11 +444,66 @@ function planCutUp(text, method, options = {}) {
     cut = { chunks, order, groups };
 
     const joined = reassemble(order.map(i => chunks[i]), unit);
-    // Sentences and words rejoin on one line, so wrap them like the line methods' input.
-    after = unit === 'sentence' || unit === 'word' ? wrapLongLines(joined, lineWidth) : joined;
+    if (unit === 'word') {
+      // Words rejoin on one line, so wrap them like the line methods' input.
+      after = wrapLongLines(joined, lineWidth);
+    } else if (unit === 'sentence') {
+      after = [...top, joined].join('\n');
+    } else {
+      after = joined;
+    }
   }
 
   return { input: text, before, after, pieces: locatePieces(before, after, cut) };
+}
+
+/**
+ * Sentence Shuffle's result layout (#98): the text with its line breaks kept,
+ * and a line break just before each sentence that starts partway along a
+ * line. The new line is padded with one space per character before the
+ * sentence on its old line, so every character keeps its column, and the
+ * whitespace after the previous sentence stays where it was. Nothing else is
+ * reformatted. Sentences end where tokenize(text, 'sentence') ends them
+ * (endsSentenceAt()). The cut starts from the text itself and the sentences
+ * land in this layout (see planCutUp()).
+ *
+ * Each sentence then starts its own line, and its block runs to the line
+ * before the next sentence's, so blank lines stay with the sentence above.
+ * @param {string} text - Non-blank text.
+ * @returns {{top: string[], blocks: string[]}} top: the layout's lines above
+ *   the first sentence (blank), which stay on top. blocks: each sentence's
+ *   lines, joined with '\n', in order.
+ */
+function layOutSentences(text) {
+  // A sentence starts at the first non-whitespace character after the end of
+  // the one before it.
+  const starts = [];
+  let atSentenceStart = true;
+  for (let i = 0; i < text.length; i++) {
+    if (atSentenceStart && !/\s/.test(text[i])) {
+      starts.push(i);
+      atSentenceStart = false;
+    }
+    if (endsSentenceAt(text, i)) atSentenceStart = true;
+  }
+
+  let layout = '';
+  let copied = 0;
+  const startsInLayout = [];
+  for (const start of starts) {
+    const lineStart = text.lastIndexOf('\n', start - 1) + 1;
+    if (/\S/.test(text.slice(lineStart, start))) {
+      layout += text.slice(copied, start) + '\n' + ' '.repeat(start - lineStart);
+      copied = start;
+    }
+    startsInLayout.push(layout.length + start - copied);
+  }
+  layout += text.slice(copied);
+
+  const lines = layout.split('\n');
+  const startLines = startsInLayout.map(position => layout.slice(0, position).split('\n').length - 1);
+  const blocks = startLines.map((line, k) => lines.slice(line, startLines[k + 1] ?? lines.length).join('\n'));
+  return { top: lines.slice(0, startLines[0]), blocks };
 }
 
 /**
