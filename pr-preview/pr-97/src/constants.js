@@ -75,23 +75,29 @@ export const WIKIPEDIA_MIN_SECTION_CHARS = 40;
 // oldest entry is dropped first. Nothing else assumes this value.
 export const HISTORY_LIMIT = 1;
 
-// Each cut plays as it happens (#82). 'move' shows the text cut into its
-// pieces and moves each piece to where it lands; 'typewriter' types the
-// result out piece by piece. A technique not listed here moves.
-export const CUT_ANIMATION_STYLE = { 'word-scramble': 'typewriter' };
-export const DEFAULT_CUT_ANIMATION_STYLE = 'move';
-export const CUT_ANIMATION_MS = 1000;
-// However long the text, every piece on screen is typed within this.
-export const TYPEWRITER_MS = 1000;
-// More pieces than this on screen (a group counts as one) can't be followed
-// as they move, so the cut is typed instead.
-export const MAX_MOVING_PIECES = 80;
-// Where each step of 'move' starts, as a share of CUT_ANIMATION_MS: the text
-// shows as it was until `split`, the pieces part until `move`, travel until
-// `join`, and rest where they landed until the end.
-export const CUT_ANIMATION_STEPS = { split: 0.15, move: 0.35, join: 0.9 };
-// How far apart the pieces draw when the text splits. Each piece, or group,
-// shrinks about its own center by this much on each side, but by no more
-// than CUT_SPLIT_MIN_SCALE so the text stays readable.
-export const CUT_SPLIT_GAP_PX = 6;
-export const CUT_SPLIT_MIN_SCALE = 0.9;
+// Each cut plays as it happens (#82), the same way for every technique, in
+// stages: the pieces are highlighted where they are, the cuts between groups
+// are drawn as lines, the pieces move to where they land, and the highlight
+// clears. Each pause gives the eye time to take in the stage before it.
+export const CUT_HIGHLIGHT_MS = 400;
+export const CUT_HIGHLIGHT_PAUSE_MS = 1000;
+export const CUT_LINE_DRAW_MS = 600;
+export const CUT_LINE_PAUSE_MS = 600;
+export const CUT_MOVE_MS = 1200;
+export const CUT_MOVE_PAUSE_MS = 1000;
+export const CUT_CLEAR_MS = 400;
+// The stages in the order they play; the layer's data-stage names the one showing.
+export const CUT_ANIMATION_STAGES = [
+  { name: 'highlight', ms: CUT_HIGHLIGHT_MS },
+  { name: 'highlighted', ms: CUT_HIGHLIGHT_PAUSE_MS },
+  { name: 'draw-lines', ms: CUT_LINE_DRAW_MS },
+  { name: 'lines-drawn', ms: CUT_LINE_PAUSE_MS },
+  { name: 'move', ms: CUT_MOVE_MS },
+  { name: 'moved', ms: CUT_MOVE_PAUSE_MS },
+  { name: 'clear', ms: CUT_CLEAR_MS },
+];
+export const CUT_ANIMATION_MS = CUT_ANIMATION_STAGES.reduce((total, stage) => total + stage.ms, 0);
+// How many highlight colors the pieces take turns in (--cut-tint-1 to -4 in style.css).
+export const CUT_TINT_COUNT = 4;
+// How thick a cut line is drawn.
+export const CUT_LINE_PX = 2;

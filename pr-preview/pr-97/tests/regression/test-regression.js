@@ -1407,47 +1407,45 @@ const planNoOpTestCases = PLAN_NO_OP_CASES.map(({ method, text, why }) => ({
   },
 }));
 
-// Choosing the animation style for a cut (#82): the style set for the
-// technique, unless more pieces are on screen than can move legibly.
-const animationStyleTestCases = [
+// The cut animation (#82): one staged animation for every technique, slowed
+// down at the owner's request on PR #97. Each stage's length is its own
+// constant, and the total follows from them.
+const CUT_STAGE_CONSTANTS = [
+  'CUT_HIGHLIGHT_MS', 'CUT_HIGHLIGHT_PAUSE_MS', 'CUT_LINE_DRAW_MS', 'CUT_LINE_PAUSE_MS',
+  'CUT_MOVE_MS', 'CUT_MOVE_PAUSE_MS', 'CUT_CLEAR_MS',
+];
+const cutAnimationTestCases = [
   {
-    name: 'src/cutAnimation.js imports in Node, with no DOM, and exports chooseAnimationStyle()',
+    name: 'src/cutAnimation.js imports in Node, with no DOM, and exports playCutAnimation()',
     check: () => {
       if (cutAnimationModule.loadError) throw new Error(`import failed: ${cutAnimationModule.loadError.message}`);
-      if (typeof cutAnimationModule.chooseAnimationStyle !== 'function') throw new Error('no chooseAnimationStyle() export');
+      if (typeof cutAnimationModule.playCutAnimation !== 'function') throw new Error('no playCutAnimation() export');
     },
   },
   {
-    name: 'the animation constants: Word Scramble types, the rest move; 1000ms each; at most 80 moving pieces',
+    name: 'each stage of the cut animation has a positive length, and CUT_ANIMATION_MS is their sum',
     check: () => {
-      const { CUT_ANIMATION_STYLE, DEFAULT_CUT_ANIMATION_STYLE, CUT_ANIMATION_MS, TYPEWRITER_MS, MAX_MOVING_PIECES } = constants;
-      if (JSON.stringify(CUT_ANIMATION_STYLE) !== JSON.stringify({ 'word-scramble': 'typewriter' })) {
-        throw new Error(`CUT_ANIMATION_STYLE is ${JSON.stringify(CUT_ANIMATION_STYLE)}`);
+      let total = 0;
+      for (const key of CUT_STAGE_CONSTANTS) {
+        const ms = constants[key];
+        if (!Number.isFinite(ms) || ms <= 0) throw new Error(`${key} is ${ms}`);
+        total += ms;
       }
-      if (DEFAULT_CUT_ANIMATION_STYLE !== 'move') throw new Error(`the default style is ${DEFAULT_CUT_ANIMATION_STYLE}`);
-      if (CUT_ANIMATION_MS !== 1000 || TYPEWRITER_MS !== 1000 || MAX_MOVING_PIECES !== 80) {
-        throw new Error(`CUT_ANIMATION_MS ${CUT_ANIMATION_MS}, TYPEWRITER_MS ${TYPEWRITER_MS}, MAX_MOVING_PIECES ${MAX_MOVING_PIECES}`);
-      }
+      if (constants.CUT_ANIMATION_MS !== total) throw new Error(`CUT_ANIMATION_MS is ${constants.CUT_ANIMATION_MS}, the stages add up to ${total}`);
     },
   },
-  ...['move', 'typewriter'].map(style => ({
-    name: `chooseAnimationStyle('${style}', n) is '${style}' for n up to MAX_MOVING_PIECES, and 'typewriter' above it`,
+  {
+    name: 'every technique plays the same animation: no per-technique style, typewriter or fallback is left',
     check: () => {
-      const max = constants.MAX_MOVING_PIECES;
-      for (const count of [0, 1, max - 1, max]) {
-        const chosen = cutAnimationModule.chooseAnimationStyle(style, count);
-        if (chosen !== style) throw new Error(`${count} pieces: ${chosen}`);
-      }
-      for (const count of [max + 1, max * 10, 5000]) {
-        const chosen = cutAnimationModule.chooseAnimationStyle(style, count);
-        if (chosen !== 'typewriter') throw new Error(`${count} pieces: ${chosen}`);
-      }
+      const left = ['CUT_ANIMATION_STYLE', 'DEFAULT_CUT_ANIMATION_STYLE', 'TYPEWRITER_MS', 'MAX_MOVING_PIECES'].filter(key => key in constants);
+      if (left.length > 0) throw new Error(`still exported from constants.js: ${left.join(', ')}`);
+      if ('chooseAnimationStyle' in cutAnimationModule) throw new Error('cutAnimation.js still exports chooseAnimationStyle()');
     },
-  })),
+  },
 ];
 
-function runAnimationStyleTests() {
-  return runCheckCases('CUT ANIMATION STYLE TESTS', animationStyleTestCases);
+function runCutAnimationTests() {
+  return runCheckCases('CUT ANIMATION TESTS', cutAnimationTestCases);
 }
 
 function runPlanTests() {
@@ -1466,7 +1464,7 @@ export {
   runSentenceDetectionTests,
   runLongLineWrapTests,
   runPlanTests,
-  runAnimationStyleTests,
+  runCutAnimationTests,
 };
 
 // Only auto-run when this file is executed directly (e.g. `node
@@ -1483,11 +1481,11 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const sentenceDetectionSuccess = runSentenceDetectionTests();
   const longLineWrapSuccess = runLongLineWrapTests();
   const planSuccess = runPlanTests();
-  const animationStyleSuccess = runAnimationStyleTests();
+  const cutAnimationSuccess = runCutAnimationTests();
   process.exit(
     regressionSuccess && smartWrapSuccess && reassembleSuccess && quadrantWordIntegritySuccess &&
       exportSuccess && historySuccess && styleSuccess && inputValidationSuccess && sentenceDetectionSuccess &&
-      longLineWrapSuccess && planSuccess && animationStyleSuccess
+      longLineWrapSuccess && planSuccess && cutAnimationSuccess
       ? 0
       : 1
   );
