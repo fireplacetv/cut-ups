@@ -948,6 +948,40 @@ function permutations(items) {
 
 const SENTENCE_SHUFFLE_RUNS = 50;
 
+// Sentence Shuffle doesn't reformat the text (#98, PR #104): it keeps the line
+// breaks, and breaks a line only where a sentence starts partway along it,
+// padding the new line with spaces so every character keeps its column.
+// Worked out here from tokenize()'s sentences rather than by cutup.js's own
+// walk, so the tests don't check the layout against itself.
+
+// Where each sentence of text starts: its first non-whitespace character.
+function sentenceStartsForTest(text) {
+  const starts = [];
+  let i = 0;
+  for (const sentence of tokenize(text, 'sentence')) {
+    const chars = withoutSpace(sentence);
+    while (/\s/.test(text[i])) i++;
+    starts.push(i);
+    for (let k = 0; k < chars.length; i++) {
+      if (!/\s/.test(text[i])) k++;
+    }
+  }
+  return starts;
+}
+
+function sentenceLayoutForTest(text) {
+  let layout = '';
+  let copied = 0;
+  for (const start of sentenceStartsForTest(text)) {
+    const lineStart = text.lastIndexOf('\n', start - 1) + 1;
+    if (/\S/.test(text.slice(lineStart, start))) {
+      layout += text.slice(copied, start) + '\n' + ' '.repeat(start - lineStart);
+      copied = start;
+    }
+  }
+  return layout + text.slice(copied);
+}
+
 const sentenceDetectionTestCases = [
   ...SENTENCE_DETECTION_CASES.map(({ input, expected }) => ({
     name: `tokenize sentence: ${JSON.stringify(input)}`,
@@ -959,10 +993,15 @@ const sentenceDetectionTestCases = [
     },
   })),
   ...SENTENCE_DETECTION_CASES.map(({ input, expected }) => ({
-    name: `sentence-shuffle keeps the same sentences: ${JSON.stringify(input)}`,
+    name: `sentence-shuffle keeps the same sentences, each on its own line with its characters in their columns: ${JSON.stringify(input)}`,
     check: () => {
-      // One sentence per line (#98).
-      const allowed = new Set(permutations(expected).map(order => order.join('\n')));
+      // One-line inputs: every sentence after the first starts partway along
+      // the line, so each goes on its own line, padded to its column (#98).
+      const lines = sentenceLayoutForTest(input).split('\n');
+      if (JSON.stringify(lines.map(line => line.trim())) !== JSON.stringify(expected)) {
+        throw new Error(`the test layout ${JSON.stringify(lines)} is not the sentences ${JSON.stringify(expected)}`);
+      }
+      const allowed = new Set(permutations(lines).map(order => order.join('\n')));
       for (let run = 0; run < SENTENCE_SHUFFLE_RUNS; run++) {
         const result = cutUp(input, 'sentence-shuffle');
         if (!allowed.has(result)) {
@@ -1134,19 +1173,17 @@ const longLineWrapTestCases = [
       }
     },
   })),
-  // Sentence Shuffle puts each sentence on its own line and doesn't wrap (#98).
+  // Sentence Shuffle keeps the text's line breaks and doesn't wrap (#98, PR #104).
   ...[40, 80].map(width => ({
-    name: `sentence-shuffle at width ${width} on wrapped DEFAULT_INPUT_TEXT returns one line per sentence, the same sentences, words and sentence count`,
+    name: `sentence-shuffle at width ${width} on wrapped DEFAULT_INPUT_TEXT keeps the line count of its layout, no line over ${width}, the same words and sentence count`,
     check: () => {
       const wrapped = wrapTextForTest(DEFAULT_INPUT_TEXT, width);
-      const sentences = tokenize(wrapped, 'sentence');
+      const layoutLines = sentenceLayoutForTest(wrapped).split('\n').length;
       for (let run = 0; run < LINE_METHOD_RUNS; run++) {
         const result = cutUp(wrapped, 'sentence-shuffle', { lineWidth: width });
-        const lines = result.split('\n');
-        if (lines.length !== sentences.length) throw new Error(`${lines.length} lines for ${sentences.length} sentences: ${JSON.stringify(result)}`);
-        if (JSON.stringify([...lines].sort()) !== JSON.stringify([...sentences].sort())) {
-          throw new Error(`the lines are not the sentences: ${JSON.stringify(result)}`);
-        }
+        const lines = result.split('\n').length;
+        if (lines !== layoutLines) throw new Error(`${lines} lines, the layout has ${layoutLines}: ${JSON.stringify(result)}`);
+        if (longestLine(result) > width) throw new Error(`a line is ${longestLine(result)} characters`);
         if (!sameWords(result, wrapped)) throw new Error(`words changed: ${JSON.stringify(result)}`);
         if (countSentences(result) !== countSentences(wrapped)) {
           throw new Error(`sentence count ${countSentences(wrapped)} -> ${countSentences(result)}`);
@@ -1155,28 +1192,17 @@ const longLineWrapTestCases = [
     },
   })),
   {
-    name: 'sentence-shuffle on DEFAULT_INPUT_TEXT at widths 20 and 80 has a line longer than 20, and the same lines at both widths',
+    name: 'sentence-shuffle on DEFAULT_INPUT_TEXT: lineWidth 20 and 80 give the same layout and, with the same random sequence, the same result (no wrap)',
     check: () => {
-      for (let run = 0; run < LINE_METHOD_RUNS; run++) {
-        const narrow = cutUp(DEFAULT_INPUT_TEXT, 'sentence-shuffle', { lineWidth: 20 });
-        const wide = cutUp(DEFAULT_INPUT_TEXT, 'sentence-shuffle', { lineWidth: 80 });
-        if (longestLine(narrow) <= 20) throw new Error(`at width 20 no line is longer than 20: ${JSON.stringify(narrow)}`);
-        const sortedLines = text => JSON.stringify(text.split('\n').sort());
-        if (sortedLines(narrow) !== sortedLines(wide)) {
-          throw new Error(`the lines differ: ${JSON.stringify(narrow)} at 20, ${JSON.stringify(wide)} at 80`);
+      for (const seed of [1, 2, 3]) {
+        const narrow = withSeededRandom(seed, () => cutupModule.planCutUp(DEFAULT_INPUT_TEXT, 'sentence-shuffle', { lineWidth: 20 }));
+        const wide = withSeededRandom(seed, () => cutupModule.planCutUp(DEFAULT_INPUT_TEXT, 'sentence-shuffle', { lineWidth: 80 }));
+        if (narrow.before !== wide.before) {
+          throw new Error(`the layouts differ: ${JSON.stringify(narrow.before)} at 20, ${JSON.stringify(wide.before)} at 80`);
         }
+        if (narrow.after !== wide.after) throw new Error(`the results differ: ${JSON.stringify(narrow.after)} at 20, ${JSON.stringify(wide.after)} at 80`);
+        if (longestLine(narrow.after) <= 20) throw new Error(`at width 20 no line is longer than 20: ${JSON.stringify(narrow.after)}`);
       }
-    },
-  },
-  {
-    name: 'Wrap Text on a Sentence Shuffle result runs the sentences together into one paragraph wrapped to the width',
-    check: () => {
-      const result = cutUp(DEFAULT_INPUT_TEXT, 'sentence-shuffle', { lineWidth: 40 });
-      const wrapped = smartWrap(result, 40);
-      if (wrapped !== smartWrap(result.replace(/\n/g, ' '), 40)) throw new Error(`the line breaks were kept: ${JSON.stringify(wrapped)}`);
-      if (/\n\s*\n/.test(wrapped)) throw new Error(`more than one paragraph: ${JSON.stringify(wrapped)}`);
-      if (longestLine(wrapped) > 40) throw new Error(`a line is ${longestLine(wrapped)} characters`);
-      if (!sameWords(wrapped, DEFAULT_INPUT_TEXT)) throw new Error(`words changed: ${JSON.stringify(wrapped)}`);
     },
   },
   {
@@ -1305,7 +1331,7 @@ function expectedBefore(text, method, lineWidth) {
     case 'quadrant':
       return cutupModule.prepareQuadrantLines(text, lineWidth).join('\n');
     case 'sentence-shuffle':
-      return tokenize(text, 'sentence').join('\n');
+      return sentenceLayoutForTest(text);
     default:
       return text;
   }
@@ -1370,6 +1396,129 @@ function checkPlan(text, method, lineWidth) {
   return plan;
 }
 
+// The example from the owner's comment on PR #104, and the layout it asked for.
+const OWNER_SENTENCE_EXAMPLE = [
+  'This is one sentence that spans across multiple lines. This is another sentence',
+  'that also spans multiple lines and additionally does not start on the left',
+  'margin, so when we cut it, we should not reformat this line except to padd the',
+  'left margin so the characters do not move. Here we have a third sentence and',
+  "again it's individual characters should maintain their horizontal position",
+  'during the sentence cut-up method.',
+].join('\n');
+const OWNER_SENTENCE_EXAMPLE_LAYOUT = [
+  'This is one sentence that spans across multiple lines. ',
+  ' '.repeat(55) + 'This is another sentence',
+  'that also spans multiple lines and additionally does not start on the left',
+  'margin, so when we cut it, we should not reformat this line except to padd the',
+  'left margin so the characters do not move. ',
+  ' '.repeat(43) + 'Here we have a third sentence and',
+  "again it's individual characters should maintain their horizontal position",
+  'during the sentence cut-up method.',
+].join('\n');
+const SENTENCE_LAYOUT_INPUTS = [
+  ...GOLDEN_MASTER_INPUTS.map(text => ({ name: JSON.stringify(text.slice(0, 30)), text })),
+  { name: 'the default text', text: DEFAULT_INPUT_TEXT },
+  { name: 'the default text wrapped at 40', text: wrapTextForTest(DEFAULT_INPUT_TEXT, 40) },
+  { name: 'the PR #104 example', text: OWNER_SENTENCE_EXAMPLE },
+  { name: 'blank lines before and between sentences', text: '\n  \nFirst one.  Second\n  one.\n\n   Third!   Fourth?\n' },
+];
+
+// Joins the lines of `before` back into the input's lines, checking that the
+// only change is a line break, plus spaces out to the column, just before a
+// sentence that starts partway along a line.
+function checkOnlyBreaksAdded(input, before) {
+  const starts = new Set(sentenceStartsForTest(input));
+  const beforeLines = before.split('\n');
+  let j = 0;
+  let offset = 0;
+  for (const line of input.split('\n')) {
+    let joined = beforeLines[j++];
+    if (joined === undefined || !line.startsWith(joined)) {
+      throw new Error(`line ${j - 1} of before, ${JSON.stringify(joined)}, does not start input line ${JSON.stringify(line)}`);
+    }
+    while (joined !== line) {
+      const next = beforeLines[j++];
+      const column = joined.length;
+      if (next === undefined || next.slice(0, column) !== ' '.repeat(column) || next.length === column
+          || !line.startsWith(joined + next.slice(column))) {
+        throw new Error(`line ${j - 1} of before, ${JSON.stringify(next)}, is not input line ${JSON.stringify(line)} from column ${column}, padded with spaces`);
+      }
+      if (!starts.has(offset + column)) throw new Error(`a line break was added at column ${column} of ${JSON.stringify(line)}, where no sentence starts`);
+      if (!/\S/.test(joined)) throw new Error(`a line break was added after only whitespace in ${JSON.stringify(line)}`);
+      joined += next.slice(column);
+    }
+    offset += line.length + 1;
+  }
+  if (j !== beforeLines.length) throw new Error(`before has ${beforeLines.length - j} more lines than the input`);
+}
+
+// Where line `line` (0-based) of text starts.
+const lineStartOf = (text, line) => text.split('\n').slice(0, line).reduce((n, l) => n + l.length + 1, 0);
+
+function checkSentencePlan(text) {
+  const original = String(text);
+  const plan = cutupModule.planCutUp(text, 'sentence-shuffle', { lineWidth: 40 });
+  if (text !== original) throw new Error('planCutUp() changed its input');
+  const sentenceCount = tokenize(text, 'sentence').length;
+  if (sentenceCount < 2) {
+    if (plan.pieces.length !== 0 || plan.before !== text || plan.after !== text) {
+      throw new Error(`${sentenceCount} sentences, but a cut: ${JSON.stringify(plan)}`);
+    }
+    return plan;
+  }
+  const { before, after } = plan;
+  checkOnlyBreaksAdded(text, before);
+
+  // Every sentence starts its own line of before; that line up to the next
+  // sentence's is its block. Lines before the first sentence stay on top.
+  const beforeLines = before.split('\n');
+  const starts = sentenceStartsForTest(before);
+  if (starts.length !== sentenceCount) throw new Error(`before has ${starts.length} sentences, the input ${sentenceCount}`);
+  const startLines = starts.map(start => {
+    const { line, column } = lineAndColumn(before, start);
+    if (/\S/.test(beforeLines[line].slice(0, column))) throw new Error(`a sentence starts partway along line ${line} of before: ${JSON.stringify(beforeLines[line])}`);
+    return line;
+  });
+  const top = beforeLines.slice(0, startLines[0]);
+  const blocks = startLines.map((line, k) => beforeLines.slice(line, k + 1 < startLines.length ? startLines[k + 1] : beforeLines.length));
+
+  if (plan.pieces.length !== blocks.length) throw new Error(`${plan.pieces.length} pieces for ${blocks.length} sentences`);
+  const landed = plan.pieces.map((piece, k) => {
+    if (piece.from[0] !== starts[k]) throw new Error(`piece ${k} starts at ${piece.from[0]} in before, its sentence at ${starts[k]}`);
+    const toLine = lineAndColumn(after, piece.to[0]).line;
+    const inBlockBefore = piece.from[0] - lineStartOf(before, startLines[k]);
+    const inBlockAfter = piece.to[0] - lineStartOf(after, toLine);
+    if (inBlockBefore !== inBlockAfter) throw new Error(`piece ${k} starts ${inBlockBefore} characters into its block in before, ${inBlockAfter} in after`);
+    for (let offset = 0; piece.from[0] + offset < piece.from[1]; offset++) {
+      const b = piece.from[0] + offset;
+      const a = piece.to[0] + offset;
+      if (/\s/.test(before[b])) continue;
+      const columnBefore = lineAndColumn(before, b).column;
+      const columnAfter = lineAndColumn(after, a).column;
+      if (after[a] !== before[b] || columnAfter !== columnBefore) {
+        throw new Error(`${JSON.stringify(before[b])} of sentence ${k} is at column ${columnBefore} in before, but after has ${JSON.stringify(after[a])} at column ${columnAfter}`);
+      }
+    }
+    return { toLine, lines: blocks[k] };
+  }).sort((x, y) => x.toLine - y.toLine);
+
+  let line = top.length;
+  for (const block of landed) {
+    if (block.toLine !== line) throw new Error(`a sentence lands on line ${block.toLine} of after, its block starts on line ${line}`);
+    line += block.lines.length;
+  }
+  const expectedAfter = [...top, ...landed.flatMap(block => block.lines)].join('\n');
+  if (after !== expectedAfter) throw new Error(`after is not before's sentence blocks reordered:\n${after}\nexpected\n${expectedAfter}`);
+  if (after.split('\n').length !== beforeLines.length) throw new Error(`after has ${after.split('\n').length} lines, before ${beforeLines.length}`);
+  const longest = longestLine(text);
+  if (longestLine(before) > longest || longestLine(after) > longest) {
+    throw new Error(`a line is longer than the input's longest (${longest}): ${longestLine(before)} in before, ${longestLine(after)} in after`);
+  }
+  if (!sameWords(after, text)) throw new Error(`words changed: ${JSON.stringify(after)}`);
+  if (countSentences(after) !== countSentences(text)) throw new Error(`sentence count ${countSentences(text)} -> ${countSentences(after)}`);
+  return plan;
+}
+
 const planTestCases = [
   {
     name: 'planCutUp() is exported',
@@ -1429,35 +1578,28 @@ const planTestCases = [
       }
     },
   },
-  // Sentence Shuffle (#98): one sentence per line in before and after, so
-  // every sentence moves straight up or down as one block.
-  ...[
-    ...GOLDEN_MASTER_INPUTS.map(text => ({ name: JSON.stringify(text.slice(0, 30)), text })),
-    { name: 'the default text', text: DEFAULT_INPUT_TEXT },
-    { name: 'the default text wrapped at 40', text: wrapTextForTest(DEFAULT_INPUT_TEXT, 40) },
-  ].map(({ name, text }) => ({
-    name: `sentence-shuffle on ${name}: before and after hold one sentence per line, and every piece starts at a line start in both`,
+  // Sentence Shuffle (#98, PR #104): the text keeps its line breaks, a
+  // sentence that starts partway along a line moves to its own line, padded
+  // so its characters keep their columns, and the sentences move straight up
+  // or down as blocks of whole lines.
+  {
+    name: "sentence-shuffle on the PR #104 example: before keeps the line breaks and breaks a line only where a sentence starts partway along it, padded to that sentence's column",
     check: () => {
-      const sentences = tokenize(text, 'sentence');
-      for (const seed of PLAN_SEEDS) {
-        const plan = withSeededRandom(seed, () => cutupModule.planCutUp(text, 'sentence-shuffle', { lineWidth: 40 }));
-        if (sentences.length < 2) {
-          if (plan.pieces.length !== 0 || plan.after !== text) throw new Error(`${sentences.length} sentences, but a cut: ${JSON.stringify(plan)}`);
-          continue;
-        }
-        if (JSON.stringify(plan.before.split('\n')) !== JSON.stringify(sentences)) {
-          throw new Error(`before is ${JSON.stringify(plan.before)}, not the sentences one per line`);
-        }
-        const afterLines = plan.after.split('\n');
-        if (afterLines.length !== sentences.length) throw new Error(`after has ${afterLines.length} lines for ${sentences.length} sentences`);
-        if (JSON.stringify([...afterLines].sort()) !== JSON.stringify([...sentences].sort())) {
-          throw new Error(`the lines of after are not the sentences: ${JSON.stringify(plan.after)}`);
-        }
-        for (const piece of plan.pieces) {
-          if (lineAndColumn(plan.before, piece.from[0]).column !== 0) throw new Error(`a piece starts mid-line in before at ${piece.from[0]}`);
-          if (lineAndColumn(plan.after, piece.to[0]).column !== 0) throw new Error(`a piece starts mid-line in after at ${piece.to[0]}`);
-        }
+      const plan = cutupModule.planCutUp(OWNER_SENTENCE_EXAMPLE, 'sentence-shuffle', { lineWidth: 40 });
+      if (plan.before !== OWNER_SENTENCE_EXAMPLE_LAYOUT) {
+        throw new Error(`before is\n${plan.before}\nexpected\n${OWNER_SENTENCE_EXAMPLE_LAYOUT}`);
       }
+    },
+  },
+  ...SENTENCE_LAYOUT_INPUTS.map(({ name, text }) => ({
+    name: `sentence-shuffle on ${name}: before is the input with breaks added only before sentences, after is before's sentence blocks reordered verbatim, every character keeps its column, and each piece starts at its sentence in both`,
+    check: () => {
+      let reordered = false;
+      for (const seed of PLAN_SEEDS) {
+        const plan = withSeededRandom(seed, () => checkSentencePlan(text));
+        if (plan.after !== plan.before) reordered = true;
+      }
+      if (tokenize(text, 'sentence').length >= 2 && !reordered) throw new Error('no seed reordered the sentences');
     },
   })),
 ];
