@@ -168,6 +168,7 @@ sun. The dog    slept in the</pre>
       <h3>Fold-In</h3>
       <p>
         Splits the lines into a first and second half, then alternates between them.
+        Lines longer than the line width are wrapped first.
       </p>
       <div class="example">
         <div><strong>Input:</strong>
@@ -189,6 +190,7 @@ Line 4</pre>
       <h3>Line Shuffle</h3>
       <p>
         Shuffles whole lines, keeping each line intact.
+        Lines longer than the line width are wrapped first.
       </p>
       <div class="example">
         <div><strong>Input:</strong>
@@ -208,6 +210,7 @@ The dog ran in the park.</pre>
       <h3>Sentence Shuffle</h3>
       <p>
         Splits the text into sentences at . ! or ? and shuffles them.
+        The result is wrapped to the line width.
       </p>
       <div class="example">
         <div><strong>Input:</strong>
@@ -223,6 +226,7 @@ The dog ran in the park.</pre>
       <h3>Word Scramble</h3>
       <p>
         Shuffles every word in the text.
+        The result is wrapped to the line width.
       </p>
       <div class="example">
         <div><strong>Input:</strong>

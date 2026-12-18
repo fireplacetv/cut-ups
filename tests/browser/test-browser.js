@@ -433,6 +433,32 @@ function overlapVertically(a, b) {
   return a.top < b.bottom && b.top < a.bottom;
 }
 
+// Long lines are wrapped on load, paste, Random Wikipedia and line cuts (#89).
+const LONG_PARAGRAPH = 'Pasted prose usually arrives as one long line per paragraph, so it has to be wrapped to the line width before the line methods can cut it into anything worth shuffling.';
+const longestLine = text => Math.max(...text.split('\n').map(line => line.length));
+const wordsOf = text => text.split(/\s+/).filter(Boolean).join(' ');
+
+// Moves the line width slider (hidden below 1280px, but still the one source of the width).
+async function setWidth(page, width) {
+  await page.$eval('#widthSlider', (slider, value) => {
+    slider.value = String(value);
+    slider.dispatchEvent(new Event('input'));
+  }, width);
+  assert(await page.textContent('#widthValue') === String(width), `the width shows ${await page.textContent('#widthValue')}, not ${width}`);
+}
+
+// A Wikipedia API response with one article whose lead is a single long line.
+const MOCK_ARTICLE_TITLE = 'Mock Article';
+const MOCK_ARTICLE_LEAD = Array(12).fill('The mock article has one long line per paragraph, as Wikipedia extracts do.').join(' ');
+async function mockWikipedia(page) {
+  await page.route(url => url.hostname.endsWith('wikipedia.org'), route => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    headers: { 'Access-Control-Allow-Origin': '*' },
+    body: JSON.stringify({ query: { pages: { 1: { title: MOCK_ARTICLE_TITLE, extract: MOCK_ARTICLE_LEAD } } } }),
+  }));
+}
+
 function assert(condition, message) {
   if (!condition) {
     throw new Error(message);
@@ -917,6 +943,9 @@ const tests = [
       assert(await shownWidth() === '80ch', `the width shows ${await shownWidth()}`);
 
       // A press does to the text what moving the slider does, and Wrap Text then wraps at the new width.
+      // The text loads already wrapped at 80 (#89), so start from the unwrapped prose,
+      // which Wrap Text at 80 changes too.
+      await page.fill('#input', DEFAULT_INPUT_TEXT);
       const original = await text();
       await narrower.click();
       assert(await shownWidth() === `${80 - WIDTH_BUTTON_STEP}ch`, `after -: ${await shownWidth()}`);
@@ -1361,6 +1390,118 @@ const tests = [
       assert(text.height >= 450, `the textarea is ${text.height}px tall`);
       const name = await accessibleName(page, '#input');
       assert(name?.toLowerCase() === 'your text:', `the textarea is named "${name}"`);
+    },
+  },
+  {
+    name: 'on load at width 80 the text is wrapped to more than 3 lines, none over 80, Undo is disabled, and changing the width does not rewrap it',
+    run: async ({ page }) => {
+      assert(await page.textContent('#widthValue') === '80', `the width is ${await page.textContent('#widthValue')} on load`);
+      const text = await page.inputValue('#input');
+      const lines = text.split('\n').length;
+      assert(lines > 3, `the text has ${lines} lines on load`);
+      assert(longestLine(text) <= 80, `a line is ${longestLine(text)} characters on load`);
+      assert(wordsOf(text) === wordsOf(DEFAULT_INPUT_TEXT), 'the loaded text is not the default text');
+      assert(await page.isDisabled('#undoButton'), 'Undo is enabled on load');
+      await setWidth(page, 40);
+      assert(await page.inputValue('#input') === text, 'changing the width rewrapped the text');
+    },
+  },
+  {
+    name: 'Fold-In on the loaded text gives more than 3 lines, none over 80; at width 40 a typed long line is not wrapped until Line Shuffle, which leaves no line over 40',
+    run: async ({ page }) => {
+      await page.click(control('fold-in'));
+      const folded = await page.inputValue('#input');
+      assert(folded.split('\n').length > 3, `Fold-In gave ${folded.split('\n').length} lines`);
+      assert(longestLine(folded) <= 80, `after Fold-In a line is ${longestLine(folded)} characters`);
+      await setWidth(page, 40);
+      await page.fill('#input', '');
+      await page.focus('#input');
+      await page.keyboard.type(LONG_PARAGRAPH);
+      assert(await page.inputValue('#input') === LONG_PARAGRAPH, 'typing changed the typed text');
+      await page.click(control('line-shuffle'));
+      const shuffled = await page.inputValue('#input');
+      assert(longestLine(shuffled) <= 40, `after Line Shuffle a line is ${longestLine(shuffled)} characters: ${JSON.stringify(shuffled)}`);
+      assert(shuffled.split('\n').length > 3, `Line Shuffle gave ${shuffled.split('\n').length} lines`);
+    },
+  },
+  {
+    name: 'at width 40 a paste into the middle of the text is wrapped in place of the selection, leaves the text around it as it was, puts the cursor after it, and records no Undo step',
+    run: async ({ page }) => {
+      await setWidth(page, 40);
+      const original = await page.inputValue('#input');
+      // Select the second word of the second paragraph, so the paste replaces it.
+      const start = original.indexOf('\n\n') + 2 + original.slice(original.indexOf('\n\n') + 2).indexOf(' ') + 1;
+      const end = original.indexOf(' ', start);
+      const [before, after] = [original.slice(0, start), original.slice(end)];
+      await page.focus('#input');
+      await page.$eval('#input', (el, [from, to]) => el.setSelectionRange(from, to), [start, end]);
+      await page.evaluate(text => navigator.clipboard.writeText(text), LONG_PARAGRAPH);
+      await page.keyboard.press('ControlOrMeta+V');
+      const result = await page.evaluate(() => {
+        const el = document.getElementById('input');
+        return { text: el.value, start: el.selectionStart, end: el.selectionEnd, undo: document.getElementById('undoButton').disabled };
+      });
+      assert(result.text.startsWith(before), 'the text before the paste changed');
+      assert(result.text.endsWith(after), 'the text after the paste changed');
+      const pasted = result.text.slice(before.length, result.text.length - after.length);
+      assert(wordsOf(pasted) === wordsOf(LONG_PARAGRAPH), `the pasted text is ${JSON.stringify(pasted)}`);
+      assert(pasted.includes('\n') && longestLine(pasted) <= 40, `the pasted text is not wrapped to 40: ${JSON.stringify(pasted)}`);
+      const cursor = before.length + pasted.length;
+      assert(result.start === cursor && result.end === cursor, `the cursor is at ${result.start}-${result.end}, not ${cursor}`);
+      assert(result.undo, 'the paste recorded an Undo step');
+    },
+  },
+  {
+    name: 'at width 40 Random Wikipedia appends the article wrapped to 40, and one Undo restores the text from before the insert',
+    run: async ({ page }) => {
+      await mockWikipedia(page);
+      await setWidth(page, 40);
+      const original = await page.inputValue('#input');
+      await page.click('#wikipediaButton');
+      await page.waitForFunction(() => !document.getElementById('wikipediaButton').disabled);
+      const text = await page.inputValue('#input');
+      const prefix = `${original.trimEnd()}\n\n`;
+      assert(text.startsWith(prefix), `the insert did not append after the text: ${JSON.stringify(text.slice(0, 200))}`);
+      const added = text.slice(prefix.length);
+      assert(wordsOf(added) === wordsOf(`${MOCK_ARTICLE_TITLE} ${MOCK_ARTICLE_LEAD}`), `the appended text is ${JSON.stringify(added)}`);
+      assert(longestLine(added) <= 40, `an appended line is ${longestLine(added)} characters`);
+      await page.click('#undoButton');
+      assert(await page.inputValue('#input') === original, 'one Undo did not restore the text from before the insert');
+      assert(await page.isDisabled('#undoButton'), 'Undo is still enabled after undoing the insert');
+    },
+  },
+  {
+    name: 'at width 40 Sentence Shuffle and Word Scramble on the loaded text each leave more than one line, none over 40',
+    run: async ({ page }) => {
+      await setWidth(page, 40);
+      const loaded = await page.inputValue('#input');
+      for (const method of ['sentence-shuffle', 'word-scramble']) {
+        await page.fill('#input', loaded);
+        await page.click(control(method));
+        const result = await page.inputValue('#input');
+        assert(wordsOf(result).split(' ').sort().join(' ') === wordsOf(loaded).split(' ').sort().join(' '), `${method} changed the words`);
+        assert(result.split('\n').length > 1, `${method} gave ${result.split('\n').length} line`);
+        assert(longestLine(result) <= 40, `after ${method} a line is ${longestLine(result)} characters`);
+      }
+    },
+  },
+  {
+    name: 'the help for Fold-In and Line Shuffle says long lines are wrapped first, and for Sentence Shuffle and Word Scramble that the result is wrapped to the line width',
+    run: async ({ page }) => {
+      const texts = await page.$$eval('#helpDialog .method-help', sections => sections.map(s => s.textContent.replace(/\s+/g, ' ')));
+      const sectionFor = heading => {
+        const section = texts.find(text => text.trim().startsWith(heading));
+        assert(section, `no help section for ${heading}`);
+        return section;
+      };
+      for (const heading of ['Fold-In', 'Line Shuffle']) {
+        const section = sectionFor(heading);
+        assert(/lines longer than the line width are wrapped first/i.test(section), `the ${heading} help does not say long lines are wrapped first: ${section}`);
+      }
+      for (const heading of ['Sentence Shuffle', 'Word Scramble']) {
+        const section = sectionFor(heading);
+        assert(/the result is wrapped to the line width/i.test(section), `the ${heading} help does not say the result is wrapped to the line width: ${section}`);
+      }
     },
   },
   {

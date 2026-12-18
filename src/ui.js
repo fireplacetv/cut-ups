@@ -1,4 +1,4 @@
-import { cutUp, smartWrap } from './cutup.js';
+import { cutUp, smartWrap, wrapLongLines } from './cutup.js';
 import { DEFAULT_LINE_WIDTH, WIDTH_SLIDER_MIN, WIDTH_SLIDER_MAX, WIDTH_SLIDER_STEP, WIDTH_BUTTON_STEP, DEFAULT_INPUT_TEXT, COPY_STATUS_CLEAR_MS, WIKIPEDIA_STATUS_CLEAR_MS, TOOLTIP_HOVER_DELAY_MS, TOOLTIP_LONG_PRESS_MS, TOOLTIP_GAP_PX, TOOLTIP_EDGE_PX } from './constants.js';
 import { getSelectedMethod, setSelectedMethod, getSelectedWidth, setSelectedWidth } from './state.js';
 import { fetchRandomWikipediaText, appendSourceText } from './wikipedia.js';
@@ -39,9 +39,10 @@ export function initializeUI() {
   widthSlider.value = getSelectedWidth();
   showWidth();
 
-  // Preload sample text so first-time users have something to cut up.
+  // Preload sample text so first-time users have something to cut up,
+  // wrapped so Fold-In and Line Shuffle have lines to cut. Not an Undo step.
   if (!inputEl.value) {
-    inputEl.value = DEFAULT_INPUT_TEXT;
+    inputEl.value = wrapLongLines(DEFAULT_INPUT_TEXT, getSelectedWidth());
   }
 
   // Typing is not recorded step by step; typed edits are simply part of the
@@ -152,7 +153,8 @@ export function initializeUI() {
 
     try {
       const { text } = await fetchRandomWikipediaText();
-      setInputText(appendSourceText(inputEl.value, text));
+      // Wrapped before the one setInputText(), so a single Undo removes the insert.
+      setInputText(appendSourceText(inputEl.value, wrapLongLines(text, getSelectedWidth())));
       inputEl.scrollTop = inputEl.scrollHeight;
       wikipediaStatus.clear();
     } catch (error) {
@@ -200,6 +202,17 @@ export function initializeUI() {
 
   widthNarrower.addEventListener('click', () => stepWidth(-1));
   widthWider.addEventListener('click', () => stepWidth(1));
+
+  // Pasted text is wrapped to the line width as it goes in. Like typing, a
+  // paste is not an Undo step, and the text already there is not rewrapped.
+  inputEl.addEventListener('paste', event => {
+    const pasted = event.clipboardData?.getData('text/plain');
+    if (!pasted) {
+      return;
+    }
+    event.preventDefault();
+    inputEl.setRangeText(wrapLongLines(pasted, getSelectedWidth()), inputEl.selectionStart, inputEl.selectionEnd, 'end');
+  });
 
   wrapButton.addEventListener('click', performWrap);
   undoButton.addEventListener('click', () => restoreFrom(undo(history, inputEl.value)));
