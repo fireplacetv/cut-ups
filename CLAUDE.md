@@ -149,8 +149,8 @@ Feature and fix work is done by a repeatable loop of Claude Code agents:
   older items and PRs refer to `B-NNN` ids, and each migrated issue says which one it was.
 - **Priority:** the user's call, made outside the repo (for example on a project board). No
   command picks the next item.
-- **Intake:** `/backlog <idea or changes in plain words>` shapes issues with the user in
-  conversation and files them only once they say to. It splits big features into an epic with
+- **Intake:** `/backlog <idea or changes in plain words>` shapes issues and files them,
+  asking the user only about real open questions. It splits big features into an epic with
   sub-issues. `/backlog` with no arguments reviews the open issues.
 - **Run:** `/implement <N> [<M> ...]` implements issue `#N`, or several issues together on
   one branch and one PR. It refuses closed, `blocked` or `epic` issues, issues still blocked by
