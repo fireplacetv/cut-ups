@@ -1,0 +1,1206 @@
+import * as cutupModule from '../../src/cutup.js';
+import { buildExportFilename, buildExportPayload } from '../../src/export.js';
+import { createHistory, record, undo, redo } from '../../src/history.js';
+import { HISTORY_LIMIT, METHODS, DEFAULT_INPUT_TEXT } from '../../src/constants.js';
+import { readFileSync } from 'node:fs';
+
+// Read through the module namespace so a missing export fails only the tests
+// that use it, not the whole file at import time.
+const { cutUp, tokenize, smartWrap, reassemble, wrapLongLines } = cutupModule;
+
+// Each case exercises one method against the invariants documented in
+// CLAUDE.md ("Key Invariants"): word/sentence count preservation, and
+// exact-match behavior for empty/single-chunk input. `checksWordCount` and
+// `checksSentenceCount` opt a case into the corresponding invariant check
+// below; `expected` opts into an exact string match instead.
+const testCases = [
+  {
+    name: 'quadrant with standard text',
+    input: 'The quick brown fox\njumps over the lazy dog\nand runs away',
+    method: 'quadrant',
+    options: { lineWidth: 80 },
+    checksWordCount: true,
+  },
+  {
+    name: 'word-scramble preserves word list',
+    input: 'apple banana cherry date',
+    method: 'word-scramble',
+    checksWordCount: true,
+  },
+  {
+    name: 'fold-in interleaves lines',
+    input: 'line1\nline2\nline3\nline4',
+    method: 'fold-in',
+    checksWordCount: true,
+  },
+  {
+    // Fold-In's tooltip says it "Interleaves the lines of the two halves"
+    // (#85), so the description can't drift from what the code does.
+    name: 'fold-in interleaves the lines of the two halves: lines 1..4 give 1 3 2 4',
+    input: '1\n2\n3\n4',
+    method: 'fold-in',
+    expected: '1\n3\n2\n4',
+  },
+  {
+    name: 'line-shuffle preserves lines',
+    input: 'first line\nsecond line\nthird line',
+    method: 'line-shuffle',
+    checksWordCount: true,
+  },
+  {
+    name: 'sentence-shuffle preserves sentences',
+    input: 'First sentence. Second sentence. Third sentence.',
+    method: 'sentence-shuffle',
+    checksSentenceCount: true,
+  },
+  {
+    name: 'empty input returns empty',
+    input: '',
+    method: 'word-scramble',
+    expected: ''
+  },
+  {
+    name: 'single word returns input',
+    input: 'hello',
+    method: 'word-scramble',
+    expected: 'hello'
+  },
+  {
+    name: 'single line returns input',
+    input: 'hello world',
+    method: 'line-shuffle',
+    expected: 'hello world'
+  },
+];
+
+function countWords(text) {
+  return text.split(/\s+/).filter(w => w.length > 0).length;
+}
+
+// Counts sentence terminators rather than reusing cutup.js's tokenize(),
+// so this check stays an independent verification of the sentence-shuffle
+// invariant instead of testing the implementation against itself.
+function countSentences(text) {
+  return text.match(/[.!?]+/g)?.length || 0;
+}
+
+/**
+ * Runs all testCases against cutUp() and logs pass/fail per case plus a
+ * summary. Intended to be run directly via `node tests/regression/test-regression.js`.
+ * @returns {boolean} True if every test case passed.
+ */
+function runRegressionTests() {
+  console.log('=== REGRESSION TESTS ===\n');
+
+  let passed = 0;
+  let failed = 0;
+
+  testCases.forEach(test => {
+    try {
+      const result = cutUp(test.input, test.method, test.options || {});
+
+      // Test: Word count preservation
+      if (test.checksWordCount) {
+        const resultWords = countWords(result);
+        const inputWords = countWords(test.input);
+        if (resultWords !== inputWords) {
+          throw new Error(
+            `Word count mismatch: expected ${inputWords}, got ${resultWords}`
+          );
+        }
+      }
+
+      // Test: Sentence count preservation
+      if (test.checksSentenceCount) {
+        const resultSentences = countSentences(result);
+        const inputSentences = countSentences(test.input);
+        if (resultSentences !== inputSentences) {
+          throw new Error(
+            `Sentence count mismatch: expected ${inputSentences}, got ${resultSentences}`
+          );
+        }
+      }
+
+      // Test: Exact match
+      if (test.expected !== undefined) {
+        if (result !== test.expected) {
+          throw new Error(
+            `Output mismatch:\nExpected: "${test.expected}"\nGot: "${result}"`
+          );
+        }
+      }
+
+      console.log(`✓ PASS: ${test.name}`);
+      passed++;
+    } catch (err) {
+      console.log(`✗ FAIL: ${test.name}`);
+      console.log(`  Error: ${err.message}\n`);
+      failed++;
+    }
+  });
+
+  console.log(`\n=== SUMMARY ===`);
+  console.log(`Passed: ${passed}`);
+  console.log(`Failed: ${failed}`);
+  console.log(`Total: ${passed + failed}`);
+
+  return failed === 0;
+}
+
+// Cases for smartWrap() (the "Wrap Text" tool), exercised separately from the
+// cutUp() suite above since it isn't a cut-up method. Each case supplies a custom
+// `check(result)` that throws on failure, mirroring the invariant checks
+// used for cutUp() cases.
+const smartWrapTestCases = [
+  {
+    name: 'collapses wide gaps between words',
+    input: 'The     quick   brown      fox',
+    width: 80,
+    check: result => {
+      if (result !== 'The quick brown fox') {
+        throw new Error(`Expected gaps collapsed, got: "${result}"`);
+      }
+    },
+  },
+  {
+    name: 'caps runs of 3+ linebreaks at 2',
+    input: 'First paragraph.\n\n\n\n\nSecond paragraph.',
+    width: 80,
+    check: result => {
+      if (result !== 'First paragraph.\n\nSecond paragraph.') {
+        throw new Error(`Expected linebreaks capped at 2, got: "${result}"`);
+      }
+    },
+  },
+  {
+    name: 'preserves a single paragraph break',
+    input: 'First paragraph text here.\n\nSecond paragraph text here.',
+    width: 80,
+    check: result => {
+      const breaks = result.match(/\n{2,}/g) || [];
+      if (breaks.length !== 1 || breaks[0] !== '\n\n') {
+        throw new Error(`Expected exactly one "\\n\\n" break, got: "${result}"`);
+      }
+    },
+  },
+  {
+    name: 'preserves word count',
+    input: 'alpha    beta\ngamma\n\n\ndelta      epsilon',
+    width: 80,
+    check: result => {
+      const inputWords = countWords('alpha beta gamma delta epsilon');
+      const resultWords = countWords(result);
+      if (resultWords !== inputWords) {
+        throw new Error(`Word count mismatch: expected ${inputWords}, got ${resultWords}`);
+      }
+    },
+  },
+  {
+    name: 'empty input returns empty',
+    input: '',
+    width: 80,
+    check: result => {
+      if (result !== '') {
+        throw new Error(`Expected empty output, got: "${result}"`);
+      }
+    },
+  },
+  {
+    name: 'drops a paragraph made only of spaces',
+    input: 'a\n\n   \n\nb',
+    width: 80,
+    check: result => {
+      if (result !== 'a\n\nb') {
+        throw new Error(`Expected "a\\n\\nb", got: ${JSON.stringify(result)}`);
+      }
+    },
+  },
+  {
+    name: 'trims leading and trailing blank lines',
+    input: '\n\n \t\n\nalpha beta\n\ngamma\n\n\t \n\n\n',
+    width: 80,
+    check: result => {
+      if (result !== 'alpha beta\n\ngamma') {
+        throw new Error(`Expected "alpha beta\\n\\ngamma", got: ${JSON.stringify(result)}`);
+      }
+    },
+  },
+  {
+    // Quadrant pads with spaces, so its output is the main thing Wrap Text tidies.
+    name: 'wrapped quadrant output at width 40 has no whitespace-only line and keeps every word',
+    input: (() => {
+      const quadrantInput = 'The quick brown fox jumps over the lazy dog. A journey of a thousand miles ' +
+        'begins with a single step.\n\nTo be or not to be, that is the question. All that glitters is not gold.';
+      return cutUp(quadrantInput, 'quadrant', { lineWidth: 40 });
+    })(),
+    width: 40,
+    check: (result, input) => {
+      const blankLine = result.split('\n').find(line => line.length > 0 && line.trim() === '');
+      if (blankLine !== undefined) {
+        throw new Error(`Found a whitespace-only line in: ${JSON.stringify(result)}`);
+      }
+      if (/\n\s*\n\s*\n/.test(result)) {
+        throw new Error(`Found two blank lines in a row in: ${JSON.stringify(result)}`);
+      }
+      if (countWords(result) !== countWords(input)) {
+        throw new Error(`Word count mismatch: expected ${countWords(input)}, got ${countWords(result)}`);
+      }
+    },
+  },
+];
+
+/**
+ * Runs all smartWrapTestCases against smartWrap() and logs
+ * pass/fail per case plus a summary.
+ * @returns {boolean} True if every test case passed.
+ */
+function runSmartWrapTests() {
+  console.log('\n=== WRAP TEXT TESTS ===\n');
+
+  let passed = 0;
+  let failed = 0;
+
+  smartWrapTestCases.forEach(test => {
+    try {
+      const result = smartWrap(test.input, test.width);
+      test.check(result, test.input);
+      console.log(`✓ PASS: ${test.name}`);
+      passed++;
+    } catch (err) {
+      console.log(`✗ FAIL: ${test.name}`);
+      console.log(`  Error: ${err.message}\n`);
+      failed++;
+    }
+  });
+
+  console.log(`\n=== SUMMARY ===`);
+  console.log(`Passed: ${passed}`);
+  console.log(`Failed: ${failed}`);
+  console.log(`Total: ${passed + failed}`);
+
+  return failed === 0;
+}
+
+// Guards against regressing the fix for reassemble()'s missing 'quadrant'
+// case, which previously fell through to the default `chunks.join('')` and
+// concatenated grid rows with no separator at all — losing every row break
+// and gluing words together wherever a row filled exactly to its padded
+// width. See tests below for the direct reassemble() check and an
+// integration check that cutUp('quadrant') produces real line breaks.
+const reassembleTestCases = [
+  {
+    name: 'reassemble joins quadrant rows with newlines',
+    check: () => {
+      const result = reassemble(['row1', 'row2', 'row3'], 'quadrant');
+      if (result !== 'row1\nrow2\nrow3') {
+        throw new Error(`Expected rows joined by newline, got: "${result}"`);
+      }
+    },
+  },
+  {
+    name: 'cutUp quadrant output contains line breaks',
+    check: () => {
+      const input = 'The quick brown fox\njumps over the lazy dog\nand runs away\ninto the forest at night';
+      const result = cutUp(input, 'quadrant', { lineWidth: 20 });
+      if (!result.includes('\n')) {
+        throw new Error(`Expected quadrant output to contain line breaks, got: "${result}"`);
+      }
+    },
+  },
+];
+
+/**
+ * Runs all reassembleTestCases and logs pass/fail per case plus a summary.
+ * @returns {boolean} True if every test case passed.
+ */
+function runReassembleTests() {
+  console.log('\n=== REASSEMBLE TESTS ===\n');
+
+  let passed = 0;
+  let failed = 0;
+
+  reassembleTestCases.forEach(test => {
+    try {
+      test.check();
+      console.log(`✓ PASS: ${test.name}`);
+      passed++;
+    } catch (err) {
+      console.log(`✗ FAIL: ${test.name}`);
+      console.log(`  Error: ${err.message}\n`);
+      failed++;
+    }
+  });
+
+  console.log(`\n=== SUMMARY ===`);
+  console.log(`Passed: ${passed}`);
+  console.log(`Failed: ${failed}`);
+  console.log(`Total: ${passed + failed}`);
+
+  return failed === 0;
+}
+
+// Guards against regressing the prepareQuadrantLines() fix for quadrant's
+// word-splitting bug: quadrantCut2D() cuts each line at a fixed character
+// column, which used to frequently land in the middle of a word (or, in an
+// earlier version of the fix, glue two adjacent words together with no
+// separator when a half-line filled exactly to its wrap width). Each case
+// runs cutUp('quadrant') many times across a spread of widths and asserts
+// every whitespace-separated token in the output is one of the known
+// vocabulary words - a corrupted (split or glued) token won't match any of
+// them. The vocabulary words are chosen so no two can concatenate into a
+// third: this is not an exhaustive check, but exact-match golden strings
+// aren't possible since quadrantCut2D()'s quadrant shuffle is randomized.
+const QUADRANT_VOCAB = [
+  'alpha', 'beta', 'gamma', 'delta', 'epsilon', 'zeta', 'eta', 'theta',
+  'iota', 'kappa', 'lambda', 'sigma', 'omega', 'quokka', 'narwhal',
+];
+
+function randomQuadrantText(wordCount) {
+  const words = [];
+  for (let i = 0; i < wordCount; i++) {
+    words.push(QUADRANT_VOCAB[Math.floor(Math.random() * QUADRANT_VOCAB.length)]);
+  }
+  return words.join(' ');
+}
+
+const quadrantWordIntegrityTestCases = [
+  {
+    name: 'quadrant never splits or glues words across a spread of widths',
+    check: () => {
+      const vocabSet = new Set(QUADRANT_VOCAB);
+      const widths = [10, 15, 20, 24, 31, 40, 55, 80];
+
+      for (const lineWidth of widths) {
+        for (let trial = 0; trial < 5; trial++) {
+          const input = randomQuadrantText(20 + trial * 3);
+          const result = cutUp(input, 'quadrant', { lineWidth });
+          const tokens = result.split(/\s+/).filter(t => t.length > 0);
+
+          for (const token of tokens) {
+            if (!vocabSet.has(token)) {
+              throw new Error(
+                `lineWidth ${lineWidth}: corrupted token "${token}" in output "${result}" for input "${input}"`
+              );
+            }
+          }
+        }
+      }
+    },
+  },
+  {
+    // B-001: with an odd number N of composed lines, the bottom half used to
+    // get one more line than the top, every quadrant was padded to that
+    // length, and the output had N + 1 rows with a blank cell mid-block
+    // (and, whenever the two shorter quadrants shared a row band, a fully
+    // blank row). The extra line is now held out of the shuffle and
+    // appended as the last row, so row count must equal composed line count.
+    name: 'quadrant output has one row per composed line and no blank rows',
+    check: () => {
+      // Known case worked out by hand: at lineWidth 10 the half-line wrap
+      // width is 4, so each token is its own half-line: 10 half-lines,
+      // paired into 5 composed lines.
+      const fixed = [
+        { input: 'a1 b2 c3 d4 e5 f6 g7 h8 i9 j10', lineWidth: 10, composed: 5 },
+      ];
+
+      // Generated cases use unique tokens of one fixed length (TOKEN_LEN) so
+      // the composed line count has a closed form independent of
+      // cutup.js: each half-line (wrap width halfWidth - 1) holds
+      // floor(halfWidth / (TOKEN_LEN + 1)) tokens, and half-lines pair up
+      // two per composed line. Every token must be shorter than halfWidth at
+      // the smallest width: a token of length >= halfWidth becomes its own
+      // composed line with a blank left half, and two of those shuffled
+      // side by side make a fully blank row for a reason unrelated to the
+      // row-count bug.
+      const TOKEN_LEN = 4;
+      const widths = [10, 13, 20, 24, 31, 40, 55, 80];
+      const generated = [];
+      for (const lineWidth of widths) {
+        const halfWidth = Math.floor(lineWidth / 2);
+        const perHalfLine = Math.floor(halfWidth / (TOKEN_LEN + 1));
+        for (let wordCount = 2; wordCount <= 60; wordCount += 3) {
+          const tokens = [];
+          for (let i = 0; i < wordCount; i++) {
+            tokens.push('w' + String(i).padStart(TOKEN_LEN - 1, '0'));
+          }
+          const halfLines = Math.ceil(wordCount / perHalfLine);
+          generated.push({
+            input: tokens.join(' '),
+            lineWidth,
+            composed: Math.ceil(halfLines / 2),
+          });
+        }
+      }
+
+      const cases = [...fixed, ...generated];
+      const oddCases = cases.filter(c => c.composed % 2 === 1 && c.composed >= 3);
+      if (oddCases.length < 20) {
+        throw new Error(`Expected at least 20 odd composed-line cases, got ${oddCases.length}`);
+      }
+
+      for (const { input, lineWidth, composed } of cases) {
+        if (composed < 2) continue; // single composed line: input returned unchanged
+        const inputWords = input.split(/\s+/).sort();
+
+        for (let trial = 0; trial < 10; trial++) {
+          const result = cutUp(input, 'quadrant', { lineWidth });
+          const rows = result.split('\n');
+          const where = `lineWidth ${lineWidth}, ${composed} composed lines, input "${input}"`;
+
+          if (rows.length !== composed) {
+            throw new Error(
+              `${where}: expected ${composed} rows, got ${rows.length}:\n${JSON.stringify(rows)}`
+            );
+          }
+          const blankRow = rows.findIndex(row => row.trim() === '');
+          if (blankRow !== -1) {
+            throw new Error(`${where}: row ${blankRow} is blank:\n${JSON.stringify(rows)}`);
+          }
+          const outputWords = result.split(/\s+/).filter(w => w.length > 0).sort();
+          if (JSON.stringify(outputWords) !== JSON.stringify(inputWords)) {
+            throw new Error(`${where}: output words differ from input words:\n${JSON.stringify(rows)}`);
+          }
+        }
+      }
+    },
+  },
+];
+
+/**
+ * Runs all quadrantWordIntegrityTestCases and logs pass/fail per case plus a summary.
+ * @returns {boolean} True if every test case passed.
+ */
+function runQuadrantWordIntegrityTests() {
+  console.log('\n=== QUADRANT WORD INTEGRITY TESTS ===\n');
+
+  let passed = 0;
+  let failed = 0;
+
+  quadrantWordIntegrityTestCases.forEach(test => {
+    try {
+      test.check();
+      console.log(`✓ PASS: ${test.name}`);
+      passed++;
+    } catch (err) {
+      console.log(`✗ FAIL: ${test.name}`);
+      console.log(`  Error: ${err.message}\n`);
+      failed++;
+    }
+  });
+
+  console.log(`\n=== SUMMARY ===`);
+  console.log(`Passed: ${passed}`);
+  console.log(`Failed: ${failed}`);
+  console.log(`Total: ${passed + failed}`);
+
+  return failed === 0;
+}
+
+// Cases for the pure export helpers behind the "Download .txt" button
+// (src/export.js). The Blob/anchor download itself is DOM-only and needs a
+// manual browser check. Dates are built from local components so the
+// expected filenames hold in any timezone.
+const EXPORT_TEST_DATE = new Date(2026, 0, 2, 3, 4, 5);
+
+const exportTestCases = [
+  {
+    name: 'export filename is zero-padded local timestamp ending in .txt',
+    check: () => {
+      const name = buildExportFilename(EXPORT_TEST_DATE);
+      if (name !== 'cut-up-2026-01-02-030405.txt') {
+        throw new Error(`Unexpected filename: "${name}"`);
+      }
+      const late = buildExportFilename(new Date(2026, 11, 31, 23, 59, 58));
+      if (late !== 'cut-up-2026-12-31-235958.txt') {
+        throw new Error(`Unexpected filename: "${late}"`);
+      }
+    },
+  },
+  {
+    name: 'export payload content is the text unchanged (spacing, blank lines, unicode)',
+    check: () => {
+      const quadrantOutput = cutUp('a1 b2 c3 d4 e5 f6 g7 h8 i9 j10', 'quadrant', { lineWidth: 10 });
+      const inputs = [
+        quadrantOutput,
+        '  leading and trailing spaces  \n\n\nafter blank lines\n',
+        'em dash \u2014 caf\u00e9 \u65e5\u672c\r\nCRLF line',
+      ];
+      inputs.forEach(text => {
+        const original = text.slice();
+        const payload = buildExportPayload(text, EXPORT_TEST_DATE);
+        if (payload.content !== original) {
+          throw new Error(`Content changed: ${JSON.stringify(payload.content)} !== ${JSON.stringify(original)}`);
+        }
+        if (text !== original) {
+          throw new Error('Input text was mutated');
+        }
+        if (payload.filename !== buildExportFilename(EXPORT_TEST_DATE)) {
+          throw new Error(`Unexpected payload filename: "${payload.filename}"`);
+        }
+        if (payload.mimeType !== 'text/plain;charset=utf-8') {
+          throw new Error(`Unexpected MIME type: "${payload.mimeType}"`);
+        }
+      });
+    },
+  },
+  {
+    name: 'export helpers do not mutate the date',
+    check: () => {
+      const date = new Date(EXPORT_TEST_DATE.getTime());
+      buildExportPayload('text', date);
+      if (date.getTime() !== EXPORT_TEST_DATE.getTime()) {
+        throw new Error('Date was mutated');
+      }
+    },
+  },
+];
+
+/**
+ * Runs all exportTestCases and logs pass/fail per case plus a summary.
+ * @returns {boolean} True if every test case passed.
+ */
+function runExportTests() {
+  console.log('\n=== EXPORT TESTS ===\n');
+
+  let passed = 0;
+  let failed = 0;
+
+  exportTestCases.forEach(test => {
+    try {
+      test.check();
+      console.log(`✓ PASS: ${test.name}`);
+      passed++;
+    } catch (err) {
+      console.log(`✗ FAIL: ${test.name}`);
+      console.log(`  Error: ${err.message}\n`);
+      failed++;
+    }
+  });
+
+  console.log(`\n=== SUMMARY ===`);
+  console.log(`Passed: ${passed}`);
+  console.log(`Failed: ${failed}`);
+  console.log(`Total: ${passed + failed}`);
+
+  return failed === 0;
+}
+
+// Undo/redo history (#45, src/history.js). Written against HISTORY_LIMIT, not
+// a literal 1, so they still hold if the limit is raised. The Undo and Redo
+// buttons are checked in tests/browser/test-browser.js.
+const historyTestCases = [
+  {
+    name: 'record, undo and redo round-trip the text',
+    check: () => {
+      const history = record(createHistory(), 'before');
+      const undone = undo(history, 'after');
+      if (undone?.text !== 'before') {
+        throw new Error(`undo returned ${JSON.stringify(undone?.text)}, expected "before"`);
+      }
+      if (undone.history.undo.length !== 0 || undone.history.redo.length !== 1) {
+        throw new Error(`after undo: ${JSON.stringify(undone.history)}`);
+      }
+      const redone = redo(undone.history, undone.text);
+      if (redone?.text !== 'after') {
+        throw new Error(`redo returned ${JSON.stringify(redone?.text)}, expected "after"`);
+      }
+      if (redone.history.undo.length !== 1 || redone.history.redo.length !== 0) {
+        throw new Error(`after redo: ${JSON.stringify(redone.history)}`);
+      }
+      if (undo(redone.history, redone.text)?.text !== 'before') {
+        throw new Error('undo after redo did not return "before"');
+      }
+    },
+  },
+  {
+    name: 'a new record clears the redo stack',
+    check: () => {
+      const undone = undo(record(createHistory(), 'a'), 'b');
+      const history = record(undone.history, 'c');
+      if (history.redo.length !== 0) {
+        throw new Error(`redo stack not cleared: ${JSON.stringify(history.redo)}`);
+      }
+      if (redo(history, 'd') !== null) {
+        throw new Error('redo after a new record should return nothing');
+      }
+    },
+  },
+  {
+    name: 'each stack keeps at most HISTORY_LIMIT entries, dropping the oldest first',
+    check: () => {
+      const texts = Array.from({ length: HISTORY_LIMIT + 2 }, (_, i) => `text ${i}`);
+      let history = texts.reduce((acc, text) => record(acc, text), createHistory());
+      if (JSON.stringify(history.undo) !== JSON.stringify(texts.slice(-HISTORY_LIMIT))) {
+        throw new Error(`undo stack ${JSON.stringify(history.undo)}, expected the newest ${HISTORY_LIMIT}`);
+      }
+      // Undo everything, newest first, then check redo is capped the same way.
+      let current = 'current';
+      const restored = [];
+      for (let step = undo(history, current); step; step = undo(history, current)) {
+        restored.push(step.text);
+        history = step.history;
+        current = step.text;
+      }
+      if (JSON.stringify(restored) !== JSON.stringify(texts.slice(-HISTORY_LIMIT).reverse())) {
+        throw new Error(`undo restored ${JSON.stringify(restored)}`);
+      }
+      if (history.redo.length !== HISTORY_LIMIT) {
+        throw new Error(`redo stack has ${history.redo.length} entries, expected ${HISTORY_LIMIT}`);
+      }
+      const step = undo({ undo: ['x'], redo: Array(HISTORY_LIMIT).fill('old') }, 'newest');
+      if (step.history.redo.length !== HISTORY_LIMIT || step.history.redo.at(-1) !== 'newest') {
+        throw new Error(`redo at the limit: ${JSON.stringify(step.history.redo)}`);
+      }
+    },
+  },
+  {
+    name: 'undo and redo on empty stacks return nothing',
+    check: () => {
+      const empty = createHistory();
+      if (undo(empty, 'text') !== null || redo(empty, 'text') !== null) {
+        throw new Error('expected null from undo/redo on an empty history');
+      }
+    },
+  },
+  {
+    name: 'history functions do not mutate the history passed in',
+    check: () => {
+      const history = record(createHistory(), 'a');
+      const snapshot = JSON.stringify(history);
+      record(history, 'b');
+      const undone = undo(history, 'c');
+      const undoneSnapshot = JSON.stringify(undone.history);
+      redo(undone.history, 'a');
+      if (JSON.stringify(history) !== snapshot || JSON.stringify(undone.history) !== undoneSnapshot) {
+        throw new Error('a history object was mutated');
+      }
+    },
+  },
+];
+
+/**
+ * Runs all historyTestCases and logs pass/fail per case plus a summary.
+ * @returns {boolean} True if every test case passed.
+ */
+function runHistoryTests() {
+  console.log('\n=== HISTORY TESTS ===\n');
+
+  let passed = 0;
+  let failed = 0;
+
+  historyTestCases.forEach(test => {
+    try {
+      test.check();
+      console.log(`✓ PASS: ${test.name}`);
+      passed++;
+    } catch (err) {
+      console.log(`✗ FAIL: ${test.name}`);
+      console.log(`  Error: ${err.message}\n`);
+      failed++;
+    }
+  });
+
+  console.log(`\n=== SUMMARY ===`);
+  console.log(`Passed: ${passed}`);
+  console.log(`Failed: ${failed}`);
+  console.log(`Total: ${passed + failed}`);
+
+  return failed === 0;
+}
+
+// Design-token rules from the restyle (#40): colors, fonts and radii are set
+// once in :root. How the page looks and behaves is checked in a real browser
+// by tests/browser/test-browser.js, not by matching source text.
+const COLOR_LITERAL = /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\(|\b(?:white|black|red|green|blue|gray|grey|silver|navy|maroon|orange|yellow|purple|transparent|currentcolor)\b(?!-)/i;
+
+// The stylesheet with its :root block and comments removed.
+function stylesOutsideRoot() {
+  return readFileSync(new URL('../../src/style.css', import.meta.url), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/:root\s*\{[^}]*\}/, '');
+}
+
+const styleTestCases = [
+  {
+    name: 'no color literal outside :root in src/style.css',
+    check: () => {
+      const hits = stylesOutsideRoot().split('\n').filter(line => COLOR_LITERAL.test(line));
+      if (hits.length > 0) {
+        throw new Error(`color literals outside :root: ${hits.map(line => line.trim()).join(' | ')}`);
+      }
+    },
+  },
+  {
+    name: 'every font-family and border-radius outside :root is a custom property',
+    check: () => {
+      const hits = stylesOutsideRoot().match(/(?:font-family|border-radius)\s*:[^;]*;/g)
+        ?.filter(decl => !/:\s*var\(--[\w-]+\)\s*;/.test(decl)) ?? [];
+      if (hits.length > 0) {
+        throw new Error(`not a custom property: ${hits.join(' | ')}`);
+      }
+    },
+  },
+];
+
+/**
+ * Runs all styleTestCases and logs pass/fail per case plus a summary.
+ * @returns {boolean} True if every test case passed.
+ */
+function runStyleTests() {
+  console.log('\n=== STYLE TESTS ===\n');
+
+  let passed = 0;
+  let failed = 0;
+
+  styleTestCases.forEach(test => {
+    try {
+      test.check();
+      console.log(`✓ PASS: ${test.name}`);
+      passed++;
+    } catch (err) {
+      console.log(`✗ FAIL: ${test.name}`);
+      console.log(`  Error: ${err.message}\n`);
+      failed++;
+    }
+  });
+
+  console.log(`\n=== SUMMARY ===`);
+  console.log(`Passed: ${passed}`);
+  console.log(`Failed: ${failed}`);
+  console.log(`Total: ${passed + failed}`);
+
+  return failed === 0;
+}
+
+/**
+ * Runs `cases` (each `{ name, check }`) under a heading and logs pass/fail
+ * per case plus a summary.
+ * @returns {boolean} True if every case passed.
+ */
+function runCheckCases(heading, cases) {
+  console.log(`\n=== ${heading} ===\n`);
+
+  let passed = 0;
+  let failed = 0;
+
+  cases.forEach(test => {
+    try {
+      test.check();
+      console.log(`✓ PASS: ${test.name}`);
+      passed++;
+    } catch (err) {
+      console.log(`✗ FAIL: ${test.name}`);
+      console.log(`  Error: ${err.message}\n`);
+      failed++;
+    }
+  });
+
+  console.log(`\n=== SUMMARY ===`);
+  console.log(`Passed: ${passed}`);
+  console.log(`Failed: ${failed}`);
+  console.log(`Total: ${passed + failed}`);
+
+  return failed === 0;
+}
+
+// Input validation (#43, part 1). Each bad argument must throw a deliberate
+// validation Error that names the argument, not an incidental TypeError from
+// calling a string method on a non-string (e.g. "text.trim is not a function").
+function expectValidationError(fn, argName) {
+  let thrown = null;
+  try {
+    fn();
+  } catch (err) {
+    thrown = err;
+  }
+  if (thrown === null) {
+    throw new Error(`expected an Error naming "${argName}", but nothing was thrown`);
+  }
+  if (thrown.constructor !== Error) {
+    throw new Error(`expected a validation Error, got ${thrown.constructor.name}: ${thrown.message}`);
+  }
+  if (!thrown.message.includes(argName)) {
+    throw new Error(`expected the message to name "${argName}", got: ${thrown.message}`);
+  }
+}
+
+function describeValue(value) {
+  if (typeof value === 'string') return `'${value}'`;
+  if (value !== null && typeof value === 'object') return JSON.stringify(value);
+  return String(value);
+}
+
+// Enough lines, sentences and words that every method gets past its
+// single-chunk early return.
+const VALIDATION_TEXT = 'One two three. Four five six.\nSeven eight nine. Ten eleven twelve.\nThirteen fourteen.';
+const BAD_TEXTS = [null, undefined, 42, {}];
+const BAD_LINE_WIDTHS = [0, -1, 3, 2.5, NaN, Infinity, '80'];
+const BAD_WRAP_WIDTHS = [0, -1, 2.5, NaN, Infinity, '80'];
+
+const inputValidationTestCases = [
+  ...BAD_TEXTS.map(text => ({
+    name: `cutUp throws on text ${describeValue(text)}`,
+    check: () => expectValidationError(() => cutUp(text, 'word-scramble'), 'text'),
+  })),
+  ...METHODS.flatMap(method => BAD_LINE_WIDTHS.map(lineWidth => ({
+    name: `cutUp ${method} throws on lineWidth ${describeValue(lineWidth)}`,
+    check: () => expectValidationError(() => cutUp(VALIDATION_TEXT, method, { lineWidth }), 'lineWidth'),
+  }))),
+  ...BAD_TEXTS.map(text => ({
+    name: `smartWrap throws on text ${describeValue(text)}`,
+    check: () => expectValidationError(() => smartWrap(text, 20), 'text'),
+  })),
+  ...BAD_WRAP_WIDTHS.map(width => ({
+    name: `smartWrap throws on width ${describeValue(width)}`,
+    check: () => expectValidationError(() => smartWrap(VALIDATION_TEXT, width), 'width'),
+  })),
+  ...['quadrant', 'segment', 'words', undefined].map(unit => ({
+    name: `tokenize throws on unit ${describeValue(unit)}`,
+    check: () => expectValidationError(() => tokenize(VALIDATION_TEXT, unit), 'unit'),
+  })),
+  ...['paragraph', 'words', undefined].map(unit => ({
+    name: `reassemble throws on unit ${describeValue(unit)}`,
+    check: () => expectValidationError(() => reassemble(['a', 'b'], unit), 'unit'),
+  })),
+
+  // Accepted boundary values.
+  ...METHODS.map(method => ({
+    name: `cutUp ${method} accepts lineWidth 4 and keeps every word`,
+    check: () => {
+      const result = cutUp(VALIDATION_TEXT, method, { lineWidth: 4 });
+      if (countWords(result) !== countWords(VALIDATION_TEXT)) {
+        throw new Error(`word count ${countWords(VALIDATION_TEXT)} -> ${countWords(result)}: "${result}"`);
+      }
+    },
+  })),
+  {
+    name: 'smartWrap accepts width 1 (one word per line)',
+    check: () => {
+      const result = smartWrap('ab cd ef', 1);
+      if (result !== 'ab\ncd\nef') {
+        throw new Error(`expected one word per line, got: ${JSON.stringify(result)}`);
+      }
+    },
+  },
+  {
+    name: 'tokenize accepts word, line and sentence',
+    check: () => {
+      for (const unit of ['word', 'line', 'sentence']) {
+        if (tokenize(VALIDATION_TEXT, unit).length < 2) {
+          throw new Error(`tokenize(..., '${unit}') returned fewer than 2 chunks`);
+        }
+      }
+    },
+  },
+  {
+    name: 'reassemble accepts word, line, sentence, quadrant and segment',
+    check: () => {
+      const expected = { word: 'a b', line: 'a\nb', sentence: 'a b', quadrant: 'a\nb', segment: 'ab' };
+      for (const [unit, joined] of Object.entries(expected)) {
+        const result = reassemble(['a', 'b'], unit);
+        if (result !== joined) {
+          throw new Error(`reassemble(..., '${unit}') gave ${JSON.stringify(result)}, expected ${JSON.stringify(joined)}`);
+        }
+      }
+    },
+  },
+  ...['', '   \n  '].flatMap(text => METHODS.map(method => ({
+    name: `cutUp ${method} returns ${JSON.stringify(text)} unchanged`,
+    check: () => {
+      const result = cutUp(text, method, { lineWidth: 40 });
+      if (result !== text) {
+        throw new Error(`expected ${JSON.stringify(text)}, got ${JSON.stringify(result)}`);
+      }
+    },
+  }))),
+  {
+    name: "smartWrap returns '' unchanged",
+    check: () => {
+      if (smartWrap('', 20) !== '') throw new Error('expected empty string');
+    },
+  },
+];
+
+// Sentence detection (#43, part 2): abbreviations and a following lowercase
+// letter don't end a sentence. Expected arrays are the issue's exact spec.
+const SENTENCE_DETECTION_CASES = [
+  { input: 'Dr. Smith came. He left.', expected: ['Dr. Smith came.', 'He left.'] },
+  { input: 'Use e.g. this one. Ok.', expected: ['Use e.g. this one.', 'Ok.'] },
+  { input: 'Wait... then go. Done.', expected: ['Wait... then go.', 'Done.'] },
+  { input: 'Wait... Then go.', expected: ['Wait...', 'Then go.'] },
+  { input: 'Pi is 3.5 today. Yes.', expected: ['Pi is 3.5 today.', 'Yes.'] },
+  { input: 'Is it? yes. No!', expected: ['Is it? yes.', 'No!'] },
+];
+
+// Every ordering of `items`, so a shuffled output can be matched exactly
+// against the expected sentences without re-tokenizing it.
+function permutations(items) {
+  if (items.length <= 1) return [items];
+  return items.flatMap((item, i) =>
+    permutations([...items.slice(0, i), ...items.slice(i + 1)]).map(rest => [item, ...rest]));
+}
+
+const SENTENCE_SHUFFLE_RUNS = 50;
+
+const sentenceDetectionTestCases = [
+  ...SENTENCE_DETECTION_CASES.map(({ input, expected }) => ({
+    name: `tokenize sentence: ${JSON.stringify(input)}`,
+    check: () => {
+      const result = tokenize(input, 'sentence');
+      if (JSON.stringify(result) !== JSON.stringify(expected)) {
+        throw new Error(`expected ${JSON.stringify(expected)}, got ${JSON.stringify(result)}`);
+      }
+    },
+  })),
+  ...SENTENCE_DETECTION_CASES.map(({ input, expected }) => ({
+    name: `sentence-shuffle keeps the same sentences: ${JSON.stringify(input)}`,
+    check: () => {
+      const allowed = new Set(permutations(expected).map(order => order.join(' ')));
+      for (let run = 0; run < SENTENCE_SHUFFLE_RUNS; run++) {
+        const result = cutUp(input, 'sentence-shuffle');
+        if (!allowed.has(result)) {
+          throw new Error(`output is not a reordering of ${JSON.stringify(expected)}: ${JSON.stringify(result)}`);
+        }
+      }
+    },
+  })),
+  {
+    name: 'Mr., Mrs., Ms., St., vs. and i.e. do not end a sentence',
+    check: () => {
+      const input = 'Mr. Lee met Mrs. Lee. Ms. Kay saw St. Paul. It was A vs. B. Fine, i.e. good.';
+      const expected = ['Mr. Lee met Mrs. Lee.', 'Ms. Kay saw St. Paul.', 'It was A vs. B.', 'Fine, i.e. good.'];
+      const result = tokenize(input, 'sentence');
+      if (JSON.stringify(result) !== JSON.stringify(expected)) {
+        throw new Error(`expected ${JSON.stringify(expected)}, got ${JSON.stringify(result)}`);
+      }
+    },
+  },
+];
+
+// Wrapping long lines (#89). Fold-In and Line Shuffle cut on line breaks, so
+// text with one long line per paragraph is wrapped to the line width first.
+
+// Greedy word wrap of one line, written here independently of src/cutup.js so
+// the line-count checks below don't test wrapLongLines() against itself.
+function wrapLineForTest(line, width) {
+  const lines = [];
+  let current = '';
+  for (const word of line.split(/\s+/).filter(w => w.length > 0)) {
+    if (!current) {
+      current = word;
+    } else if (current.length + 1 + word.length <= width) {
+      current += ' ' + word;
+    } else {
+      lines.push(current);
+      current = word;
+    }
+  }
+  if (current) lines.push(current);
+  return lines;
+}
+
+// The text with every line longer than width wrapped, other lines untouched.
+function wrapTextForTest(text, width) {
+  return text.split('\n').flatMap(line => (line.length > width ? wrapLineForTest(line, width) : [line])).join('\n');
+}
+
+function sortedWords(text) {
+  return text.split(/\s+/).filter(w => w.length > 0).sort();
+}
+
+function sameWords(a, b) {
+  return JSON.stringify(sortedWords(a)) === JSON.stringify(sortedWords(b));
+}
+
+function longestLine(text) {
+  return Math.max(...text.split('\n').map(line => line.length));
+}
+
+const LONG_LINE = 'The cut-up technique is a literary and visual art method where text is cut into pieces and rearranged.';
+const LINE_METHODS = ['fold-in', 'line-shuffle'];
+const LINE_METHOD_RUNS = 20;
+
+const longLineWrapTestCases = [
+  {
+    name: 'wrapLongLines splits a long line at word boundaries, as smartWrap would, with no line over width',
+    check: () => {
+      const result = wrapLongLines(LONG_LINE, 30);
+      if (result !== smartWrap(LONG_LINE, 30)) {
+        throw new Error(`expected smartWrap's wrap of the line, got ${JSON.stringify(result)}`);
+      }
+      if (longestLine(result) > 30) throw new Error(`a line is over 30: ${JSON.stringify(result)}`);
+      if (result.split('\n').length < 3) throw new Error(`expected at least 3 lines: ${JSON.stringify(result)}`);
+      if (!sameWords(result, LONG_LINE)) throw new Error(`words changed: ${JSON.stringify(result)}`);
+    },
+  },
+  {
+    name: 'wrapLongLines keeps short lines, blank lines and the breaks between them exactly',
+    check: () => {
+      const input = 'short one\n\n  indented  \nx\n   \n\n\nlast line';
+      const result = wrapLongLines(input, 30);
+      if (result !== input) throw new Error(`expected unchanged, got ${JSON.stringify(result)}`);
+      const lineOfWidth = 'a'.repeat(10) + ' ' + 'b'.repeat(19);
+      if (wrapLongLines(lineOfWidth, 30) !== lineOfWidth) throw new Error('a line of exactly width was wrapped');
+    },
+  },
+  {
+    name: 'wrapLongLines wraps only the long lines and never joins short ones',
+    check: () => {
+      const input = `one\ntwo\n\n${LONG_LINE}\nthree`;
+      const expected = `one\ntwo\n\n${smartWrap(LONG_LINE, 30)}\nthree`;
+      const result = wrapLongLines(input, 30);
+      if (result !== expected) throw new Error(`expected ${JSON.stringify(expected)}, got ${JSON.stringify(result)}`);
+    },
+  },
+  {
+    name: 'wrapLongLines keeps a word longer than width whole on a line of its own',
+    check: () => {
+      const result = wrapLongLines('a supercalifragilistic b', 10);
+      if (result !== 'a\nsupercalifragilistic\nb') throw new Error(`got ${JSON.stringify(result)}`);
+    },
+  },
+  {
+    name: 'wrapLongLines returns empty text as-is and does not mutate its input',
+    check: () => {
+      if (wrapLongLines('', 30) !== '') throw new Error('empty text was not returned as-is');
+      const input = `${LONG_LINE}\n\n${LONG_LINE}`;
+      const copy = `${LONG_LINE}\n\n${LONG_LINE}`;
+      wrapLongLines(input, 30);
+      if (input !== copy) throw new Error('input changed');
+    },
+  },
+  {
+    name: "cutUp('aaa bbb ccc ddd eee fff ggg hhh', 'fold-in', { lineWidth: 7 }) wraps then folds",
+    check: () => {
+      const result = cutUp('aaa bbb ccc ddd eee fff ggg hhh', 'fold-in', { lineWidth: 7 });
+      const expected = 'aaa bbb\neee fff\nccc ddd\nggg hhh';
+      if (result !== expected) throw new Error(`expected ${JSON.stringify(expected)}, got ${JSON.stringify(result)}`);
+    },
+  },
+  {
+    name: 'Fold-In on DEFAULT_INPUT_TEXT at width 80 changes it into more than 3 lines, none over 80',
+    check: () => {
+      const result = cutUp(DEFAULT_INPUT_TEXT, 'fold-in', { lineWidth: 80 });
+      if (result === DEFAULT_INPUT_TEXT) throw new Error('Fold-In returned the input unchanged');
+      const lines = result.split('\n').length;
+      if (lines <= 3) throw new Error(`only ${lines} lines: ${JSON.stringify(result)}`);
+      if (longestLine(result) > 80) throw new Error(`a line is ${longestLine(result)} characters`);
+    },
+  },
+  {
+    name: "Fold-In still folds 'a\\nb\\nc\\nd' to 'a\\nc\\nb\\nd', and a second Fold-In keeps the line count",
+    check: () => {
+      const once = cutUp('a\nb\nc\nd', 'fold-in', { lineWidth: 80 });
+      if (once !== 'a\nc\nb\nd') throw new Error(`got ${JSON.stringify(once)}`);
+      const twice = cutUp(once, 'fold-in', { lineWidth: 80 });
+      if (twice.split('\n').length !== 4) throw new Error(`second Fold-In gave ${JSON.stringify(twice)}`);
+      const folded = cutUp(DEFAULT_INPUT_TEXT, 'fold-in', { lineWidth: 80 });
+      const refolded = cutUp(folded, 'fold-in', { lineWidth: 80 });
+      if (refolded.split('\n').length !== folded.split('\n').length) {
+        throw new Error(`second Fold-In of the default text: ${folded.split('\n').length} -> ${refolded.split('\n').length} lines`);
+      }
+    },
+  },
+  ...LINE_METHODS.flatMap(method => [40, 80].map(width => ({
+    name: `${method} at width ${width} on DEFAULT_INPUT_TEXT keeps every word, and its line count is the input's after long lines are wrapped`,
+    check: () => {
+      const expectedLines = wrapTextForTest(DEFAULT_INPUT_TEXT, width).split('\n').length;
+      for (let run = 0; run < LINE_METHOD_RUNS; run++) {
+        const result = cutUp(DEFAULT_INPUT_TEXT, method, { lineWidth: width });
+        if (!sameWords(result, DEFAULT_INPUT_TEXT)) throw new Error(`words changed: ${JSON.stringify(result)}`);
+        const lines = result.split('\n').length;
+        if (lines !== expectedLines) throw new Error(`expected ${expectedLines} lines, got ${lines}`);
+        if (longestLine(result) > width) throw new Error(`a line is ${longestLine(result)} characters`);
+      }
+    },
+  }))),
+  ...['sentence-shuffle', 'word-scramble'].flatMap(method => [40, 80].map(width => ({
+    name: `${method} at width ${width} on wrapped DEFAULT_INPUT_TEXT returns more than one line, none over ${width}, with the same words${method === 'sentence-shuffle' ? ' and sentence count' : ''}`,
+    check: () => {
+      const wrapped = wrapTextForTest(DEFAULT_INPUT_TEXT, width);
+      for (let run = 0; run < LINE_METHOD_RUNS; run++) {
+        const result = cutUp(wrapped, method, { lineWidth: width });
+        const lines = result.split('\n').length;
+        if (lines <= 1) throw new Error(`only ${lines} line: ${JSON.stringify(result)}`);
+        if (longestLine(result) > width) throw new Error(`a line is ${longestLine(result)} characters`);
+        if (!sameWords(result, wrapped)) throw new Error(`words changed: ${JSON.stringify(result)}`);
+        if (method === 'sentence-shuffle' && countSentences(result) !== countSentences(wrapped)) {
+          throw new Error(`sentence count ${countSentences(wrapped)} -> ${countSentences(result)}`);
+        }
+      }
+    },
+  }))),
+  {
+    name: "tokenize(text, 'sentence') collapses whitespace runs inside a sentence to one space",
+    check: () => {
+      const result = tokenize('One two\nthree.  Four\n\n five   six.', 'sentence');
+      const expected = ['One two three.', 'Four five six.'];
+      if (JSON.stringify(result) !== JSON.stringify(expected)) {
+        throw new Error(`expected ${JSON.stringify(expected)}, got ${JSON.stringify(result)}`);
+      }
+    },
+  },
+  ...[
+    ['quadrant', 'The quick brown fox'],
+    ['fold-in', 'The quick brown fox jumps over the dog.'],
+    ['line-shuffle', 'The quick brown fox jumps over the dog.'],
+    ['sentence-shuffle', 'The quick brown fox jumps over the dog.'],
+    ['word-scramble', 'fox'],
+  ].map(([method, line]) => ({
+    name: `${method} returns a single chunk on one line of lineWidth characters or fewer unchanged, and empty input as empty`,
+    check: () => {
+      const width = 40;
+      if (line.length > width) throw new Error('test line is too long');
+      const result = cutUp(line, method, { lineWidth: width });
+      if (result !== line) throw new Error(`expected unchanged, got ${JSON.stringify(result)}`);
+      if (cutUp('', method, { lineWidth: width }) !== '') throw new Error('empty input did not return empty');
+    },
+  })),
+];
+
+function runLongLineWrapTests() {
+  return runCheckCases('LONG LINE WRAP TESTS', longLineWrapTestCases);
+}
+
+function runInputValidationTests() {
+  return runCheckCases('INPUT VALIDATION TESTS', inputValidationTestCases);
+}
+
+function runSentenceDetectionTests() {
+  return runCheckCases('SENTENCE DETECTION TESTS', sentenceDetectionTestCases);
+}
+
+export {
+  runRegressionTests,
+  runSmartWrapTests,
+  runReassembleTests,
+  runQuadrantWordIntegrityTests,
+  runExportTests,
+  runHistoryTests,
+  runStyleTests,
+  runInputValidationTests,
+  runSentenceDetectionTests,
+  runLongLineWrapTests,
+};
+
+// Only auto-run when this file is executed directly (e.g. `node
+// test-regression.js`), not when imported by another test module.
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const regressionSuccess = runRegressionTests();
+  const smartWrapSuccess = runSmartWrapTests();
+  const reassembleSuccess = runReassembleTests();
+  const quadrantWordIntegritySuccess = runQuadrantWordIntegrityTests();
+  const exportSuccess = runExportTests();
+  const historySuccess = runHistoryTests();
+  const styleSuccess = runStyleTests();
+  const inputValidationSuccess = runInputValidationTests();
+  const sentenceDetectionSuccess = runSentenceDetectionTests();
+  const longLineWrapSuccess = runLongLineWrapTests();
+  process.exit(
+    regressionSuccess && smartWrapSuccess && reassembleSuccess && quadrantWordIntegritySuccess &&
+      exportSuccess && historySuccess && styleSuccess && inputValidationSuccess && sentenceDetectionSuccess &&
+      longLineWrapSuccess
+      ? 0
+      : 1
+  );
+}
