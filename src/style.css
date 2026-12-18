@@ -244,12 +244,13 @@ textarea {
   background-color: color-mix(in srgb, var(--tint, var(--clear)) calc(var(--cut-highlight, 0) * 100%), var(--clear));
 }
 
-/* A cut line grows from its left or top end (cutAnimation.js scales it). */
+/* A cut line grows from its left or top end (cutAnimation.js scales it), and
+   fades out with --cut-lines, which cutAnimation.js sets from 1 to 0. */
 .cut-line {
   position: absolute;
   background: var(--accent);
   transform-origin: 0 0;
-  opacity: var(--cut-highlight, 1);
+  opacity: var(--cut-lines, 1);
 }
 
 #input.under-cut-layer {

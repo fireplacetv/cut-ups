@@ -1,12 +1,14 @@
-import { CUT_ANIMATION_MS, CUT_ANIMATION_STAGES, CUT_LINE_PX, CUT_TINT_COUNT } from './constants.js';
+import { CUT_LINE_PX, CUT_STAGES_WITH_LINES, CUT_STAGES_WITHOUT_LINES, CUT_TINT_COUNT } from './constants.js';
 
 // Plays a cut over the textarea (#82), from a plan made by planCutUp(). The
 // textarea already holds the result: this only draws on top of it, in a
-// display-only layer, and never reads which technique ran. Every cut plays
-// the same stages (CUT_ANIMATION_STAGES): its pieces are highlighted where
-// they were, lines are drawn along the cuts between groups, the pieces move
-// to where they land, and the highlight clears. Nothing here touches the DOM
-// until playCutAnimation() runs, so the module imports in Node.
+// display-only layer, and never reads which technique ran. A cut with lines
+// along the cuts between its groups plays CUT_STAGES_WITH_LINES: the lines
+// are drawn, the pieces are highlighted where they were, the lines clear,
+// the pieces move to where they land, and the highlight clears. A cut
+// without lines plays CUT_STAGES_WITHOUT_LINES, the same without the line
+// stages. Nothing here touches the DOM until playCutAnimation() runs, so the
+// module imports in Node.
 
 // The textarea's text properties, copied onto the layer so its text is laid
 // out exactly as the textarea's is.
@@ -25,32 +27,40 @@ const BOX_PROPERTIES = [
 // On #input while the layer covers it: hidden, but still in the page with its name and value.
 const UNDER_LAYER_CLASS = 'under-cut-layer';
 
-// Each stage with the moment it starts, in ms after the cut.
-const STAGES = CUT_ANIMATION_STAGES.reduce((stages, { name, ms }) => {
-  const start = stages.length === 0 ? 0 : stages[stages.length - 1].start + stages[stages.length - 1].ms;
-  return [...stages, { name, ms, start }];
-}, []);
-const stageIndex = name => STAGES.findIndex(stage => stage.name === name);
-const DRAW_LINES = stageIndex('draw-lines');
-const MOVE = stageIndex('move');
+// A list of stages with the moment each starts, in ms after the cut, and how long they take in all.
+function timelineOf(list) {
+  const stages = list.reduce((acc, { name, ms }) => {
+    const start = acc.length === 0 ? 0 : acc[acc.length - 1].start + acc[acc.length - 1].ms;
+    return [...acc, { name, ms, start }];
+  }, []);
+  const last = stages[stages.length - 1];
+  return { stages, total: last.start + last.ms, index: name => stages.findIndex(stage => stage.name === name) };
+}
+const WITH_LINES = timelineOf(CUT_STAGES_WITH_LINES);
+const WITHOUT_LINES = timelineOf(CUT_STAGES_WITHOUT_LINES);
 
 /**
  * Plays a cut over the textarea, which must already hold plan.after. The
  * textarea is hidden (not removed) while the layer shows, and comes back
  * when the animation ends or skip() is called. A change to the textarea's
- * width ends it too, as its text is then laid out anew; a change to its
- * height alone (a phone's address bar) only refits the layer.
+ * width ends it too, as its text is then laid out anew. A change to its
+ * height alone (a phone's address bar, a taller window) refits the layer
+ * and lays the cut out again for what the textarea now shows, at the same
+ * moment and in the same stages.
  * @param {HTMLTextAreaElement} textarea
  * @param {{before: string, after: string, pieces: {from: number[], to: number[], group: string|null}[]}} plan
  * @returns {{skip: function(): void}} skip() ends it at once; safe to call
  *   more than once and after it has ended.
  */
 export function playCutAnimation(textarea, plan) {
-  const { layer, stage, view } = buildLayer(textarea);
+  const { layer, stage, textWidth } = buildLayer(textarea);
   const width = { outer: textarea.offsetWidth, inner: textarea.clientWidth };
+  let height = textarea.clientHeight;
   let frame = null;
   let ended = false;
   let resizes = null;
+  let scene = null;
+  let start = 0;
 
   // The layer follows the textarea if it is scrolled (by a wheel, which
   // passes through the layer) while it plays.
@@ -71,20 +81,33 @@ export function playCutAnimation(textarea, plan) {
   }
 
   try {
-    const tick = layOut(stage, view, plan, layer);
+    scene = layOut(stage, viewOf(textarea, textWidth), plan, layer);
     textarea.classList.add(UNDER_LAYER_CLASS);
     textarea.addEventListener('scroll', follow, { passive: true });
     resizes = new ResizeObserver(() => {
       if (textarea.offsetWidth !== width.outer || textarea.clientWidth !== width.inner) {
         end();
-      } else {
-        placeLayer(layer, textarea);
+        return;
+      }
+      placeLayer(layer, textarea);
+      if (textarea.clientHeight === height) {
+        return;
+      }
+      // Only what was on screen was measured and drawn, so the rows a taller
+      // textarea shows would stay empty. The text's layout is the same, so
+      // laying it out again for the new view costs one more click's worth.
+      height = textarea.clientHeight;
+      stage.replaceChildren();
+      follow();
+      scene = layOut(stage, viewOf(textarea, textWidth), plan, layer, scene.timeline);
+      if (scene.tick(performance.now() - start)) {
+        end();
       }
     });
     resizes.observe(textarea);
-    const start = performance.now();
+    start = performance.now();
     const step = () => {
-      if (tick(performance.now() - start)) {
+      if (scene.tick(performance.now() - start)) {
         end();
       } else {
         frame = requestAnimationFrame(step);
@@ -144,16 +167,23 @@ function buildLayer(textarea) {
 
   layer.append(stage);
   textarea.after(layer);
-  // The part of the stage on screen, in the stage's own coordinates.
-  const top = textarea.scrollTop - px('paddingTop');
-  return { layer, stage, view: { top, bottom: top + textarea.clientHeight, width } };
+  return { layer, stage, textWidth: width };
 }
 
-// Lays out what the layer shows and returns its tick(elapsed), which draws
-// the moment `elapsed` ms in and returns true once the animation is over.
-// Only the pieces on screen before or after the cut are measured and drawn,
-// so a long text costs no more than a short one.
-function layOut(stage, view, plan, layer) {
+// The part of the stage on screen, in the stage's own coordinates, and how wide its text is.
+function viewOf(textarea, width) {
+  const top = textarea.scrollTop - (parseFloat(getComputedStyle(textarea).paddingTop) || 0);
+  return { top, bottom: top + textarea.clientHeight, width };
+}
+
+// Lays out what the layer shows and returns its timeline, the stages it
+// plays (with lines if there are any to draw, unless `timeline` fixes them),
+// and its tick(elapsed), which draws the moment `elapsed` ms in and returns
+// true once the animation is over. Only the pieces on screen before or
+// after the cut are measured and drawn, so a long text costs little more
+// than a short one: a horizontal cut line also measures one box per line,
+// to find the widest row.
+function layOut(stage, view, plan, layer, timeline = null) {
   const byFrom = [...plan.pieces].sort((a, b) => a.from[0] - b.from[0]);
   const byTo = [...plan.pieces].sort((a, b) => a.to[0] - b.to[0]);
   const beforeText = addText(stage, plan.before);
@@ -171,10 +201,13 @@ function layOut(stage, view, plan, layer) {
     tint: tints.get(piece),
     fragments: fragmentsOf(plan, piece, beforeAt, afterAt),
   }));
-  const lines = cutLines(plan.before, byFrom, beforeAt, view);
+  const found = cutLines(plan.before, byFrom, beforeAt, view, () => widestRow(beforeText, origin));
   beforeText.remove();
   afterText.remove();
-  return stagedTick(stage, layer, moving, lines);
+  const chosen = timeline ?? (found.length > 0 ? WITH_LINES : WITHOUT_LINES);
+  // Lines found only after a resize have no stages to be drawn in.
+  const lines = chosen.index('draw-lines') === -1 ? [] : found;
+  return { timeline: chosen, tick: stagedTick(stage, layer, moving, lines, chosen) };
 }
 
 // A block of text laid out as the textarea lays it out, hidden. Each line
@@ -190,7 +223,7 @@ function addText(stage, text) {
     const el = document.createElement('div');
     // An empty line still takes a line's height, as it does in the textarea.
     el.append(line || document.createElement('br'));
-    lines.push({ start, node: el.firstChild });
+    lines.push({ start, node: el.firstChild, text: line });
     block.append(el);
     start += line.length + 1;
   }
@@ -224,6 +257,26 @@ function charPositions(block, origin) {
     }
     return charRect(range, lines[low].node, offset - lines[low].start, origin);
   };
+}
+
+// How far the widest row of a block from addText() reaches, relative to
+// origin: the right edge of its rightmost character that is not a space.
+function widestRow(block, origin) {
+  const range = document.createRange();
+  let right = 0;
+  for (const { node, text } of block.lines) {
+    const first = text.search(/\S/);
+    if (first === -1) {
+      continue;
+    }
+    range.setStart(node, first);
+    range.setEnd(node, text.trimEnd().length);
+    // One box per row the line takes.
+    for (const rect of range.getClientRects()) {
+      right = Math.max(right, rect.right - origin.left);
+    }
+  }
+  return right;
 }
 
 // The pieces, sorted by rangeOf(piece)[0], that are at least partly on
@@ -278,12 +331,13 @@ const lastText = (text, end) => {
 // The lines along the cuts between groups in `before`, in stage coordinates.
 // Only pieces with a group count, each in the row (line of `before`) its
 // text starts on. Two rows in a row whose pieces share no group have a
-// horizontal line between them, across the text. Two pieces side by side in
+// horizontal line between them, from the text's left edge to the right edge
+// of its widest row, rowsRight(). Two pieces side by side in
 // a row with different groups have a vertical line between them, through
 // the character before the second (the space between them), and it runs on
 // through the next rows that have the same cut in the same place. Only the
 // rows on screen, and one either side for the cuts at its edges, are measured.
-function cutLines(before, byFrom, at, view) {
+function cutLines(before, byFrom, at, view, rowsRight) {
   const rows = [];
   let rowEnd = -1;
   for (const piece of byFrom) {
@@ -316,6 +370,7 @@ function cutLines(before, byFrom, at, view) {
   rows.splice(0, Math.max(low - 1, 0));
 
   const lines = [];
+  let width = null;
   for (let i = 1; i < rows.length; i++) {
     const above = new Set(rows[i - 1].map(piece => piece.group));
     if (rows[i].some(piece => above.has(piece.group))) {
@@ -324,7 +379,8 @@ function cutLines(before, byFrom, at, view) {
     const lastAbove = at(lastText(before, rows[i - 1][rows[i - 1].length - 1].from[1]));
     const firstBelow = at(firstText(before, rows[i][0].from[0]));
     const y = (lastAbove.bottom + firstBelow.y) / 2;
-    lines.push({ orientation: 'horizontal', left: 0, top: y - CUT_LINE_PX / 2, width: view.width, height: CUT_LINE_PX });
+    width ??= Math.min(rowsRight(), view.width);
+    lines.push({ orientation: 'horizontal', left: 0, top: y - CUT_LINE_PX / 2, width, height: CUT_LINE_PX });
   }
 
   let open = [];
@@ -437,8 +493,8 @@ const ease = t => 0.5 - Math.cos(Math.PI * Math.min(Math.max(t, 0), 1)) / 2;
 const mix = (from, to, t) => from + (to - from) * t;
 
 // Draws every run of text where it was before the cut, and the cut lines
-// undrawn, and returns the tick that plays the stages over them.
-function stagedTick(stage, layer, moving, lines) {
+// undrawn, and returns the tick that plays the timeline's stages over them.
+function stagedTick(stage, layer, moving, lines, timeline) {
   // Where a run's top-left corner is, from where its first character is.
   const probe = document.createElement('span');
   probe.className = 'cut-fragment';
@@ -472,33 +528,44 @@ function stagedTick(stage, layer, moving, lines) {
     return el;
   });
 
+  const { stages, total } = timeline;
+  const [DRAW_LINES, HIGHLIGHT, CLEAR_LINES, MOVE, CLEAR] = ['draw-lines', 'highlight', 'clear-lines', 'move', 'clear'].map(timeline.index);
   // Only what changes is written, so the pauses cost next to nothing.
-  const shown = { stage: null, highlight: null, drawn: null, landed: false };
+  const shown = { stage: null, highlight: null, drawn: null, lines: null, landed: false };
   return elapsed => {
-    if (elapsed >= CUT_ANIMATION_MS) {
+    if (elapsed >= total) {
       return true;
     }
-    let index = STAGES.length - 1;
-    while (STAGES[index].start > elapsed) index--;
-    const { name, start, ms } = STAGES[index];
+    let index = stages.length - 1;
+    while (stages[index].start > elapsed) index--;
+    const { name, start, ms } = stages[index];
     const k = ease((elapsed - start) / ms);
+    // How far through the stage at `of` the animation is: 0 before it, 1 after it.
+    const through = of => (index < of ? 0 : index === of ? k : 1);
     if (name !== shown.stage) {
       layer.dataset.stage = name;
       shown.stage = name;
     }
 
-    const highlight = name === 'highlight' ? k : name === 'clear' ? 1 - k : 1;
+    const highlight = through(HIGHLIGHT) - through(CLEAR);
     if (highlight !== shown.highlight) {
       layer.style.setProperty('--cut-highlight', String(highlight));
       shown.highlight = highlight;
     }
 
-    const drawn = index < DRAW_LINES ? 0 : index === DRAW_LINES ? k : 1;
-    if (drawn !== shown.drawn) {
-      for (const el of lineElements) {
-        el.style.transform = el.dataset.cutLine === 'horizontal' ? `scaleX(${drawn})` : `scaleY(${drawn})`;
+    if (lineElements.length > 0) {
+      const drawn = through(DRAW_LINES);
+      if (drawn !== shown.drawn) {
+        for (const el of lineElements) {
+          el.style.transform = el.dataset.cutLine === 'horizontal' ? `scaleX(${drawn})` : `scaleY(${drawn})`;
+        }
+        shown.drawn = drawn;
       }
-      shown.drawn = drawn;
+      const opacity = 1 - through(CLEAR_LINES);
+      if (opacity !== shown.lines) {
+        layer.style.setProperty('--cut-lines', String(opacity));
+        shown.lines = opacity;
+      }
     }
 
     if (index === MOVE) {

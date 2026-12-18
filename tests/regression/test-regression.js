@@ -1408,11 +1408,30 @@ const planNoOpTestCases = PLAN_NO_OP_CASES.map(({ method, text, why }) => ({
 }));
 
 // The cut animation (#82): one staged animation for every technique, slowed
-// down at the owner's request on PR #97. Each stage's length is its own
-// constant, and the total follows from them.
-const CUT_STAGE_CONSTANTS = [
-  'CUT_HIGHLIGHT_MS', 'CUT_HIGHLIGHT_PAUSE_MS', 'CUT_LINE_DRAW_MS', 'CUT_LINE_PAUSE_MS',
-  'CUT_MOVE_MS', 'CUT_MOVE_PAUSE_MS', 'CUT_CLEAR_MS',
+// down at the owner's request on PR #97. A cut with lines draws them first,
+// highlights the pieces and clears the lines before the pieces move; a cut
+// without lines plays no line stages. Each stage's length is its own
+// constant, and each total follows from its list.
+const LINE_STAGES = ['draw-lines', 'lines-drawn', 'clear-lines', 'lines-cleared'];
+const CUT_STAGE_LISTS = [
+  {
+    list: 'CUT_STAGES_WITH_LINES',
+    total: 'CUT_STAGES_WITH_LINES_MS',
+    stages: [
+      ['draw-lines', 'CUT_LINE_DRAW_MS'], ['lines-drawn', 'CUT_LINE_PAUSE_MS'],
+      ['highlight', 'CUT_HIGHLIGHT_MS'], ['highlighted', 'CUT_HIGHLIGHT_PAUSE_MS'],
+      ['clear-lines', 'CUT_LINE_CLEAR_MS'], ['lines-cleared', 'CUT_LINE_PAUSE_MS'],
+      ['move', 'CUT_MOVE_MS'], ['moved', 'CUT_MOVE_PAUSE_MS'], ['clear', 'CUT_CLEAR_MS'],
+    ],
+  },
+  {
+    list: 'CUT_STAGES_WITHOUT_LINES',
+    total: 'CUT_STAGES_WITHOUT_LINES_MS',
+    stages: [
+      ['highlight', 'CUT_HIGHLIGHT_MS'], ['highlighted', 'CUT_HIGHLIGHT_PAUSE_MS'],
+      ['move', 'CUT_MOVE_MS'], ['moved', 'CUT_MOVE_PAUSE_MS'], ['clear', 'CUT_CLEAR_MS'],
+    ],
+  },
 ];
 const cutAnimationTestCases = [
   {
@@ -1422,16 +1441,28 @@ const cutAnimationTestCases = [
       if (typeof cutAnimationModule.playCutAnimation !== 'function') throw new Error('no playCutAnimation() export');
     },
   },
-  {
-    name: 'each stage of the cut animation has a positive length, and CUT_ANIMATION_MS is their sum',
+  ...CUT_STAGE_LISTS.map(({ list, total, stages }) => ({
+    name: `${list} plays its stages in order, each of positive length from its own constant, and ${total} is their sum`,
     check: () => {
-      let total = 0;
-      for (const key of CUT_STAGE_CONSTANTS) {
+      const expected = stages.map(([name, key]) => {
         const ms = constants[key];
         if (!Number.isFinite(ms) || ms <= 0) throw new Error(`${key} is ${ms}`);
-        total += ms;
-      }
-      if (constants.CUT_ANIMATION_MS !== total) throw new Error(`CUT_ANIMATION_MS is ${constants.CUT_ANIMATION_MS}, the stages add up to ${total}`);
+        return `${name} ${ms}`;
+      });
+      const actual = (constants[list] ?? []).map(stage => `${stage.name} ${stage.ms}`);
+      if (actual.join() !== expected.join()) throw new Error(`${list} is [${actual.join(', ')}], expected [${expected.join(', ')}]`);
+      const sum = constants[list].reduce((acc, stage) => acc + stage.ms, 0);
+      if (constants[total] !== sum) throw new Error(`${total} is ${constants[total]}, the stages add up to ${sum}`);
+    },
+  })),
+  {
+    name: 'a cut without lines plays no line stages, and CUT_ANIMATION_MS is the longer of the two sequences',
+    check: () => {
+      const lineStages = (constants.CUT_STAGES_WITHOUT_LINES ?? []).filter(stage => LINE_STAGES.includes(stage.name));
+      if (lineStages.length > 0) throw new Error(`the stages without lines include ${lineStages.map(stage => stage.name).join(', ')}`);
+      const longest = Math.max(constants.CUT_STAGES_WITH_LINES_MS, constants.CUT_STAGES_WITHOUT_LINES_MS);
+      if (constants.CUT_ANIMATION_MS !== longest) throw new Error(`CUT_ANIMATION_MS is ${constants.CUT_ANIMATION_MS}, the longer sequence ${longest}`);
+      if ('CUT_ANIMATION_STAGES' in constants) throw new Error('constants.js still exports CUT_ANIMATION_STAGES, the single stage list');
     },
   },
   {
