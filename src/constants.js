@@ -74,3 +74,46 @@ export const WIKIPEDIA_MIN_SECTION_CHARS = 40;
 // Undo/redo: most entries each of the undo and redo stacks keeps. The
 // oldest entry is dropped first. Nothing else assumes this value.
 export const HISTORY_LIMIT = 1;
+
+// Each cut plays as it happens (#82), the same way for every technique, in
+// stages with a pause after each step, so the eye can take it in. A cut with
+// lines along its cuts (Fold-In, Quadrant) draws them first, highlights the
+// pieces where they are, clears the lines, moves the pieces to where they land
+// and clears the highlight. A cut without lines starts at the highlight. Only
+// whether there are lines decides which, never the technique.
+export const CUT_LINE_DRAW_MS = 600;
+export const CUT_LINE_PAUSE_MS = 600;
+export const CUT_HIGHLIGHT_MS = 400;
+export const CUT_HIGHLIGHT_PAUSE_MS = 1000;
+export const CUT_LINE_CLEAR_MS = 400;
+export const CUT_MOVE_MS = 1200;
+export const CUT_MOVE_PAUSE_MS = 1000;
+export const CUT_CLEAR_MS = 400;
+// The stages in the order they play; the layer's data-stage names the one showing.
+export const CUT_STAGES_WITH_LINES = [
+  { name: 'draw-lines', ms: CUT_LINE_DRAW_MS },
+  { name: 'lines-drawn', ms: CUT_LINE_PAUSE_MS },
+  { name: 'highlight', ms: CUT_HIGHLIGHT_MS },
+  { name: 'highlighted', ms: CUT_HIGHLIGHT_PAUSE_MS },
+  { name: 'clear-lines', ms: CUT_LINE_CLEAR_MS },
+  { name: 'lines-cleared', ms: CUT_LINE_PAUSE_MS },
+  { name: 'move', ms: CUT_MOVE_MS },
+  { name: 'moved', ms: CUT_MOVE_PAUSE_MS },
+  { name: 'clear', ms: CUT_CLEAR_MS },
+];
+export const CUT_STAGES_WITHOUT_LINES = [
+  { name: 'highlight', ms: CUT_HIGHLIGHT_MS },
+  { name: 'highlighted', ms: CUT_HIGHLIGHT_PAUSE_MS },
+  { name: 'move', ms: CUT_MOVE_MS },
+  { name: 'moved', ms: CUT_MOVE_PAUSE_MS },
+  { name: 'clear', ms: CUT_CLEAR_MS },
+];
+const totalMs = stages => stages.reduce((total, stage) => total + stage.ms, 0);
+export const CUT_STAGES_WITH_LINES_MS = totalMs(CUT_STAGES_WITH_LINES);
+export const CUT_STAGES_WITHOUT_LINES_MS = totalMs(CUT_STAGES_WITHOUT_LINES);
+// The longest any cut plays, which is what the browser tests wait out.
+export const CUT_ANIMATION_MS = Math.max(CUT_STAGES_WITH_LINES_MS, CUT_STAGES_WITHOUT_LINES_MS);
+// How many highlight colors the pieces take turns in (--cut-tint-1 to -4 in style.css).
+export const CUT_TINT_COUNT = 4;
+// How thick a cut line is drawn.
+export const CUT_LINE_PX = 2;

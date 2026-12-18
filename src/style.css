@@ -11,6 +11,13 @@
   --backdrop: rgba(27, 26, 23, 0.55);
   /* The far end of the bar's edge fades. */
   --clear: transparent;
+  /* Behind the pieces of a cut while it plays (#82): one per group, or in
+     turn, so neighbors read as separate pieces. Light enough that --ink on
+     each keeps well above WCAG AA contrast. The cut lines use --accent. */
+  --cut-tint-1: #f3cdc6;
+  --cut-tint-2: #c9dcf0;
+  --cut-tint-3: #efe0a6;
+  --cut-tint-4: #cfe5c6;
 
   --font-mono: ui-monospace, 'SFMono-Regular', Menlo, Monaco, Consolas, 'Liberation Mono', 'Ubuntu Mono', monospace;
   --font-serif: ui-serif, Georgia, Cambria, 'Times New Roman', Times, serif;
@@ -190,6 +197,64 @@ textarea {
   overscroll-behavior: contain;
   background: var(--paper-raised);
   color: var(--ink);
+}
+
+/* Each cut plays in a layer laid over the textarea (#82). cutAnimation.js copies the
+   textarea's box, border, background and font onto it, so its text sits
+   exactly where the textarea's does. It only draws: clicks, wheels and
+   focus go to the textarea underneath, which stays in the page, hidden. */
+.cut-layer {
+  position: absolute;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+
+.cut-stage {
+  position: absolute;
+}
+
+.cut-text {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+}
+
+.cut-measure {
+  visibility: hidden;
+}
+
+/* A piece holds one run of text per line it takes. Its highlight fades in
+   and out with --cut-highlight, which cutAnimation.js sets from 0 to 1. */
+.cut-piece {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+.cut-tint-0 { --tint: var(--cut-tint-1); }
+.cut-tint-1 { --tint: var(--cut-tint-2); }
+.cut-tint-2 { --tint: var(--cut-tint-3); }
+.cut-tint-3 { --tint: var(--cut-tint-4); }
+
+.cut-fragment {
+  position: absolute;
+  white-space: pre;
+  background-color: color-mix(in srgb, var(--tint, var(--clear)) calc(var(--cut-highlight, 0) * 100%), var(--clear));
+}
+
+/* A cut line grows from its left or top end (cutAnimation.js scales it), and
+   fades out with --cut-lines, which cutAnimation.js sets from 1 to 0. */
+.cut-line {
+  position: absolute;
+  background: var(--accent);
+  transform-origin: 0 0;
+  opacity: var(--cut-lines, 1);
+}
+
+#input.under-cut-layer {
+  opacity: 0;
 }
 
 /* Buttons: flat, thin rule, ink inverts on hover (where there is one, see
