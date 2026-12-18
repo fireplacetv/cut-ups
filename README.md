@@ -63,6 +63,7 @@ src/
 tests/
 ├── docker-tests.sh Runs every suite in Docker (what CI runs)
 ├── run-tests.sh    Runs every suite; docker-tests.sh runs it inside the image
+├── quiet.sh        Runs one suite, printing only failures and summaries
 ├── Dockerfile      The test image: Node and Playwright's Chromium
 ├── regression/     Regression and Wikipedia tests, golden masters
 ├── browser/        Tests of the real page in headless Chromium (Playwright)
@@ -89,6 +90,10 @@ npm run setup --prefix tests/browser        # once
 node tests/regression/test-regression.js    # regression suite only
 node tests/browser/test-browser.js          # browser suite only
 ```
+
+If the browser download is blocked, set `CHROMIUM_PATH` to an installed Chromium before the
+setup (see [`tests/TESTING.md`](tests/TESTING.md)). Add `--quiet` to `run-tests.sh` or
+`docker-tests.sh` to print only failures and summaries.
 
 The browser suite loads the page at several widths and checks layout, controls, Undo/Redo,
 Copy and Help. All suites run in CI on every pull request. See

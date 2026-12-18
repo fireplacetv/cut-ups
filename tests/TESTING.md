@@ -22,8 +22,10 @@ The testing strategy consists of four layers:
 - `golden-masters.json` - Baseline outputs (generated)
 - `test-docker-image.js` - Checks that `tests/Dockerfile`'s Playwright image matches the
   `playwright` pin in `tests/browser/package.json`
+- `test-test-tools.js` - Checks `../quiet.sh` and the browser suite's `CHROMIUM_PATH` launch option
 - `../run-tests.sh` - Test runner script: every suite
 - `../docker-tests.sh` - Runs `run-tests.sh` inside the `../Dockerfile` image
+- `../quiet.sh` - Runs one test command, printing only failures, errors and summaries
 
 ## Quick Start
 
@@ -47,6 +49,18 @@ test runner on the host once, then run the suites directly:
 npm run setup --prefix tests/browser
 ./tests/run-tests.sh
 ```
+
+If Playwright's browser download is blocked (as in a Claude Code cloud session on a limited
+network), point `CHROMIUM_PATH` at a Chromium that is already installed before the setup,
+and keep it set when you run the browser suite. The setup then skips the download:
+
+```bash
+export CHROMIUM_PATH=/opt/pw-browsers/chromium_headless_shell   # Claude Code cloud sessions
+```
+
+`./tests/run-tests.sh --quiet` (and `./tests/docker-tests.sh --quiet`) prints only failures,
+errors and each suite's summary; `./tests/quiet.sh <command>` does the same for one suite and
+keeps its exit code. Agents use these, because a full passing run is about 63KB of output.
 
 To move to a new Playwright version, change the pin in `tests/browser/package.json` (and
 its lockfile) and the `FROM` tag in `tests/Dockerfile` together: `test-docker-image.js`
