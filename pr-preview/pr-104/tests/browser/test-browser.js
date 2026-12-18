@@ -17,7 +17,7 @@ import {
 } from '../../src/constants.js';
 // Read through the namespace, so constants a change has yet to add fail only the tests that use them.
 import * as CONSTANTS from '../../src/constants.js';
-import { cutUp, planCutUp, prepareQuadrantLines, smartWrap } from '../../src/cutup.js';
+import { cutUp, planCutUp, prepareQuadrantLines, smartWrap, tokenize } from '../../src/cutup.js';
 
 const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const MIME_TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
@@ -2023,17 +2023,19 @@ const tests = [
   },
   // Sentence Shuffle keeps the line breaks and doesn't wrap (#98, PR #104): a
   // sentence that starts partway along a line moves to its own line, padded so
-  // its characters keep their columns, and the sentences move as blocks.
+  // its characters keep their columns, and the sentences move as blocks. They
+  // are highlighted where they are in the text before they move.
   {
-    name: 'at width 40 Sentence Shuffle on the loaded text does not reflow it: every line of the result is a line of the text, or the part of one up to or from where a sentence starts, padded to its column',
+    name: 'at width 40 Sentence Shuffle on the loaded text does not reflow it: the result is the planned cut, and every line of it is a line of the text, or the part of one up to or from where a sentence starts, padded to its column',
     run: async ({ page }) => {
       await setWidth(page, 40);
       const loaded = await page.inputValue('#input');
+      await seedPageRandom(page, 5);
       await page.click(control('sentence-shuffle'));
       const result = await page.inputValue('#input');
-      const { before } = planCutUp(loaded, 'sentence-shuffle', { lineWidth: 40 });
+      const plan = seededPlan(5, loaded, 'sentence-shuffle', 40);
+      assert(result === plan.after, `the result is not the planned cut: ${JSON.stringify(result)}, expected ${JSON.stringify(plan.after)}`);
       const lines = result.split('\n');
-      assert(JSON.stringify([...lines].sort()) === JSON.stringify(before.split('\n').sort()), `the result's lines are not the lines of the layout: ${JSON.stringify(result)}`);
       const loadedLines = loaded.split('\n');
       let padded = 0;
       for (const line of lines) {
@@ -2063,6 +2065,70 @@ const tests = [
       await checkLayout(page, 'after the cut');
     },
   })),
+  {
+    name: 'Sentence Shuffle on the loaded text highlights the sentences where they are in the text: every fragment is drawn where the text area drew its characters before the cut, a sentence that starts partway along a line starts on the row where the one before it ends, and the layer shows the rows the text showed',
+    clock: 'paused',
+    run: async ({ page }) => {
+      const { stages } = cutStages('sentence-shuffle');
+      const original = await page.inputValue('#input');
+      const plan = seededPlan(5, original, 'sentence-shuffle');
+      // Where the text area draws each character of the text before the cut.
+      const chars = await page.evaluate(([source, text]) => (0, eval)(source)(text).chars, [TEXT_MIRROR.toString(), original]);
+      const drawnAt = new Map(chars.map(c => [c.i, c]));
+      await seedPageRandom(page, 5);
+      await page.click(control('sentence-shuffle'));
+      await animationClock(page)(stages.highlighted.mid);
+      const pieces = await page.$$eval(`${CUT_LAYER} .cut-piece`, els => els.map(el => ({
+        fragments: [...el.querySelectorAll('.cut-fragment')].map(fragment => {
+          const range = document.createRange();
+          const first = fragment.textContent.search(/\S/);
+          range.setStart(fragment.firstChild, first);
+          range.setEnd(fragment.firstChild, first + 1);
+          const { left, top } = range.getClientRects()[0];
+          return { text: fragment.textContent, left, top };
+        }),
+      })));
+      assert(pieces.length === plan.pieces.length && pieces.length > 1, `${pieces.length} pieces drawn for ${plan.pieces.length} sentences`);
+      const rows = new Set();
+      let midLine = 0;
+      // Where each sentence's characters that are not spaces are in the text, in order.
+      let next = 0;
+      const sentenceChars = tokenize(original, 'sentence').map(sentence => {
+        const offsets = [];
+        for (let left = sentence.replace(/\s/g, '').length; left > 0; left--) {
+          while (/\s/.test(original[next])) next++;
+          offsets.push(next++);
+        }
+        return offsets;
+      });
+      assert(sentenceChars.length === pieces.length, `${pieces.length} pieces for ${sentenceChars.length} sentences`);
+      pieces.forEach((piece, p) => {
+        // Each fragment starts at the next of its sentence's characters.
+        const offsets = sentenceChars[p];
+        let n = 0;
+        for (const fragment of piece.fragments) {
+          const char = drawnAt.get(offsets[n]);
+          assert(char && Math.abs(fragment.left - char.left) < 0.5 && Math.abs(fragment.top - char.top) < 0.5,
+            `piece ${p}: ${JSON.stringify(fragment.text)} is drawn at (${fragment.left.toFixed(1)}, ${fragment.top.toFixed(1)}), but the text area drew its first character at (${char?.left.toFixed(1)}, ${char?.top.toFixed(1)}) before the cut`);
+          rows.add(Math.round(fragment.top));
+          n += fragment.text.replace(/\s/g, '').length;
+        }
+        assert(n === offsets.length, `piece ${p}'s fragments hold ${n} characters, its sentence ${offsets.length}`);
+        const lineStart = original.lastIndexOf('\n', offsets[0] - 1) + 1;
+        if (p > 0 && /\S/.test(original.slice(lineStart, offsets[0]))) {
+          midLine++;
+          const previous = pieces[p - 1].fragments[pieces[p - 1].fragments.length - 1];
+          assert(Math.abs(piece.fragments[0].top - previous.top) < 0.5,
+            `sentence ${p} starts partway along a line of the text, but its first fragment is at ${piece.fragments[0].top.toFixed(1)}px, the end of the sentence before it at ${previous.top.toFixed(1)}px`);
+        }
+      });
+      assert(midLine > 0, 'no sentence of the loaded text starts partway along a line');
+      const textRows = new Set(chars.map(c => Math.round(c.top)));
+      const lines = original.split('\n').filter(line => /\S/.test(line)).length;
+      assert(rows.size === textRows.size && textRows.size === lines,
+        `the layer shows text on ${rows.size} rows before the sentences move; the text area showed ${textRows.size}, and the text has ${lines} lines with text`);
+    },
+  },
   {
     name: 'Sentence Shuffle on the loaded text moves every sentence straight up or down: no fragment moves sideways, and the fragments of a piece move by the same amount',
     clock: 'paused',
@@ -2127,10 +2193,13 @@ const tests = [
       const trimLines = text => text.split('\n').map(line => line.trimEnd()).join('\n');
       const plan = planCutUp(input, 'sentence-shuffle');
       assert(/\n/.test(input) && plan.pieces.length > 2, `the example input should have line breaks and more than two sentences: ${JSON.stringify(input)}`);
-      assert(plan.before.split('\n').some(line => /^ +\S/.test(line)), `no sentence of the example input starts partway along a line: ${JSON.stringify(input)}`);
+      assert(plan.after.split('\n').some(line => /^ +\S/.test(line)), `no sentence of the example input starts partway along a line: ${JSON.stringify(input)}`);
+      // The results that move the sentences out of their order.
       const results = new Set();
-      for (let run = 0; run < 200; run++) results.add(trimLines(cutUp(input, 'sentence-shuffle')));
-      results.delete(trimLines(plan.before));
+      for (let run = 0; run < 200; run++) {
+        const shuffled = planCutUp(input, 'sentence-shuffle');
+        if (shuffled.pieces.some((piece, i) => i > 0 && piece.to[0] < shuffled.pieces[i - 1].to[0])) results.add(trimLines(shuffled.after));
+      }
       assert(results.has(trimLines(output)), `the example output is not a Sentence Shuffle result of its input: ${JSON.stringify(output)}, expected one of ${JSON.stringify([...results])}`);
     },
   },

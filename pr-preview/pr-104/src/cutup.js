@@ -352,10 +352,12 @@ function cutUp(text, method, options = {}) {
  * @param {{lineWidth?: number}} [options] - As for cutUp().
  * @returns {{input: string, before: string, after: string,
  *   pieces: {from: number[], to: number[], group: string|null}[]}}
- *   input: the text passed in. before: the layout the cut works on (the text
- *   with its long lines wrapped for the line methods, Quadrant's composed
- *   lines, the text with each sentence starting its own line for Sentence
- *   Shuffle (see layOutSentences()), or the text itself).
+ *   input: the text passed in. before: the text the pieces start from (the
+ *   text with its long lines wrapped for the line methods, Quadrant's
+ *   composed lines, or the text itself). For Sentence Shuffle it is the text
+ *   itself, so the sentences are highlighted where they are, and they land
+ *   in after already laid out with each sentence starting its own line (see
+ *   layOutSentences()).
  *   after: the result, as cutUp() returns it.
  *   pieces: [start, end) character positions of each piece in `before` and
  *   in `after`, in `before` order, with the group of pieces that move
@@ -405,9 +407,12 @@ function planCutUp(text, method, options = {}) {
     let chunks;
     let top = [];
     if (unit === 'sentence') {
-      // Each sentence is a block of whole lines, so it moves straight up or
-      // down as one block and its characters keep their columns (#98).
-      ({ before, top, blocks: chunks } = layOutSentences(text));
+      // The sentences start where they are in the text, so nothing reformats
+      // before they are highlighted, and land in after as blocks of whole
+      // lines. Each character keeps its column in both, so each sentence
+      // moves straight up or down as one block (#98).
+      ({ top, blocks: chunks } = layOutSentences(text));
+      before = text;
     } else {
       before = unit === 'line' ? wrapLongLines(text, lineWidth) : text;
       chunks = tokenize(before, unit);
@@ -453,19 +458,21 @@ function planCutUp(text, method, options = {}) {
 }
 
 /**
- * Sentence Shuffle's layout (#98): the text with its line breaks kept, and a
- * line break just before each sentence that starts partway along a line. The
- * new line is padded with one space per character before the sentence on its
- * old line, so every character keeps its column, and the whitespace after the
- * previous sentence stays where it was. Nothing else is reformatted. Sentences
- * end where tokenize(text, 'sentence') ends them (endsSentenceAt()).
+ * Sentence Shuffle's result layout (#98): the text with its line breaks kept,
+ * and a line break just before each sentence that starts partway along a
+ * line. The new line is padded with one space per character before the
+ * sentence on its old line, so every character keeps its column, and the
+ * whitespace after the previous sentence stays where it was. Nothing else is
+ * reformatted. Sentences end where tokenize(text, 'sentence') ends them
+ * (endsSentenceAt()). The cut starts from the text itself and the sentences
+ * land in this layout (see planCutUp()).
  *
  * Each sentence then starts its own line, and its block runs to the line
  * before the next sentence's, so blank lines stay with the sentence above.
  * @param {string} text - Non-blank text.
- * @returns {{before: string, top: string[], blocks: string[]}} before: the
- *   layout. top: its lines above the first sentence (blank), which stay on
- *   top. blocks: each sentence's lines, joined with '\n', in order.
+ * @returns {{top: string[], blocks: string[]}} top: the layout's lines above
+ *   the first sentence (blank), which stay on top. blocks: each sentence's
+ *   lines, joined with '\n', in order.
  */
 function layOutSentences(text) {
   // A sentence starts at the first non-whitespace character after the end of
@@ -480,23 +487,23 @@ function layOutSentences(text) {
     if (endsSentenceAt(text, i)) atSentenceStart = true;
   }
 
-  let before = '';
+  let layout = '';
   let copied = 0;
-  const startsInBefore = [];
+  const startsInLayout = [];
   for (const start of starts) {
     const lineStart = text.lastIndexOf('\n', start - 1) + 1;
     if (/\S/.test(text.slice(lineStart, start))) {
-      before += text.slice(copied, start) + '\n' + ' '.repeat(start - lineStart);
+      layout += text.slice(copied, start) + '\n' + ' '.repeat(start - lineStart);
       copied = start;
     }
-    startsInBefore.push(before.length + start - copied);
+    startsInLayout.push(layout.length + start - copied);
   }
-  before += text.slice(copied);
+  layout += text.slice(copied);
 
-  const lines = before.split('\n');
-  const startLines = startsInBefore.map(position => before.slice(0, position).split('\n').length - 1);
+  const lines = layout.split('\n');
+  const startLines = startsInLayout.map(position => layout.slice(0, position).split('\n').length - 1);
   const blocks = startLines.map((line, k) => lines.slice(line, startLines[k + 1] ?? lines.length).join('\n'));
-  return { before, top: lines.slice(0, startLines[0]), blocks };
+  return { top: lines.slice(0, startLines[0]), blocks };
 }
 
 /**
