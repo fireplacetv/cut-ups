@@ -300,9 +300,9 @@ function reassemble(chunks, unit) {
     case 'word':
       return chunks.join(' ');
     case 'line':
-      return chunks.join('\n');
     case 'sentence':
-      return chunks.join(' ');
+      // Sentence Shuffle puts each sentence on its own line (#98).
+      return chunks.join('\n');
     case 'quadrant':
       // quadrantCut2D() returns one string per grid row; rows join like lines.
       return chunks.join('\n');
@@ -327,8 +327,9 @@ function reassemble(chunks, unit) {
  *   splitting into a 2D grid, and by the line methods ('fold-in',
  *   'line-shuffle'), which first wrap lines longer than it (via
  *   wrapLongLines()) so a paragraph on one line still has lines to cut, and
- *   by 'sentence-shuffle' and 'word-scramble', whose joined result is wrapped
- *   to it the same way. It is validated for every method.
+ *   by 'word-scramble', whose joined result is wrapped to it the same way.
+ *   'sentence-shuffle' puts each sentence on its own line and doesn't wrap,
+ *   so it doesn't change that result. It is validated for every method.
  * @returns {string} Transformed text. Empty/blank input and single-chunk
  *   input are returned unchanged (see "Key Invariants" in CLAUDE.md).
  * @throws {Error} If text is not a string; or, for non-blank text, if method
@@ -353,7 +354,8 @@ function cutUp(text, method, options = {}) {
  *   pieces: {from: number[], to: number[], group: string|null}[]}}
  *   input: the text passed in. before: the layout the cut works on (the text
  *   with its long lines wrapped for the line methods, Quadrant's composed
- *   lines, or the text itself). after: the result, as cutUp() returns it.
+ *   lines, Sentence Shuffle's sentences one per line, or the text itself).
+ *   after: the result, as cutUp() returns it.
  *   pieces: [start, end) character positions of each piece in `before` and
  *   in `after`, in `before` order, with the group of pieces that move
  *   together (Fold-In's halves, Quadrant's quadrants) or null. Whitespace-only
@@ -399,8 +401,16 @@ function planCutUp(text, method, options = {}) {
     before = lines.join('\n');
     after = reassemble(cut.rows, unit);
   } else {
-    before = unit === 'line' ? wrapLongLines(text, lineWidth) : text;
-    const chunks = tokenize(before, unit);
+    let chunks;
+    if (unit === 'sentence') {
+      // One sentence per line in before and after, so each sentence moves
+      // straight up or down as one block when the cut is shown (#98).
+      chunks = tokenize(text, unit);
+      before = reassemble(chunks, unit);
+    } else {
+      before = unit === 'line' ? wrapLongLines(text, lineWidth) : text;
+      chunks = tokenize(before, unit);
+    }
     if (chunks.length < 2) {
       return noCut;
     }
@@ -428,8 +438,8 @@ function planCutUp(text, method, options = {}) {
     cut = { chunks, order, groups };
 
     const joined = reassemble(order.map(i => chunks[i]), unit);
-    // Sentences and words rejoin on one line, so wrap them like the line methods' input.
-    after = unit === 'sentence' || unit === 'word' ? wrapLongLines(joined, lineWidth) : joined;
+    // Words rejoin on one line, so wrap them like the line methods' input.
+    after = unit === 'word' ? wrapLongLines(joined, lineWidth) : joined;
   }
 
   return { input: text, before, after, pieces: locatePieces(before, after, cut) };

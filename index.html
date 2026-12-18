@@ -219,14 +219,16 @@ The dog ran in the park.</pre>
       <h3>Sentence Shuffle</h3>
       <p>
         Splits the text into sentences at . ! or ? and shuffles them.
-        The result is wrapped to the line width.
+        Each sentence goes on its own line; Wrap Text wraps the result into a paragraph.
       </p>
       <div class="example">
         <div><strong>Input:</strong>
           <pre>The cat sat. The dog ran. The bird flew.</pre>
         </div>
         <div><strong>Output:</strong>
-          <pre>The dog ran. The bird flew. The cat sat.</pre>
+          <pre>The dog ran.
+The bird flew.
+The cat sat.</pre>
         </div>
       </div>
     </div>

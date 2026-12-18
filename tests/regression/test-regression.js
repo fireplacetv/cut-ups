@@ -900,7 +900,8 @@ const inputValidationTestCases = [
   {
     name: 'reassemble accepts word, line, sentence, quadrant and segment',
     check: () => {
-      const expected = { word: 'a b', line: 'a\nb', sentence: 'a b', quadrant: 'a\nb', segment: 'ab' };
+      // Sentences join with line breaks: Sentence Shuffle puts each on its own line (#98).
+      const expected = { word: 'a b', line: 'a\nb', sentence: 'a\nb', quadrant: 'a\nb', segment: 'ab' };
       for (const [unit, joined] of Object.entries(expected)) {
         const result = reassemble(['a', 'b'], unit);
         if (result !== joined) {
@@ -960,7 +961,8 @@ const sentenceDetectionTestCases = [
   ...SENTENCE_DETECTION_CASES.map(({ input, expected }) => ({
     name: `sentence-shuffle keeps the same sentences: ${JSON.stringify(input)}`,
     check: () => {
-      const allowed = new Set(permutations(expected).map(order => order.join(' ')));
+      // One sentence per line (#98).
+      const allowed = new Set(permutations(expected).map(order => order.join('\n')));
       for (let run = 0; run < SENTENCE_SHUFFLE_RUNS; run++) {
         const result = cutUp(input, 'sentence-shuffle');
         if (!allowed.has(result)) {
@@ -1119,22 +1121,64 @@ const longLineWrapTestCases = [
       }
     },
   }))),
-  ...['sentence-shuffle', 'word-scramble'].flatMap(method => [40, 80].map(width => ({
-    name: `${method} at width ${width} on wrapped DEFAULT_INPUT_TEXT returns more than one line, none over ${width}, with the same words${method === 'sentence-shuffle' ? ' and sentence count' : ''}`,
+  ...[40, 80].map(width => ({
+    name: `word-scramble at width ${width} on wrapped DEFAULT_INPUT_TEXT returns more than one line, none over ${width}, with the same words`,
     check: () => {
       const wrapped = wrapTextForTest(DEFAULT_INPUT_TEXT, width);
       for (let run = 0; run < LINE_METHOD_RUNS; run++) {
-        const result = cutUp(wrapped, method, { lineWidth: width });
+        const result = cutUp(wrapped, 'word-scramble', { lineWidth: width });
         const lines = result.split('\n').length;
         if (lines <= 1) throw new Error(`only ${lines} line: ${JSON.stringify(result)}`);
         if (longestLine(result) > width) throw new Error(`a line is ${longestLine(result)} characters`);
         if (!sameWords(result, wrapped)) throw new Error(`words changed: ${JSON.stringify(result)}`);
-        if (method === 'sentence-shuffle' && countSentences(result) !== countSentences(wrapped)) {
+      }
+    },
+  })),
+  // Sentence Shuffle puts each sentence on its own line and doesn't wrap (#98).
+  ...[40, 80].map(width => ({
+    name: `sentence-shuffle at width ${width} on wrapped DEFAULT_INPUT_TEXT returns one line per sentence, the same sentences, words and sentence count`,
+    check: () => {
+      const wrapped = wrapTextForTest(DEFAULT_INPUT_TEXT, width);
+      const sentences = tokenize(wrapped, 'sentence');
+      for (let run = 0; run < LINE_METHOD_RUNS; run++) {
+        const result = cutUp(wrapped, 'sentence-shuffle', { lineWidth: width });
+        const lines = result.split('\n');
+        if (lines.length !== sentences.length) throw new Error(`${lines.length} lines for ${sentences.length} sentences: ${JSON.stringify(result)}`);
+        if (JSON.stringify([...lines].sort()) !== JSON.stringify([...sentences].sort())) {
+          throw new Error(`the lines are not the sentences: ${JSON.stringify(result)}`);
+        }
+        if (!sameWords(result, wrapped)) throw new Error(`words changed: ${JSON.stringify(result)}`);
+        if (countSentences(result) !== countSentences(wrapped)) {
           throw new Error(`sentence count ${countSentences(wrapped)} -> ${countSentences(result)}`);
         }
       }
     },
-  }))),
+  })),
+  {
+    name: 'sentence-shuffle on DEFAULT_INPUT_TEXT at widths 20 and 80 has a line longer than 20, and the same lines at both widths',
+    check: () => {
+      for (let run = 0; run < LINE_METHOD_RUNS; run++) {
+        const narrow = cutUp(DEFAULT_INPUT_TEXT, 'sentence-shuffle', { lineWidth: 20 });
+        const wide = cutUp(DEFAULT_INPUT_TEXT, 'sentence-shuffle', { lineWidth: 80 });
+        if (longestLine(narrow) <= 20) throw new Error(`at width 20 no line is longer than 20: ${JSON.stringify(narrow)}`);
+        const sortedLines = text => JSON.stringify(text.split('\n').sort());
+        if (sortedLines(narrow) !== sortedLines(wide)) {
+          throw new Error(`the lines differ: ${JSON.stringify(narrow)} at 20, ${JSON.stringify(wide)} at 80`);
+        }
+      }
+    },
+  },
+  {
+    name: 'Wrap Text on a Sentence Shuffle result runs the sentences together into one paragraph wrapped to the width',
+    check: () => {
+      const result = cutUp(DEFAULT_INPUT_TEXT, 'sentence-shuffle', { lineWidth: 40 });
+      const wrapped = smartWrap(result, 40);
+      if (wrapped !== smartWrap(result.replace(/\n/g, ' '), 40)) throw new Error(`the line breaks were kept: ${JSON.stringify(wrapped)}`);
+      if (/\n\s*\n/.test(wrapped)) throw new Error(`more than one paragraph: ${JSON.stringify(wrapped)}`);
+      if (longestLine(wrapped) > 40) throw new Error(`a line is ${longestLine(wrapped)} characters`);
+      if (!sameWords(wrapped, DEFAULT_INPUT_TEXT)) throw new Error(`words changed: ${JSON.stringify(wrapped)}`);
+    },
+  },
   {
     name: "tokenize(text, 'sentence') collapses whitespace runs inside a sentence to one space",
     check: () => {
@@ -1260,6 +1304,8 @@ function expectedBefore(text, method, lineWidth) {
       return wrapLongLines(text, lineWidth);
     case 'quadrant':
       return cutupModule.prepareQuadrantLines(text, lineWidth).join('\n');
+    case 'sentence-shuffle':
+      return tokenize(text, 'sentence').join('\n');
     default:
       return text;
   }
@@ -1383,6 +1429,37 @@ const planTestCases = [
       }
     },
   },
+  // Sentence Shuffle (#98): one sentence per line in before and after, so
+  // every sentence moves straight up or down as one block.
+  ...[
+    ...GOLDEN_MASTER_INPUTS.map(text => ({ name: JSON.stringify(text.slice(0, 30)), text })),
+    { name: 'the default text', text: DEFAULT_INPUT_TEXT },
+    { name: 'the default text wrapped at 40', text: wrapTextForTest(DEFAULT_INPUT_TEXT, 40) },
+  ].map(({ name, text }) => ({
+    name: `sentence-shuffle on ${name}: before and after hold one sentence per line, and every piece starts at a line start in both`,
+    check: () => {
+      const sentences = tokenize(text, 'sentence');
+      for (const seed of PLAN_SEEDS) {
+        const plan = withSeededRandom(seed, () => cutupModule.planCutUp(text, 'sentence-shuffle', { lineWidth: 40 }));
+        if (sentences.length < 2) {
+          if (plan.pieces.length !== 0 || plan.after !== text) throw new Error(`${sentences.length} sentences, but a cut: ${JSON.stringify(plan)}`);
+          continue;
+        }
+        if (JSON.stringify(plan.before.split('\n')) !== JSON.stringify(sentences)) {
+          throw new Error(`before is ${JSON.stringify(plan.before)}, not the sentences one per line`);
+        }
+        const afterLines = plan.after.split('\n');
+        if (afterLines.length !== sentences.length) throw new Error(`after has ${afterLines.length} lines for ${sentences.length} sentences`);
+        if (JSON.stringify([...afterLines].sort()) !== JSON.stringify([...sentences].sort())) {
+          throw new Error(`the lines of after are not the sentences: ${JSON.stringify(plan.after)}`);
+        }
+        for (const piece of plan.pieces) {
+          if (lineAndColumn(plan.before, piece.from[0]).column !== 0) throw new Error(`a piece starts mid-line in before at ${piece.from[0]}`);
+          if (lineAndColumn(plan.after, piece.to[0]).column !== 0) throw new Error(`a piece starts mid-line in after at ${piece.to[0]}`);
+        }
+      }
+    },
+  })),
 ];
 
 // Inputs with nothing to cut: no pieces, and before, after and input are equal.

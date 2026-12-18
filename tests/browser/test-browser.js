@@ -17,7 +17,7 @@ import {
 } from '../../src/constants.js';
 // Read through the namespace, so constants a change has yet to add fail only the tests that use them.
 import * as CONSTANTS from '../../src/constants.js';
-import { cutUp, planCutUp, prepareQuadrantLines, smartWrap } from '../../src/cutup.js';
+import { cutUp, planCutUp, prepareQuadrantLines, smartWrap, tokenize } from '../../src/cutup.js';
 
 const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const MIME_TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
@@ -2010,22 +2010,83 @@ const tests = [
     },
   },
   {
-    name: 'at width 40 Sentence Shuffle and Word Scramble on the loaded text each leave more than one line, none over 40',
+    name: 'at width 40 Word Scramble on the loaded text leaves more than one line, none over 40',
     run: async ({ page }) => {
       await setWidth(page, 40);
       const loaded = await page.inputValue('#input');
-      for (const method of ['sentence-shuffle', 'word-scramble']) {
-        await page.fill('#input', loaded);
-        await page.click(control(method));
-        const result = await page.inputValue('#input');
-        assert(wordsOf(result).split(' ').sort().join(' ') === wordsOf(loaded).split(' ').sort().join(' '), `${method} changed the words`);
-        assert(result.split('\n').length > 1, `${method} gave ${result.split('\n').length} line`);
-        assert(longestLine(result) <= 40, `after ${method} a line is ${longestLine(result)} characters`);
-      }
+      await page.click(control('word-scramble'));
+      const result = await page.inputValue('#input');
+      assert(wordsOf(result).split(' ').sort().join(' ') === wordsOf(loaded).split(' ').sort().join(' '), 'word-scramble changed the words');
+      assert(result.split('\n').length > 1, `word-scramble gave ${result.split('\n').length} line`);
+      assert(longestLine(result) <= 40, `after word-scramble a line is ${longestLine(result)} characters`);
+    },
+  },
+  // Sentence Shuffle puts each sentence on its own line and doesn't wrap (#98).
+  {
+    name: 'at width 40 Sentence Shuffle on the loaded text leaves one line per sentence, at least one of them longer than 40',
+    run: async ({ page }) => {
+      await setWidth(page, 40);
+      const loaded = await page.inputValue('#input');
+      await page.click(control('sentence-shuffle'));
+      const result = await page.inputValue('#input');
+      const sentences = tokenize(loaded, 'sentence');
+      const lines = result.split('\n');
+      assert(lines.length === sentences.length, `${lines.length} lines for ${sentences.length} sentences: ${JSON.stringify(result)}`);
+      assert(JSON.stringify([...lines].sort()) === JSON.stringify([...sentences].sort()), `the lines are not the sentences: ${JSON.stringify(result)}`);
+      assert(longestLine(result) > 40, `no line is longer than 40: ${JSON.stringify(result)}`);
+    },
+  },
+  ...[PHONE, DESKTOP].map(viewport => ({
+    name: `Sentence Shuffle at ${viewport.width}px: no sideways scrolling and a one-line status after the cut`,
+    ...viewport,
+    clock: 'paused',
+    run: async ({ page }) => {
+      await page.click(control('sentence-shuffle'));
+      const { stages, total } = cutStages('sentence-shuffle');
+      await page.clock.runFor(stages.moved.mid);
+      await checkLayout(page, 'while the sentences have moved');
+      await page.clock.runFor(total + ANIMATION_MARGIN_MS - stages.moved.mid);
+      assert((await cutState(page)).layerCount === 0, 'the layer is still there after the cut');
+      await checkLayout(page, 'after the cut');
+    },
+  })),
+  {
+    name: 'Sentence Shuffle on the loaded text moves every sentence straight up or down: no fragment moves sideways, and the fragments of a piece move by the same amount',
+    clock: 'paused',
+    run: async ({ page }) => {
+      const { stages } = cutStages('sentence-shuffle');
+      const original = await page.inputValue('#input');
+      const plan = seededPlan(5, original, 'sentence-shuffle');
+      assert(plan.after !== plan.before, 'the seeded shuffle left the sentences in order');
+      await seedPageRandom(page, 5);
+      await page.click(control('sentence-shuffle'));
+      const fragments = () => page.$$eval(`${CUT_LAYER} .cut-piece`, pieces => pieces.map(piece => (
+        [...piece.querySelectorAll('.cut-fragment')].map(el => {
+          const { left, top } = el.getBoundingClientRect();
+          return { left, top };
+        })
+      )));
+      const at = animationClock(page);
+      await at(stages.highlighted.mid);
+      const highlighted = await fragments();
+      await at(stages.moved.mid);
+      const moved = await fragments();
+      assert(highlighted.length > 1 && highlighted.length === moved.length, `${highlighted.length} pieces highlighted, ${moved.length} moved`);
+      let movedAny = false;
+      highlighted.forEach((runs, p) => {
+        assert(runs.length > 0 && runs.length === moved[p].length, `piece ${p} has ${runs.length} fragments highlighted, ${moved[p].length} moved`);
+        const dys = runs.map((run, f) => moved[p][f].top - run.top);
+        runs.forEach((run, f) => {
+          assert(Math.abs(moved[p][f].left - run.left) < 0.5, `piece ${p} fragment ${f} moved sideways from ${run.left} to ${moved[p][f].left}`);
+        });
+        assert(dys.every(dy => Math.abs(dy - dys[0]) < 0.5), `the fragments of piece ${p} move by different amounts: ${dys.join(', ')}`);
+        if (Math.abs(dys[0]) >= 0.5) movedAny = true;
+      });
+      assert(movedAny, 'no sentence moved');
     },
   },
   {
-    name: 'the help for Fold-In and Line Shuffle says long lines are wrapped first, and for Sentence Shuffle and Word Scramble that the result is wrapped to the line width',
+    name: 'the help for Fold-In and Line Shuffle says long lines are wrapped first, for Word Scramble that the result is wrapped to the line width, and for Sentence Shuffle that each sentence goes on its own line and Wrap Text wraps it',
     run: async ({ page }) => {
       const texts = await page.$$eval('#helpDialog .method-help', sections => sections.map(s => s.textContent.replace(/\s+/g, ' ')));
       const sectionFor = heading => {
@@ -2037,10 +2098,20 @@ const tests = [
         const section = sectionFor(heading);
         assert(/lines longer than the line width are wrapped first/i.test(section), `the ${heading} help does not say long lines are wrapped first: ${section}`);
       }
-      for (const heading of ['Sentence Shuffle', 'Word Scramble']) {
-        const section = sectionFor(heading);
-        assert(/the result is wrapped to the line width/i.test(section), `the ${heading} help does not say the result is wrapped to the line width: ${section}`);
-      }
+      const words = sectionFor('Word Scramble');
+      assert(/the result is wrapped to the line width/i.test(words), `the Word Scramble help does not say the result is wrapped to the line width: ${words}`);
+      const sentences = sectionFor('Sentence Shuffle');
+      assert(/each sentence (goes )?on its own line/i.test(sentences), `the Sentence Shuffle help does not say each sentence goes on its own line: ${sentences}`);
+      assert(/Wrap Text wraps/i.test(sentences), `the Sentence Shuffle help does not say Wrap Text wraps the result: ${sentences}`);
+      assert(!/the result is wrapped to the line width/i.test(sentences), `the Sentence Shuffle help still says the result is wrapped to the line width: ${sentences}`);
+      const [input, output] = await page.$$eval('#helpDialog .method-help', sections => {
+        const section = sections.find(s => s.querySelector('h3')?.textContent.trim() === 'Sentence Shuffle');
+        return [...section.querySelectorAll('.example pre')].map(pre => pre.textContent);
+      });
+      const expected = tokenize(input, 'sentence');
+      const lines = output.split('\n');
+      assert(expected.length > 1 && lines.length === expected.length, `the example output has ${lines.length} lines for ${expected.length} sentences: ${JSON.stringify(output)}`);
+      assert(JSON.stringify([...lines].sort()) === JSON.stringify([...expected].sort()), `the example output is not one sentence per line: ${JSON.stringify(output)}`);
     },
   },
   // Short screens (#91): a phone on its side, where the header gave the text
