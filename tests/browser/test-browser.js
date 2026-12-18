@@ -484,16 +484,75 @@ async function mockWikipedia(page) {
 }
 
 // Each cut plays over the text (#82): a display-only layer over #input, with
-// an element per piece that carries the piece's `from` and `to` ranges.
+// an element per piece that carries the piece's `from` and `to` ranges, and
+// a line drawn along each cut between groups (its value says which way it runs).
 const CUT_LAYER = '.cut-layer';
+const CUT_LINE = '[data-cut-line]';
 // Time to wait past an animation's end before checking it has ended.
 const ANIMATION_MARGIN_MS = 200;
+// A little past a moment the fake clock moves to, so its last animation frame before it has run.
+const FRAME_MARGIN_MS = 50;
+// How far, in px, a piece may sit from where the text puts the same characters.
+const POSITION_TOLERANCE_PX = 1.5;
+// Body text on every highlight tint meets WCAG AA for normal text.
+const MIN_TINT_CONTRAST = 4.5;
+const TINT_COUNT = 4;
 const DEFAULT_WIDTH = 80;
-const animationMs = style => (style === 'typewriter' ? CONSTANTS.TYPEWRITER_MS : CONSTANTS.CUT_ANIMATION_MS);
-const configuredStyle = method => CONSTANTS.CUT_ANIMATION_STYLE?.[method] ?? CONSTANTS.DEFAULT_CUT_ANIMATION_STYLE;
 const withoutSpace = text => text.replace(/\s+/g, '');
 // About 3,000 words, in paragraphs as the page would hold them.
 const WORDS_3000 = Array(35).fill(DEFAULT_INPUT_TEXT).join('\n\n');
+// The cut lines each technique gives on DEFAULT_INPUT_TEXT at the default width:
+// one between Fold-In's halves, Quadrant's row cut and column cut, and none
+// for techniques whose pieces have no groups.
+const EXPECTED_CUT_LINES = {
+  'fold-in': { horizontal: 1, vertical: 0 },
+  quadrant: { horizontal: 1, vertical: 1 },
+  'line-shuffle': { horizontal: 0, vertical: 0 },
+  'sentence-shuffle': { horizontal: 0, vertical: 0 },
+  'word-scramble': { horizontal: 0, vertical: 0 },
+};
+// Which groups sit above, below, left of and right of the cuts between them.
+const GROUP_SIDES = {
+  above: ['first', 'top-left', 'top-right'],
+  below: ['second', 'bottom-left', 'bottom-right'],
+  left: ['top-left', 'bottom-left'],
+  right: ['top-right', 'bottom-right'],
+};
+
+// The stages of a cut's animation in order, each from its own constant, with
+// when each starts, its middle and its end in ms after the click. Read when a
+// test runs, so a missing constant fails only the tests that use it.
+const CUT_STAGE_CONSTANTS = [
+  ['highlight', 'CUT_HIGHLIGHT_MS'],
+  ['highlighted', 'CUT_HIGHLIGHT_PAUSE_MS'],
+  ['draw-lines', 'CUT_LINE_DRAW_MS'],
+  ['lines-drawn', 'CUT_LINE_PAUSE_MS'],
+  ['move', 'CUT_MOVE_MS'],
+  ['moved', 'CUT_MOVE_PAUSE_MS'],
+  ['clear', 'CUT_CLEAR_MS'],
+];
+function cutStages() {
+  const stages = {};
+  let at = 0;
+  for (const [name, key] of CUT_STAGE_CONSTANTS) {
+    const ms = CONSTANTS[key];
+    assert(Number.isFinite(ms) && ms > 0, `${key} is ${ms}`);
+    stages[name] = { start: at, mid: at + ms / 2, end: at + ms };
+    at += ms;
+  }
+  assert(CONSTANTS.CUT_ANIMATION_MS === at, `CUT_ANIMATION_MS is ${CONSTANTS.CUT_ANIMATION_MS}, the stages add up to ${at}`);
+  return stages;
+}
+
+// Moves a paused clock to `ms` after the click that started the animation.
+function animationClock(page) {
+  let now = 0;
+  return async ms => {
+    assert(ms >= now, `the clock can't go back from ${now}ms to ${ms}ms`);
+    await page.clock.runFor(ms - now);
+    now = ms;
+  };
+}
 
 // The same small generator in the page and here, so a test knows exactly what
 // a shuffle in the page will give.
@@ -507,20 +566,45 @@ const SEEDED_RANDOM = seed => {
 async function seedPageRandom(page, seed) {
   await page.evaluate(([source, s]) => { Math.random = (0, eval)(source)(s); }, [SEEDED_RANDOM.toString(), seed]);
 }
-function seededCutUp(seed, text, method, lineWidth = DEFAULT_WIDTH) {
+function seededPlan(seed, text, method, lineWidth = DEFAULT_WIDTH) {
   const realRandom = Math.random;
   Math.random = SEEDED_RANDOM(seed);
   try {
-    return cutUp(text, method, { lineWidth });
+    return planCutUp(text, method, { lineWidth });
   } finally {
     Math.random = realRandom;
   }
 }
+const seededCutUp = (seed, text, method, lineWidth = DEFAULT_WIDTH) => seededPlan(seed, text, method, lineWidth).after;
 
-// What the page shows of a cut: the text, Undo, and the layer and its pieces if one shows.
+// What the page shows of a cut: the text, Undo, and the layer, its pieces and its cut lines if one shows.
 function cutState(page) {
-  return page.evaluate(selector => {
+  return page.evaluate(([selector, lineSelector]) => {
     const rect = el => { const { top, bottom, left, right } = el.getBoundingClientRect(); return { top, bottom, left, right }; };
+    // A color as "r,g,b,a" (0-255), whatever syntax the browser gives it in.
+    const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+    const rgba = color => {
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.fillStyle = 'transparent';
+      ctx.fillStyle = color;
+      ctx.fillRect(0, 0, 1, 1);
+      return [...ctx.getImageData(0, 0, 1, 1).data].join();
+    };
+    // The text nodes of an element that hold more than whitespace.
+    const textNodes = el => {
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, { acceptNode: n => (/\S/.test(n.data) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP) });
+      const nodes = [];
+      while (walker.nextNode()) nodes.push(walker.currentNode);
+      return nodes;
+    };
+    // The box around an element's text, as drawn (transforms included).
+    const textBox = el => {
+      const range = document.createRange();
+      const boxes = textNodes(el).flatMap(node => { range.selectNodeContents(node); return [...range.getClientRects()]; });
+      return boxes.reduce((acc, r) => ({
+        top: Math.min(acc.top, r.top), bottom: Math.max(acc.bottom, r.bottom), left: Math.min(acc.left, r.left), right: Math.max(acc.right, r.right),
+      }), { top: Infinity, bottom: -Infinity, left: Infinity, right: -Infinity });
+    };
     const input = document.getElementById('input');
     const layers = [...document.querySelectorAll(selector)];
     const layer = layers.find(el => el.checkVisibility()) ?? null;
@@ -535,7 +619,7 @@ function cutState(page) {
       focus: focused.id || focused.dataset.method || focused.tagName,
       layerCount: layers.length,
       layer: layer && {
-        style: layer.dataset.style,
+        stage: layer.dataset.stage,
         ariaHidden: layer.getAttribute('aria-hidden'),
         pointerEvents: getComputedStyle(layer).pointerEvents,
         editable: layer.isContentEditable || layer.querySelector('[contenteditable]') !== null,
@@ -546,17 +630,103 @@ function cutState(page) {
           const r = el.getBoundingClientRect();
           return { left: Math.min(acc.left, r.left), right: Math.max(acc.right, r.right) };
         }, { left: Infinity, right: -Infinity }),
-        pieces: [...layer.querySelectorAll('[data-from][data-to]')].map(el => ({
-          from: el.dataset.from.split(',').map(Number),
-          to: el.dataset.to.split(',').map(Number),
-          group: el.dataset.group ?? null,
-          text: el.textContent,
-          font: [getComputedStyle(el).fontFamily, getComputedStyle(el).fontSize],
-          revealed: el.checkVisibility({ visibilityProperty: true, opacityProperty: true }),
-        })),
+        pieces: [...layer.querySelectorAll('[data-from][data-to]')].map(el => {
+          const around = textNodes(el)[0]?.parentElement ?? el;
+          return {
+            from: el.dataset.from.split(',').map(Number),
+            to: el.dataset.to.split(',').map(Number),
+            group: el.dataset.group ?? null,
+            text: el.textContent,
+            font: [getComputedStyle(el).fontFamily, getComputedStyle(el).fontSize],
+            // The color right behind the piece's text: its highlight.
+            tint: rgba(getComputedStyle(around).backgroundColor),
+            box: textBox(el),
+          };
+        }),
+        lines: [...layer.querySelectorAll(lineSelector)].map(el => {
+          const horizontal = el.dataset.cutLine === 'horizontal';
+          const r = el.getBoundingClientRect();
+          return {
+            orientation: el.dataset.cutLine,
+            // Its length as drawn now, and in full (offsetWidth/Height leave transforms out).
+            drawn: horizontal ? r.width : r.height,
+            full: horizontal ? el.offsetWidth : el.offsetHeight,
+            // Where it starts, as drawn: its left end, or its top end.
+            start: horizontal ? r.left : r.top,
+            center: horizontal ? (r.top + r.bottom) / 2 : (r.left + r.right) / 2,
+            opacity: Number(getComputedStyle(el).opacity),
+            box: { top: r.top, bottom: r.bottom, left: r.left, right: r.right },
+          };
+        }),
       },
     };
-  }, CUT_LAYER);
+  }, [CUT_LAYER, CUT_LINE]);
+}
+const alphaOf = tint => Number(tint.split(',')[3]);
+
+// Where each piece's first character is drawn, and where the textarea puts that
+// character in the text before the cut and in the text after it. The textarea
+// can't be measured by character, so a hidden copy of its text box is laid
+// over it, with its font, width, wrapping and scroll position.
+function piecePositions(page, plan) {
+  return page.evaluate(([before, after]) => {
+    const input = document.getElementById('input');
+    const style = getComputedStyle(input);
+    const box = input.getBoundingClientRect();
+    const px = property => parseFloat(style[property]) || 0;
+    const mirrors = [before, after].map(text => {
+      const el = document.createElement('div');
+      for (const property of ['font', 'lineHeight', 'letterSpacing', 'wordSpacing', 'tabSize', 'textTransform', 'textIndent', 'textAlign', 'whiteSpace', 'overflowWrap', 'wordBreak', 'direction']) {
+        el.style[property] = style[property];
+      }
+      Object.assign(el.style, {
+        position: 'fixed', visibility: 'hidden', margin: '0', padding: '0', border: '0', boxSizing: 'content-box',
+        left: `${box.left + input.clientLeft + px('paddingLeft') - input.scrollLeft}px`,
+        top: `${box.top + input.clientTop + px('paddingTop') - input.scrollTop}px`,
+        width: `${input.clientWidth - px('paddingLeft') - px('paddingRight')}px`,
+      });
+      el.textContent = text;
+      document.body.append(el);
+      return el;
+    });
+    const range = document.createRange();
+    const charAt = (node, offset) => {
+      range.setStart(node, offset);
+      range.setEnd(node, offset + 1);
+      const r = range.getClientRects()[0] ?? range.getBoundingClientRect();
+      return { x: r.left, y: r.top };
+    };
+    const firstText = (text, start) => {
+      let i = start;
+      while (/\s/.test(text[i])) i++;
+      return i;
+    };
+    const positions = [...document.querySelectorAll('.cut-layer [data-from][data-to]')].map(el => {
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, { acceptNode: n => (/\S/.test(n.data) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP) });
+      const node = walker.nextNode();
+      const from = el.dataset.from.split(',').map(Number);
+      const to = el.dataset.to.split(',').map(Number);
+      return {
+        piece: `[${from}] -> [${to}]`,
+        at: charAt(node, firstText(node.data, 0)),
+        from: charAt(mirrors[0].firstChild, firstText(before, from[0])),
+        to: charAt(mirrors[1].firstChild, firstText(after, to[0])),
+      };
+    });
+    mirrors.forEach(el => el.remove());
+    return positions;
+  }, [plan.before, plan.after]);
+}
+
+// Every piece is drawn where the text before the cut ('from') or after it ('to') has it.
+function checkPositions(positions, where, when) {
+  assert(positions.length > 0, `${when}: no pieces`);
+  for (const p of positions) {
+    const dx = p.at.x - p[where].x;
+    const dy = p.at.y - p[where].y;
+    assert(Math.hypot(dx, dy) <= POSITION_TOLERANCE_PX,
+      `${when}: the piece ${p.piece} is drawn at ${p.at.x.toFixed(1)},${p.at.y.toFixed(1)}, ${Math.hypot(dx, dy).toFixed(1)}px from its '${where}' position ${p[where].x.toFixed(1)},${p[where].y.toFixed(1)}`);
+  }
 }
 
 // Every piece element reads what #input holds at its `to` range, ignoring whitespace.
@@ -580,11 +750,15 @@ function checkLayerInsideText(state, when) {
     `${when}: the layer's contents span ${widest.left}-${widest.right}px, outside the text area's ${layer.left}-${layer.right}px`);
 }
 
-// Sets a flag in the page whenever a cut layer is added, so a test can check none ever was.
+// Counts, in the page, every cut layer added from now on, so a test can check
+// none was. Calling it again only sets the count back to 0.
 async function watchForLayers(page) {
   await page.evaluate(selector => {
     window.cutLayersAdded = 0;
-    new MutationObserver(records => {
+    if (window.cutLayerWatcher) {
+      return;
+    }
+    window.cutLayerWatcher = new MutationObserver(records => {
       for (const record of records) {
         for (const node of record.addedNodes) {
           if (node instanceof Element && (node.matches(selector) || node.querySelector(selector))) {
@@ -592,10 +766,52 @@ async function watchForLayers(page) {
           }
         }
       }
-    }).observe(document.body, { childList: true, subtree: true });
+    });
+    window.cutLayerWatcher.observe(document.body, { childList: true, subtree: true });
   }, CUT_LAYER);
 }
 const layersAdded = page => page.evaluate(() => window.cutLayersAdded);
+
+// Shows the layer watcher works: a normal cut adds exactly one layer. Esc then ends it.
+async function checkWatcherCountsACut(page) {
+  await page.fill('#input', DEFAULT_INPUT_TEXT);
+  await watchForLayers(page);
+  await page.click(control('quadrant'));
+  const added = await layersAdded(page);
+  assert(added === 1, `the watcher counted ${added} layers for a normal cut, expected 1`);
+  await page.keyboard.press('Escape');
+  assert((await cutState(page)).layerCount === 0, 'Esc did not end the normal cut');
+}
+
+// Resizes the viewport and waits until #input has been resized with it, which
+// is after the page's own resize observers have run. Returns how much #input's
+// width and height changed.
+async function resizeText(page, viewport) {
+  await page.evaluate(() => {
+    const input = document.getElementById('input');
+    const start = input.getBoundingClientRect();
+    window.textResized = new Promise(resolve => {
+      const observer = new ResizeObserver(() => {
+        const now = input.getBoundingClientRect();
+        if (now.width !== start.width || now.height !== start.height) {
+          observer.disconnect();
+          resolve({ width: now.width - start.width, height: now.height - start.height });
+        }
+      });
+      observer.observe(input);
+    });
+  });
+  await page.setViewportSize(viewport);
+  let timer;
+  try {
+    return await Promise.race([
+      page.evaluate(() => window.textResized),
+      new Promise((resolve, reject) => { timer = setTimeout(() => reject(new Error(`#input did not change size at ${viewport.width}x${viewport.height}`)), 3000); }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 // Text that prepareQuadrantLines() composes into exactly `count` lines at the default width.
 function quadrantTextWithLines(count) {
@@ -612,12 +828,13 @@ function quadrantTextWithLines(count) {
 
 // One cut, then each action that must skip to its end (#82). Redo is not
 // here: a cut clears the redo stack, so Redo is never enabled while one plays.
+// setup runs before the cut, and cut replaces the click on Quadrant.
 const SKIP_ACTIONS = [
   {
     name: 'a technique click, which then cuts the current text and plays its own animation',
     act: page => page.click(control('fold-in')),
     expected: first => cutUp(first, 'fold-in', { lineWidth: DEFAULT_WIDTH }),
-    nextLayer: 'fold-in',
+    nextLayer: true,
   },
   { name: 'Wrap Text', act: page => page.click('#wrapButton'), expected: first => smartWrap(first, DEFAULT_WIDTH) },
   { name: 'Undo', act: page => page.click('#undoButton'), expected: (first, original) => original },
@@ -631,7 +848,11 @@ const SKIP_ACTIONS = [
   },
   { name: 'Esc', act: page => page.keyboard.press('Escape'), expected: first => first },
   {
-    name: 'a pointer down on the text area',
+    // The text area has focus all along, so no focus event fires: this is the pointer down alone.
+    name: 'a pointer down on the text area, which already had focus',
+    setup: page => page.focus('#input'),
+    cut: page => page.$eval(control('quadrant'), button => button.click()),
+    keepsFocus: true,
     act: async page => {
       const text = await box(page, '#input');
       await page.mouse.move(text.left + 40, text.top + 40);
@@ -640,6 +861,11 @@ const SKIP_ACTIONS = [
     expected: first => first,
   },
   { name: 'focus to the text area', act: page => page.focus('#input'), expected: first => first },
+];
+// When in the animation each skip action is tried, in ms after the click.
+const SKIP_MOMENTS = [
+  { name: 'as it starts', at: () => 0 },
+  { name: 'while the pieces move', at: stages => stages.move.mid },
 ];
 
 function assert(condition, message) {
@@ -1922,7 +2148,6 @@ const tests = [
       await seedPageRandom(page, 7);
       await page.click(control(method));
       const playing = await cutState(page);
-      const style = configuredStyle(method);
       assert(playing.value === seededCutUp(7, original, method), `right after the click #input does not hold the cut: ${JSON.stringify(playing.value.slice(0, 80))}`);
       assert(playing.undoEnabled, 'Undo is not enabled right after the click');
       assert(playing.layer, 'no layer shows right after the click');
@@ -1930,21 +2155,193 @@ const tests = [
       assert(playing.layer.ariaHidden === 'true', `the layer's aria-hidden is ${playing.layer.ariaHidden}`);
       assert(playing.layer.pointerEvents === 'none', `the layer takes pointer events (${playing.layer.pointerEvents})`);
       assert(!playing.layer.editable && playing.layer.focusable === 0, 'the layer is editable or holds something focusable');
-      assert(playing.layer.style === style, `the layer plays '${playing.layer.style}', expected '${style}'`);
       assert(!playing.inputVisible, '#input shows under the layer while it plays');
       checkLayerInsideText(playing, 'while it plays');
       checkPiecesMatch(playing, 'while it plays');
       for (const piece of playing.layer.pieces) {
         assert(piece.font.join() === playing.inputFont.join(), `a piece is in ${piece.font.join(' ')}, the text in ${playing.inputFont.join(' ')}`);
       }
-      await page.clock.runFor(animationMs(style) + ANIMATION_MARGIN_MS);
+      await page.clock.runFor(CONSTANTS.CUT_ANIMATION_MS + ANIMATION_MARGIN_MS);
       const ended = await cutState(page);
-      assert(ended.layer === null && ended.layerCount === 0, `the layer is still there ${animationMs(style) + ANIMATION_MARGIN_MS}ms after the click`);
+      assert(ended.layer === null && ended.layerCount === 0, `the layer is still there ${CONSTANTS.CUT_ANIMATION_MS + ANIMATION_MARGIN_MS}ms after the click`);
       assert(ended.inputVisible, '#input is not visible after the animation');
       assert(ended.value === playing.value, 'the text changed when the animation ended');
       assert(ended.focus === playing.focus, `focus moved from ${playing.focus} to ${ended.focus}`);
     },
   })),
+  // The stages, slowed down at the owner's request on PR #97: highlight,
+  // pause, draw the cut lines, pause, move, pause, clear the highlight.
+  ...METHODS.map(method => ({
+    name: `${method}: the pieces are highlighted where they were, stay there through the pause and the cut lines, move to where they land, stay through the last pause, and the highlight clears`,
+    clock: 'paused',
+    run: async ({ page }) => {
+      const stages = cutStages();
+      const original = await page.inputValue('#input');
+      const plan = seededPlan(5, original, method);
+      await seedPageRandom(page, 5);
+      await page.click(control(method));
+      const at = animationClock(page);
+      const look = async (ms, stage, where) => {
+        await at(ms);
+        const when = `${ms}ms in`;
+        const state = await cutState(page);
+        assert(state.layer, `${when}: no layer`);
+        assert(state.layer.stage === stage, `${when}: the stage is '${state.layer.stage}', expected '${stage}'`);
+        checkPositions(await piecePositions(page, plan), where, when);
+        return { state, alphas: state.layer.pieces.map(p => alphaOf(p.tint)), when };
+      };
+      await look(0, 'highlight', 'from');
+      let seen = await look(stages.highlight.mid, 'highlight', 'from');
+      assert(seen.alphas.every(a => a > 0 && a < 255), `${seen.when}: the tints are not fading in (alphas ${[...new Set(seen.alphas)].join(', ')})`);
+      for (const [ms, stage] of [[stages.highlight.end + FRAME_MARGIN_MS, 'highlighted'], [stages.highlighted.end - FRAME_MARGIN_MS, 'highlighted'], [stages['draw-lines'].mid, 'draw-lines'], [stages['lines-drawn'].mid, 'lines-drawn']]) {
+        seen = await look(ms, stage, 'from');
+        assert(seen.alphas.every(a => a === 255), `${seen.when}: not every piece is fully tinted (alphas ${[...new Set(seen.alphas)].join(', ')})`);
+      }
+      for (const ms of [stages.move.end + FRAME_MARGIN_MS, stages.moved.mid, stages.moved.end - FRAME_MARGIN_MS]) {
+        seen = await look(ms, 'moved', 'to');
+        assert(seen.alphas.every(a => a === 255), `${seen.when}: not every piece is fully tinted (alphas ${[...new Set(seen.alphas)].join(', ')})`);
+      }
+      seen = await look(stages.clear.mid, 'clear', 'to');
+      assert(seen.alphas.every(a => a < 255), `${seen.when}: the tints are not clearing (alphas ${[...new Set(seen.alphas)].join(', ')})`);
+      await at(CONSTANTS.CUT_ANIMATION_MS + ANIMATION_MARGIN_MS);
+      const ended = await cutState(page);
+      assert(ended.layerCount === 0 && ended.inputVisible, `the layer is still there ${CONSTANTS.CUT_ANIMATION_MS + ANIMATION_MARGIN_MS}ms after the click`);
+    },
+  })),
+  {
+    name: `each cut highlights its pieces in at most ${TINT_COUNT} colors: one per group (Quadrant 4, Fold-In 2), and ungrouped neighbors always differ`,
+    clock: 'paused',
+    run: async ({ page }) => {
+      const stages = cutStages();
+      for (const method of METHODS) {
+        await page.fill('#input', DEFAULT_INPUT_TEXT);
+        await page.click(control(method));
+        await page.clock.runFor(stages.highlighted.mid);
+        const { layer } = await cutState(page);
+        assert(layer, `${method}: no layer`);
+        const tints = layer.pieces.map(p => p.tint);
+        assert(tints.every(t => alphaOf(t) > 0), `${method}: a piece has no tint`);
+        assert(new Set(tints).size <= TINT_COUNT, `${method}: ${new Set(tints).size} colors`);
+        const groups = [...new Set(layer.pieces.map(p => p.group).filter(Boolean))];
+        const groupTint = new Map();
+        for (const group of groups) {
+          const own = new Set(layer.pieces.filter(p => p.group === group).map(p => p.tint));
+          assert(own.size === 1, `${method}: the group ${group} has ${own.size} colors`);
+          groupTint.set(group, [...own][0]);
+        }
+        assert(new Set(groupTint.values()).size === groups.length, `${method}: ${groups.length} groups share ${new Set(groupTint.values()).size} colors`);
+        const expectedGroups = { quadrant: 4, 'fold-in': 2 }[method] ?? 0;
+        assert(groups.length === expectedGroups, `${method}: ${groups.length} groups, expected ${expectedGroups}`);
+        const ordered = [...layer.pieces].sort((a, b) => a.from[0] - b.from[0]);
+        for (let i = 1; i < ordered.length; i++) {
+          if (ordered[i].group === null && ordered[i - 1].group === null) {
+            assert(ordered[i].tint !== ordered[i - 1].tint, `${method}: the neighbors [${ordered[i - 1].from}] and [${ordered[i].from}] share a color`);
+          }
+        }
+        if (groups.length === 0 && ordered.length >= TINT_COUNT) {
+          assert(new Set(tints).size === TINT_COUNT, `${method}: ${ordered.length} ungrouped pieces in ${new Set(tints).size} colors, expected ${TINT_COUNT}`);
+        }
+        await page.keyboard.press('Escape');
+      }
+    },
+  },
+  {
+    name: `body text on each of the ${TINT_COUNT} highlight tints meets WCAG AA contrast (${MIN_TINT_CONTRAST}:1)`,
+    run: async ({ page }) => {
+      const tints = await page.evaluate(count => {
+        const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+        const rgba = color => {
+          ctx.clearRect(0, 0, 1, 1);
+          ctx.fillStyle = 'transparent';
+          ctx.fillStyle = color;
+          ctx.fillRect(0, 0, 1, 1);
+          return [...ctx.getImageData(0, 0, 1, 1).data];
+        };
+        const input = getComputedStyle(document.getElementById('input'));
+        const root = getComputedStyle(document.documentElement);
+        return Array.from({ length: count }, (_, i) => ({
+          name: `--cut-tint-${i + 1}`,
+          tint: root.getPropertyValue(`--cut-tint-${i + 1}`).trim() && rgba(root.getPropertyValue(`--cut-tint-${i + 1}`)),
+          paper: rgba(input.backgroundColor),
+          ink: rgba(input.color),
+        }));
+      }, TINT_COUNT);
+      const luminance = rgb => {
+        const [r, g, b] = rgb.map(c => {
+          const s = c / 255;
+          return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      const seen = new Set();
+      for (const { name, tint, paper, ink } of tints) {
+        assert(tint, `${name} is not defined`);
+        // The tint as drawn over the text area's background.
+        const a = tint[3] / 255;
+        const shown = [0, 1, 2].map(i => tint[i] * a + paper[i] * (1 - a));
+        const [light, dark] = [luminance(shown), luminance(ink.slice(0, 3))].sort((x, y) => y - x);
+        const ratio = (light + 0.05) / (dark + 0.05);
+        assert(ratio >= MIN_TINT_CONTRAST, `text on ${name} has a contrast of ${ratio.toFixed(2)}:1`);
+        seen.add(shown.map(Math.round).join());
+      }
+      assert(seen.size === TINT_COUNT, `the ${TINT_COUNT} tints show as ${seen.size} colors`);
+    },
+  },
+  ...METHODS.map(method => {
+    const expected = EXPECTED_CUT_LINES[method];
+    return {
+      name: `${method}: ${expected.horizontal} horizontal and ${expected.vertical} vertical cut lines, along the cuts between groups, drawn growing from one end over the line stage and kept until the highlight clears`,
+      clock: 'paused',
+      run: async ({ page }) => {
+        const stages = cutStages();
+        await page.fill('#input', DEFAULT_INPUT_TEXT);
+        await page.click(control(method));
+        const at = animationClock(page);
+        const linesAt = async ms => {
+          await at(ms);
+          const state = await cutState(page);
+          assert(state.layer, `${ms}ms in: no layer`);
+          checkLayerInsideText(state, `${ms}ms in`);
+          return state.layer;
+        };
+        let layer = await linesAt(stages.highlighted.mid);
+        assert(layer.lines.every(line => line.drawn < 0.5), `${stages.highlighted.mid}ms in, before the line stage: a cut line is already drawn`);
+        const quarter = await linesAt(stages['draw-lines'].start + CONSTANTS.CUT_LINE_DRAW_MS / 4);
+        const threeQuarters = await linesAt(stages['draw-lines'].start + (3 * CONSTANTS.CUT_LINE_DRAW_MS) / 4);
+        const drawn = await linesAt(stages['draw-lines'].end + FRAME_MARGIN_MS);
+        for (const [i, line] of drawn.lines.entries()) {
+          const name = `the ${line.orientation} cut line`;
+          assert(line.full > 0 && Math.abs(line.drawn - line.full) < 0.5, `${name} is ${line.drawn}px of ${line.full}px after the line stage`);
+          assert(quarter.lines[i].drawn > 0 && quarter.lines[i].drawn < threeQuarters.lines[i].drawn && threeQuarters.lines[i].drawn < line.full - 0.5,
+            `${name} is not growing over the line stage: ${quarter.lines[i].drawn}px, then ${threeQuarters.lines[i].drawn}px, of ${line.full}px`);
+          assert(Math.abs(quarter.lines[i].start - line.start) < 0.5, `${name} does not grow from one end: it starts at ${quarter.lines[i].start}px, then ${line.start}px`);
+        }
+        const count = orientation => drawn.lines.filter(line => line.orientation === orientation).length;
+        assert(count('horizontal') === expected.horizontal && count('vertical') === expected.vertical,
+          `${count('horizontal')} horizontal and ${count('vertical')} vertical cut lines, expected ${expected.horizontal} and ${expected.vertical}`);
+        assert(drawn.lines.length === expected.horizontal + expected.vertical, `${drawn.lines.length} cut lines`);
+
+        // Each line runs between the groups it cuts apart, where the pieces still are.
+        layer = await linesAt(stages['lines-drawn'].mid);
+        const boxesOf = groups => layer.pieces.filter(p => groups.includes(p.group)).map(p => p.box);
+        for (const line of layer.lines) {
+          const [first, second] = line.orientation === 'horizontal' ? [GROUP_SIDES.above, GROUP_SIDES.below] : [GROUP_SIDES.left, GROUP_SIDES.right];
+          const [end, start] = line.orientation === 'horizontal' ? ['bottom', 'top'] : ['right', 'left'];
+          const reach = Math.max(...boxesOf(first).map(b => b[end]));
+          const next = Math.min(...boxesOf(second).map(b => b[start]));
+          assert(reach <= line.center + 0.5 && line.center <= next + 0.5,
+            `the ${line.orientation} cut line is at ${line.center}px, not between the pieces before it (to ${reach}px) and after it (from ${next}px)`);
+        }
+        for (const ms of [stages.move.mid, stages.moved.mid]) {
+          layer = await linesAt(ms);
+          assert(layer.lines.length === drawn.lines.length, `${ms}ms in: ${layer.lines.length} cut lines`);
+          assert(layer.lines.every(line => Math.abs(line.drawn - line.full) < 0.5 && line.opacity === 1), `${ms}ms in: a cut line is not fully shown`);
+        }
+        layer = await linesAt(stages.clear.mid);
+        assert(layer.lines.every(line => line.opacity < 1), `${stages.clear.mid}ms in: the cut lines are not clearing with the highlight`);
+      },
+    };
+  }),
   {
     name: 'Fold-In on a known text: one piece element per line, in two groups',
     clock: 'paused',
@@ -1961,6 +2358,24 @@ const tests = [
       assert(value === cutUp(lines.join('\n'), 'fold-in'), 'the text is not the Fold-In of the lines');
     },
   },
+  ...[2, 3].map(count => ({
+    name: `Fold-In on a ${count}-line text, which it leaves as it was, adds no layer and leaves Undo disabled`,
+    clock: 'paused',
+    run: async ({ page }) => {
+      const text = ['first line', 'second line', 'third line'].slice(0, count).join('\n');
+      assert(cutUp(text, 'fold-in') === text, 'the test text is wrong');
+      await page.fill('#input', text);
+      await watchForLayers(page);
+      assert(!(await cutState(page)).undoEnabled, 'Undo is enabled before the cut');
+      await page.click(control('fold-in'));
+      const state = await cutState(page);
+      assert(await layersAdded(page) === 0, `${await layersAdded(page)} layers were added`);
+      assert(state.value === text && state.inputVisible, 'the text changed or is hidden');
+      assert(!state.undoEnabled, 'Undo is enabled');
+      // The watcher would have seen a layer: a normal cut adds one.
+      await checkWatcherCountsACut(page);
+    },
+  })),
   ...[[5, 1], [4, 0]].map(([composed, ungrouped]) => ({
     name: `Quadrant on text of ${composed} composed lines: four groups${ungrouped ? ', and one ungrouped piece for the held-out line' : ' and no ungrouped piece'}`,
     clock: 'paused',
@@ -1978,55 +2393,53 @@ const tests = [
     },
   })),
   {
-    name: 'Words on about 3,000 words: a typewriter whose revealed pieces grow over time, gone within TYPEWRITER_MS',
+    name: 'Words on about 3,000 words plays the same staged animation as every cut, on the pieces on screen only, and ends in the same time',
     clock: 'paused',
     run: async ({ page }) => {
+      const stages = cutStages();
+      const plan = seededPlan(9, WORDS_3000, 'word-scramble');
       await page.fill('#input', WORDS_3000);
+      await page.$eval('#input', el => { el.scrollTop = el.scrollHeight / 2; });
+      await seedPageRandom(page, 9);
       await page.click(control('word-scramble'));
-      const counts = [];
-      const step = CONSTANTS.TYPEWRITER_MS / 4;
+      const at = animationClock(page);
       let state = await cutState(page);
-      assert(state.layer?.style === 'typewriter', `the layer plays '${state.layer?.style}'`);
+      assert(state.value === plan.after, 'the text is not the seeded cut');
+      assert(state.layer, 'no layer');
       checkPiecesMatch(state, 'at the click');
-      for (let i = 0; i < 4; i++) {
-        counts.push(state.layer.pieces.filter(p => p.revealed).length);
-        await page.clock.runFor(step);
+      const shown = state.layer.pieces.length;
+      assert(shown < plan.pieces.length / 2, `${shown} of ${plan.pieces.length} pieces are drawn, not only those on screen`);
+      for (const [ms, stage, where] of [[0, 'highlight', 'from'], [stages.highlighted.mid, 'highlighted', 'from'], [stages['lines-drawn'].mid, 'lines-drawn', 'from'], [stages.moved.mid, 'moved', 'to'], [stages.clear.mid, 'clear', 'to']]) {
+        await at(ms);
         state = await cutState(page);
-        if (i < 3) {
-          assert(state.layer, `the layer is gone ${(i + 1) * step}ms after the click`);
-        }
+        assert(state.layer?.stage === stage, `${ms}ms in: the stage is '${state.layer?.stage}', expected '${stage}'`);
+        checkPositions(await piecePositions(page, plan), where, `${ms}ms in`);
       }
-      assert(counts.every((n, i) => i === 0 || n > counts[i - 1]), `revealed pieces over time: ${counts.join(', ')}`);
-      await page.clock.runFor(ANIMATION_MARGIN_MS);
+      await at(CONSTANTS.CUT_ANIMATION_MS - FRAME_MARGIN_MS);
+      assert((await cutState(page)).layer, `the layer is gone before CUT_ANIMATION_MS`);
+      await at(CONSTANTS.CUT_ANIMATION_MS + ANIMATION_MARGIN_MS);
       state = await cutState(page);
-      assert(state.layer === null && state.inputVisible, `the layer is still there ${CONSTANTS.TYPEWRITER_MS + ANIMATION_MARGIN_MS}ms after the click`);
+      assert(state.layerCount === 0 && state.inputVisible, `the layer is still there ${CONSTANTS.CUT_ANIMATION_MS + ANIMATION_MARGIN_MS}ms after the click`);
     },
   },
-  {
-    name: 'a moving cut with more than MAX_MOVING_PIECES pieces on screen plays as a typewriter instead',
-    clock: 'paused',
-    run: async ({ page }) => {
-      assert(configuredStyle('sentence-shuffle') === 'move', 'Sentences no longer move');
-      await page.fill('#input', Array(600).fill('Go now.').join(' '));
-      await page.click(control('sentence-shuffle'));
-      const state = await cutState(page);
-      assert(state.layer?.style === 'typewriter', `the layer plays '${state.layer?.style}'`);
-      checkPiecesMatch(state, 'at the click');
-    },
-  },
-  ...SKIP_ACTIONS.map(action => ({
-    name: `while a cut plays, ${action.name} ends it at once and leaves the right text`,
+  ...SKIP_MOMENTS.flatMap(moment => SKIP_ACTIONS.map(action => ({
+    name: `while a cut plays, ${moment.name}, ${action.name} ends it at once and leaves the right text`,
     clock: 'paused',
     run: async ({ page }) => {
       const original = await page.inputValue('#input');
+      await action.setup?.(page);
       await seedPageRandom(page, 3);
-      await page.click(control('quadrant'));
+      await (action.cut ?? (p => p.click(control('quadrant'))))(page);
+      await page.clock.runFor(moment.at(cutStages()));
       const first = await cutState(page);
       assert(first.layer, 'no layer after the first cut');
+      if (action.keepsFocus) {
+        assert(first.focus === 'input', `the text area lost focus to ${first.focus} before the pointer down`);
+      }
       await action.act(page);
       const after = await cutState(page);
       if (action.nextLayer) {
-        assert(after.layerCount === 1 && after.layer?.style === configuredStyle(action.nextLayer), `after ${action.name}: ${after.layerCount} layers, playing '${after.layer?.style}'`);
+        assert(after.layerCount === 1 && after.layer?.stage === 'highlight', `after ${action.name}: ${after.layerCount} layers, at stage '${after.layer?.stage}'`);
         checkPiecesMatch(after, `after ${action.name}`);
       } else {
         assert(after.layerCount === 0, `the layer is still there after ${action.name}`);
@@ -2041,11 +2454,53 @@ const tests = [
         assert((await cutState(page)).layerCount === 0, 'a layer shows after the article loaded');
       }
     },
-  })),
+  }))),
+  {
+    name: 'Esc ends a cut at once in every stage of its animation',
+    clock: 'paused',
+    run: async ({ page }) => {
+      const stages = cutStages();
+      for (const [name, { mid }] of Object.entries(stages)) {
+        const before = await page.inputValue('#input');
+        await page.click(control('quadrant'));
+        const cut = await page.inputValue('#input');
+        assert(cut !== before, `${name}: the cut did not change the text`);
+        await page.clock.runFor(mid);
+        const playing = await cutState(page);
+        assert(playing.layer?.stage === name, `${mid}ms in: the stage is '${playing.layer?.stage}', expected '${name}'`);
+        await page.keyboard.press('Escape');
+        const after = await cutState(page);
+        assert(after.layerCount === 0 && after.inputVisible, `${name}: the layer is still there after Esc`);
+        assert(after.value === cut, `${name}: the text changed`);
+      }
+    },
+  },
+  {
+    name: "while a cut plays, a change to the text area's width ends it, and a change to its height alone does not",
+    ...DESKTOP,
+    clock: 'paused',
+    run: async ({ page }) => {
+      await page.click(control('quadrant'));
+      const cut = await cutState(page);
+      assert(cut.layer, 'no layer');
+      const taller = await resizeText(page, { width: DESKTOP.width, height: DESKTOP.height - 200 });
+      assert(taller.width === 0 && taller.height !== 0, `the text area changed by ${taller.width}px wide, ${taller.height}px high`);
+      let state = await cutState(page);
+      assert(state.layer && state.layerCount === 1, 'a change to the height alone ended the cut');
+      checkLayerInsideText(state, 'after the height changed');
+      const narrower = await resizeText(page, { width: DESKTOP.width - 200, height: DESKTOP.height - 200 });
+      assert(narrower.width !== 0, 'the text area did not change width');
+      state = await cutState(page);
+      assert(state.layerCount === 0 && state.inputVisible, 'the layer is still there after the width changed');
+      assert(state.value === cut.value, 'the text changed');
+    },
+  },
   {
     name: 'no layer after a cut with nothing to cut, or after Undo and Redo',
     clock: 'paused',
     run: async ({ page }) => {
+      // The watcher would see a layer: a normal cut adds one.
+      await checkWatcherCountsACut(page);
       await page.fill('#input', 'just one line');
       await watchForLayers(page);
       await page.click(control('line-shuffle'));
@@ -2053,7 +2508,7 @@ const tests = [
       assert(await page.inputValue('#input') === 'just one line', 'the one line changed');
       await page.fill('#input', DEFAULT_INPUT_TEXT);
       await page.click(control('word-scramble'));
-      await page.clock.runFor(CONSTANTS.TYPEWRITER_MS + ANIMATION_MARGIN_MS);
+      await page.clock.runFor(CONSTANTS.CUT_ANIMATION_MS + ANIMATION_MARGIN_MS);
       await watchForLayers(page);
       for (const id of ['undoButton', 'redoButton']) {
         await page.click(`#${id}`);
@@ -2066,6 +2521,11 @@ const tests = [
     name: 'with prefers-reduced-motion: reduce, no layer appears for any technique and each cut works as before',
     reducedMotion: 'reduce',
     run: async ({ page }) => {
+      // The watcher would see a layer: without reduced motion, a normal cut adds one.
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      await checkWatcherCountsACut(page);
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await page.fill('#input', DEFAULT_INPUT_TEXT);
       await watchForLayers(page);
       for (const [i, method] of METHODS.entries()) {
         const before = await page.inputValue('#input');
@@ -2093,7 +2553,7 @@ const tests = [
             await p.click(control(method));
             if (wait) {
               assert((await cutState(p)).layer, `${method}: no layer`);
-              await p.clock.runFor(animationMs(configuredStyle(method)) + ANIMATION_MARGIN_MS);
+              await p.clock.runFor(CONSTANTS.CUT_ANIMATION_MS + ANIMATION_MARGIN_MS);
             }
             const state = await cutState(p);
             assert(state.layerCount === 0, `${method}: a layer is still there`);
@@ -2107,22 +2567,23 @@ const tests = [
     },
   },
   ...BAR_VIEWPORTS.map(viewport => ({
-    name: `layout at ${viewport.width}x${viewport.height} while each cut plays: no sideways page scroll, and the layer stays inside the text area`,
+    name: `layout at ${viewport.width}x${viewport.height} in every stage of each cut: no sideways page scroll, and the layer and its cut lines stay inside the text area`,
     ...viewport,
     clock: 'paused',
     run: async ({ page }) => {
+      const stages = cutStages();
       for (const method of METHODS) {
         await page.click(control(method));
-        const duration = animationMs(configuredStyle(method));
-        assert(duration > 0, `${method}: no animation duration (${duration})`);
-        for (let t = 0; t < duration; t += duration / 5) {
-          const when = `${method}, ${t}ms in`;
+        const at = animationClock(page);
+        for (const [name, { mid }] of Object.entries(stages)) {
+          await at(mid);
+          const when = `${method}, ${name}`;
           await checkLayout(page, when);
           const state = await cutState(page);
           assert(state.layer, `${when}: no layer`);
           checkLayerInsideText(state, when);
-          await page.clock.runFor(duration / 5);
         }
+        await at(CONSTANTS.CUT_ANIMATION_MS + ANIMATION_MARGIN_MS);
       }
     },
   })),

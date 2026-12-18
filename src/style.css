@@ -11,10 +11,13 @@
   --backdrop: rgba(27, 26, 23, 0.55);
   /* The far end of the bar's edge fades. */
   --clear: transparent;
-  /* Behind the pieces of a cut as they part and move (#82), alternating so
-     neighbors read as separate pieces. */
-  --cut-tint: color-mix(in srgb, var(--accent) 12%, transparent);
-  --cut-tint-alt: color-mix(in srgb, var(--rule) 22%, transparent);
+  /* Behind the pieces of a cut while it plays (#82): one per group, or in
+     turn, so neighbors read as separate pieces. Light enough that --ink on
+     each keeps well above WCAG AA contrast. The cut lines use --accent. */
+  --cut-tint-1: #f3cdc6;
+  --cut-tint-2: #c9dcf0;
+  --cut-tint-3: #efe0a6;
+  --cut-tint-4: #cfe5c6;
 
   --font-mono: ui-monospace, 'SFMono-Regular', Menlo, Monaco, Consolas, 'Liberation Mono', 'Ubuntu Mono', monospace;
   --font-serif: ui-serif, Georgia, Cambria, 'Times New Roman', Times, serif;
@@ -218,30 +221,35 @@ textarea {
   width: 100%;
 }
 
-.cut-measure,
-.cut-pending {
+.cut-measure {
   visibility: hidden;
 }
 
-/* A moving piece holds one run of text per line it takes. */
-.cut-layer[data-style="move"] .cut-piece {
+/* A piece holds one run of text per line it takes. Its highlight fades in
+   and out with --cut-highlight, which cutAnimation.js sets from 0 to 1. */
+.cut-piece {
   position: absolute;
   top: 0;
   left: 0;
 }
 
+.cut-tint-0 { --tint: var(--cut-tint-1); }
+.cut-tint-1 { --tint: var(--cut-tint-2); }
+.cut-tint-2 { --tint: var(--cut-tint-3); }
+.cut-tint-3 { --tint: var(--cut-tint-4); }
+
 .cut-fragment {
   position: absolute;
   white-space: pre;
+  background-color: color-mix(in srgb, var(--tint, var(--clear)) calc(var(--cut-highlight, 0) * 100%), var(--clear));
+}
+
+/* A cut line grows from its left or top end (cutAnimation.js scales it). */
+.cut-line {
+  position: absolute;
+  background: var(--accent);
   transform-origin: 0 0;
-}
-
-.cut-layer:is([data-step="split"], [data-step="move"]) .cut-tint-0 .cut-fragment {
-  background: var(--cut-tint);
-}
-
-.cut-layer:is([data-step="split"], [data-step="move"]) .cut-tint-1 .cut-fragment {
-  background: var(--cut-tint-alt);
+  opacity: var(--cut-highlight, 1);
 }
 
 #input.under-cut-layer {

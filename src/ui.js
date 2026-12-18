@@ -1,5 +1,5 @@
 import { planCutUp, smartWrap, wrapLongLines } from './cutup.js';
-import { DEFAULT_LINE_WIDTH, WIDTH_SLIDER_MIN, WIDTH_SLIDER_MAX, WIDTH_SLIDER_STEP, WIDTH_BUTTON_STEP, DEFAULT_INPUT_TEXT, COPY_STATUS_CLEAR_MS, WIKIPEDIA_STATUS_CLEAR_MS, TOOLTIP_HOVER_DELAY_MS, TOOLTIP_LONG_PRESS_MS, TOOLTIP_GAP_PX, TOOLTIP_EDGE_PX, CUT_ANIMATION_STYLE, DEFAULT_CUT_ANIMATION_STYLE } from './constants.js';
+import { DEFAULT_LINE_WIDTH, WIDTH_SLIDER_MIN, WIDTH_SLIDER_MAX, WIDTH_SLIDER_STEP, WIDTH_BUTTON_STEP, DEFAULT_INPUT_TEXT, COPY_STATUS_CLEAR_MS, WIKIPEDIA_STATUS_CLEAR_MS, TOOLTIP_HOVER_DELAY_MS, TOOLTIP_LONG_PRESS_MS, TOOLTIP_GAP_PX, TOOLTIP_EDGE_PX } from './constants.js';
 import { getSelectedMethod, setSelectedMethod, getSelectedWidth, setSelectedWidth } from './state.js';
 import { fetchRandomWikipediaText, appendSourceText } from './wikipedia.js';
 import { buildExportPayload } from './export.js';
@@ -104,11 +104,11 @@ export function initializeUI() {
     }
 
     try {
-      const method = getSelectedMethod();
-      const plan = planCutUp(text, method, { lineWidth: getSelectedWidth() });
+      const plan = planCutUp(text, getSelectedMethod(), { lineWidth: getSelectedWidth() });
       setInputText(plan.after);
-      if (plan.pieces.length > 0 && !reducedMotion.matches) {
-        cutAnimation = playCutAnimation(inputEl, plan, CUT_ANIMATION_STYLE[method] ?? DEFAULT_CUT_ANIMATION_STYLE);
+      // A cut that leaves the text as it was (Fold-In on 2 or 3 lines) has nothing to show.
+      if (plan.pieces.length > 0 && plan.after !== plan.before && !reducedMotion.matches) {
+        cutAnimation = playCutAnimation(inputEl, plan);
       }
     } catch (error) {
       console.error('Cut-up error:', error.message);
@@ -237,11 +237,11 @@ export function initializeUI() {
     inputEl.setRangeText(wrapLongLines(pasted, getSelectedWidth()), inputEl.selectionStart, inputEl.selectionEnd, 'end');
   });
 
-  // Reaching for the text, Esc, or a new layout ends a cut that is playing.
-  // The layer lets pointers through, so a press on it reaches the textarea.
+  // Reaching for the text or Esc ends a cut that is playing. The layer lets
+  // pointers through, so a press on it reaches the textarea. A new width for
+  // the text ends it too, from inside cutAnimation.js.
   inputEl.addEventListener('pointerdown', skipCutAnimation);
   inputEl.addEventListener('focus', skipCutAnimation);
-  window.addEventListener('resize', skipCutAnimation);
   document.addEventListener('keydown', event => {
     if (event.key === 'Escape') {
       skipCutAnimation();
