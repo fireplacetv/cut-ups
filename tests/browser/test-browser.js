@@ -4,11 +4,13 @@
 // Run with every suite, in Docker: ./tests/docker-tests.sh
 // Without Docker, setup once: npm run setup --prefix tests/browser
 //                 then run:   node tests/browser/test-browser.js
+// Where the browser download is blocked, set CHROMIUM_PATH first (see launch-options.js).
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { launchOptions } from './launch-options.js';
 import {
   METHODS, DEFAULT_INPUT_TEXT, WIKIPEDIA_STATUS_CLEAR_MS, COPY_STATUS_CLEAR_MS,
   WIDTH_SLIDER_MIN, WIDTH_SLIDER_MAX, WIDTH_BUTTON_STEP, TOOLTIP_LONG_PRESS_MS, TOOLTIP_HOVER_DELAY_MS,
@@ -2908,7 +2910,7 @@ const tests = [
 async function main() {
   const server = await startServer();
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
-  const browser = await chromium.launch();
+  const browser = await chromium.launch(launchOptions());
   let failed = 0;
   console.log('=== BROWSER TESTS ===\n');
   try {

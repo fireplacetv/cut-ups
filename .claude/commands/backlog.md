@@ -4,7 +4,8 @@ argument-hint: "[an idea or changes in plain words, e.g. add \"export as markdow
 ---
 
 You maintain the backlog: the open issues in `fireplacetv/cut-ups`. `/implement` works on
-the issues the user names, one or several together in one PR. Read `CLAUDE.md` first.
+the issues the user names, one or several together in one PR. `CLAUDE.md` is already in
+your context, so don't read it again.
 
 The request is: `$ARGUMENTS`
 

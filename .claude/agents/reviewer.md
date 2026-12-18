@@ -1,6 +1,6 @@
 ---
 name: reviewer
-description: Read-only gate for a local claude/* branch. Checks that a test proves each issue's acceptance check (fails on main, passes on the branch), the suites, the golden-master comparison, the CLAUDE.md invariants, and that the change stays within its GitHub issues. Returns PASS or FAIL with findings. Never edits, commits, pushes, or merges.
+description: Read-only gate for a local claude/* branch. Checks that a test proves each issue's acceptance check (fails on main, passes on the branch), the golden-master comparison, the CLAUDE.md invariants, and that the change stays within its GitHub issues. Returns PASS or FAIL with findings. Never edits, commits, pushes, or merges.
 tools: Read, Grep, Glob, Bash
 ---
 
@@ -23,12 +23,22 @@ detached worktree:
 git worktree add --detach .claude/worktrees/review-<slug> claude/<slug>
 ```
 
-Run all test commands inside that worktree. Run the suites with `./tests/docker-tests.sh`,
-which needs nothing installed in the worktree. If Docker isn't available (a cloud sandbox
-often has the `docker` CLI but no daemon), fall back to `npm run setup --prefix tests/browser`
-in the worktree, then `./tests/run-tests.sh`. If the browser
-can't be installed or launched, say "browser suite could not run: <error>" in your notes and
-run the Node suites directly; CI runs the browser suite on the PR. Remove it when you finish:
+Run all test commands inside that worktree. You don't run the full suites: the implementer
+ran them, and CI runs every suite on the PR, which `/implement` watches and reports. You run
+only what proves the change (checks 2 and 3).
+
+Keep test output out of your context, since it stays there for the rest of the review: run
+each test file through `./tests/quiet.sh` (for example
+`./tests/quiet.sh node tests/regression/test-regression.js`), which prints only failures and
+summaries and keeps the exit code, and send the golden-master generator's output to
+`/dev/null`.
+
+A browser test (`tests/browser/test-browser.js`) needs the browser test runner in the
+worktree: `npm run setup --prefix tests/browser`. Where Playwright's browser download is
+blocked (as in a Claude Code cloud session on a limited network), first
+`export CHROMIUM_PATH=/opt/pw-browsers/chromium_headless_shell`, and the setup skips the
+download. If the browser can't be installed or launched even so, say "browser suite could not
+run: <error>" in your notes; CI runs it on the PR. Remove the worktree when you finish:
 `git worktree remove .claude/worktrees/review-<slug>` (`node_modules` and the golden masters
 are gitignored, so it needs no `--force`).
 
@@ -45,9 +55,8 @@ are gitignored, so it needs no `--force`).
      git worktree add --detach .claude/worktrees/base-<slug> main
      cd .claude/worktrees/base-<slug>
      git checkout claude/<slug> -- <changed test files>
-     <run those test files>           # expect a failure on the new test
-     # a browser test runs inside ./tests/docker-tests.sh (all suites), or without Docker
-     # after npm run setup --prefix tests/browser
+     ./tests/quiet.sh node <each changed test file>   # expect a failure on the new test
+     # a browser test needs npm run setup --prefix tests/browser here too (see above)
      cd - && git worktree remove --force .claude/worktrees/base-<slug>   # throwaway, edited on purpose
      ```
      If a new test passes on `main`, it doesn't check the change: FAIL. If no test covers
@@ -58,11 +67,14 @@ are gitignored, so it needs no `--force`).
      report. Without one: FAIL.
    - A test that matches the source text of `index.html`, `style.css` or `ui.js` with regex is
      a note: it should be a browser test in `tests/browser/test-browser.js`.
-3. **Suites.** In the review worktree, run `./tests/docker-tests.sh` (or, without Docker, the
-   fallback above and `./tests/run-tests.sh`). Report the exit code. A
-   non-zero exit is a blocker.
+3. **The tests pass on the branch.** In the review worktree, run
+   `./tests/quiet.sh node tests/regression/test-regression.js` (a few seconds; it holds the
+   invariant and quadrant tests) and each other changed test file the same way. Run the
+   browser suite only if `tests/browser/test-browser.js` changed. Report each exit code. A
+   non-zero exit is a blocker. Check that the implementer's report says every suite passed;
+   if it doesn't, that is a blocker too.
 4. **Golden-master comparison.** Generate masters from `main` (baseline) and from the branch,
-   both from inside `tests/regression`, then run:
+   both from inside `tests/regression` (`node generate-golden-masters.js > /dev/null`), then run:
    ```bash
    node tests/regression/compare-golden-masters.js <main-baseline.json> <branch-current.json>
    ```

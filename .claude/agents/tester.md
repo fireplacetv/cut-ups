@@ -35,15 +35,17 @@ acceptance check with `gh issue view <N> --json title,body`.
 3. **Load the browser tools** in ONE ToolSearch call. If Claude in Chrome isn't available (as
    in cloud sessions, which usually have no Docker daemon either), use Playwright from
    `tests/browser/node_modules` instead (`npm run setup --prefix tests/browser` in the
-   worktree first, the fallback for environments without Docker):
+   worktree first). Where Playwright's browser download is blocked, as in a Claude Code cloud
+   session on a limited network, first `export CHROMIUM_PATH=/opt/pw-browsers/chromium_headless_shell`:
+   the setup then skips the download, and you launch with
+   `chromium.launch({ executablePath: process.env.CHROMIUM_PATH })`:
    `select:mcp__claude-in-chrome__tabs_context_mcp,mcp__claude-in-chrome__tabs_create_mcp,mcp__claude-in-chrome__navigate,mcp__claude-in-chrome__computer,mcp__claude-in-chrome__read_page,mcp__claude-in-chrome__get_page_text,mcp__claude-in-chrome__find,mcp__claude-in-chrome__form_input,mcp__claude-in-chrome__javascript_tool,mcp__claude-in-chrome__read_console_messages,mcp__claude-in-chrome__gif_creator`
 4. **Open your own tab** with `tabs_create_mcp`. Do not reuse tabs you were not given.
 
 ## Testing
 
-You don't need to run the suites: CI and the reviewer do. If you want to, run
-`./tests/docker-tests.sh` in the worktree, or if Docker isn't available, the npm setup
-fallback above and then `./tests/run-tests.sh`.
+Don't run the test suites: the implementer and reviewer ran what proves the change, and CI
+runs every suite on the PR. Their output would only fill your context.
 
 - Walk through each manual check in order. For each one, record the steps, what you expected,
   and what actually happened.
