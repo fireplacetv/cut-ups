@@ -1,5 +1,5 @@
 ---
-description: Shape ideas into GitHub issues with the user, in conversation, then file them once the user says to. Also edits, blocks, unblocks, links or drops issues, plans big features as an epic with sub-issues, and closes epics whose sub-issues are all closed. With no arguments, reviews the open backlog. Never merges.
+description: Shape ideas into GitHub issues and file them, asking the user only about real open questions. Also edits, blocks, unblocks, links or drops issues, plans big features as an epic with sub-issues, and closes epics whose sub-issues are all closed. With no arguments, reviews the open backlog. Never merges.
 argument-hint: "[an idea or changes in plain words, e.g. add \"export as markdown\"; block #42 until ...]"
 ---
 
@@ -51,34 +51,34 @@ priority. Don't reorder, rank or add issues to a project board unless asked.
   - **Parent** (`gh issue create --parent <E>` or `gh issue edit <N> --parent <E>`): the issue
     is a sub-issue of epic `<E>`.
 
-## Two phases: shape, then file
+## Shape, then file
 
-**Shape (nothing on GitHub).** Draft the change in chat, then refine it with the user for as
-long as it takes. Nothing is created or edited in this phase.
+**Shape.** Work out the change before anything goes on GitHub.
 - Read the code before drafting, so `Where` names real files and functions.
-- Show each new or changed issue in full: title, labels, relationships and body, exactly as
-  it will be filed.
-- Ask about anything that changes the issue: scope, what's left out, how "done" is observed,
-  whether golden masters may change, whether a browser check is needed. Ask a few questions
-  at a time, not a long list. Propose a sensible answer the user can accept or correct.
 - Push hard on the acceptance check. The implementer builds to it and the reviewer gates on
   it, so a vague check produces a vague PR.
 - Say when an idea is too big for one issue (see Big features) and propose the split.
+- Ask only about real open questions: a choice between designs that changes what gets built,
+  scope the request leaves unclear, or anything you can't settle from the code or the
+  conversation. Ask a few at a time, each with the answer you'd pick, and file once they're
+  answered.
 
-**File.** Only after the user says to file it ("file it", "go", or similar). Filing takes
-effect immediately and the repo is public, so there is no later review step: the user's go is
-the only gate. Approving one draft doesn't file it while others are still being discussed.
+**File.** When nothing real is left to ask, file the issues without asking for a go: the
+request is the go, and anything can be changed later with **edit**. Then show each filed
+issue in full (title, labels, relationships and body) and list the calls you made and the
+defaults you chose, so the user can ask for changes. When questions remain on some issues
+of a batch, file the settled ones and keep asking about the rest.
 
-Purely mechanical requests that are unambiguous (block with a reason given, unblock, add or
-remove a blocked-by link, drop, close epic) skip shaping: show the change in one line each and
-wait for the go. If anything is ambiguous, shape it first.
+Mechanical requests that are unambiguous (block with a reason given, unblock, add or remove a
+blocked-by link, drop, close epic) skip shaping: make the change and report it in one line
+each. If anything is ambiguous, ask first.
 
 ## Operations
 
 | Operation | How |
 |---|---|
 | **add** | Draft a full issue (see below). File with `gh issue create --title "<title>" --body-file <file>`, adding `--label needs-ui-check` and `--parent <E>` when they apply, then add any blocked-by links. |
-| **edit** | Change only what the user named, with `gh issue edit <N> --title` or `--body-file`. If the acceptance check changes, show the old and new versions before filing. |
+| **edit** | Change only what the user named, with `gh issue edit <N> --title` or `--body-file`. If the acceptance check changes, show the old and new versions in the report. |
 | **block** | `gh issue edit <N> --add-label blocked`, then `gh issue comment <N> --body "Blocked: <why, and what unblocks it>"`. |
 | **unblock** | `gh issue edit <N> --remove-label blocked`, then a one-line comment saying what changed. |
 | **depend** | `gh issue edit <N> --add-blocked-by <M>` or `--remove-blocked-by <M>`. Refuse a link that would make a cycle. |
@@ -160,7 +160,7 @@ When every sub-issue is closed, the epic is done. `/backlog` closes it when the 
    epic's Sub-issues list.
 5. **Verify.** For each issue you created or changed, run
    `gh issue view <N> --json number,title,labels,parent,blockedBy` and confirm it matches
-   what the user approved. Fix anything that doesn't.
+   the draft. Fix anything that doesn't.
 6. **Report in chat:**
    - each issue's number, title and URL;
    - the labels and relationships set;
