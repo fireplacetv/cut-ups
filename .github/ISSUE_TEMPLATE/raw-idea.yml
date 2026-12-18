@@ -1,0 +1,18 @@
+name: Raw idea
+description: An idea, bug or change in your own words. /backlog triage turns it into a backlog item, or asks you for more information in a comment.
+labels: ["needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Write it however it comes to you: no sections, no acceptance check. `/backlog triage`
+        reads the code, then rewrites this issue in place into a backlog item (keeping your words
+        quoted at the bottom), splits it into an epic, or asks its questions in a comment and
+        labels it `needs-info`. Answer in a comment and the next triage pass picks it up.
+  - type: textarea
+    id: idea
+    attributes:
+      label: Idea
+      description: What you want, what is wrong, or what to look into.
+    validations:
+      required: true
