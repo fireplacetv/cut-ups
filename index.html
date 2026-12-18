@@ -41,11 +41,20 @@
 
     <!-- Every control, in one bar docked to the bottom at every width (#74), in
          six groups (#84): the format before the cuts it governs, then the
-         output, then Clear on its own. The page order is the order on screen,
+         output, then Clear on its own. Short screens add Help at the start
+         (#91). The page order is the order on screen,
          so Tab goes left to right. The outer element holds the edge fades
          still while the inner one scrolls. -->
     <div class="control-bar">
       <div class="controls-panel">
+        <!-- Short screens only, where the header is hidden (#91). -->
+        <div class="control-group help-group" role="group" aria-label="Help">
+          <button id="barHelpButton" class="btn" type="button" aria-label="Open help">
+            <svg viewBox="0 0 16 16" class="action-icon" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="6.25"/><path d="M6.25 6.25a1.75 1.75 0 1 1 2.5 1.6c-.5.25-.75.6-.75 1.15v.5"/><circle cx="8" cy="11.5" r="0.75" fill="currentColor" stroke="none"/></svg>
+            <span class="btn-label">Help</span>
+          </button>
+        </div>
+        <div class="bar-divider" aria-hidden="true"></div>
         <div class="control-group" role="group" aria-label="History">
           <button id="undoButton" class="btn" type="button" aria-label="Undo" disabled>
             <svg viewBox="0 0 16 16" class="action-icon" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" focusable="false"><path d="M5 3 2 6l3 3"/><path d="M2 6h8a4 4 0 0 1 0 8H6"/></svg>
