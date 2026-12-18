@@ -168,7 +168,8 @@ Feature and fix work is done by a repeatable loop of Claude Code agents:
 - **Agents:** `.claude/agents/implementer.md` implements the issues on one
   `claude/<ids>-<slug>` branch (for example `claude/42-43-<slug>`), writing the test for each
   acceptance check first.
-  `.claude/agents/reviewer.md` reviews it read-only. Only issues labeled `needs-ui-check`
+  `.claude/agents/reviewer.md` reviews it read-only, on Sonnet (`model: sonnet`, a trial to
+  cut cost; the other agents run on the session's model). Only issues labeled `needs-ui-check`
   (judgment calls no script can make, such as how a restyle looks) go to
   `.claude/agents/tester.md`. A tester FAIL opens the PR as a draft.
 - **Gate:** for a behavior change, a test must cover the acceptance check, fail on `main` and

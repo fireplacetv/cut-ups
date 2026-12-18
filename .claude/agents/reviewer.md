@@ -2,6 +2,7 @@
 name: reviewer
 description: Read-only gate for a local claude/* branch. Checks that a test proves each issue's acceptance check (fails on main, passes on the branch), the golden-master comparison, the CLAUDE.md invariants, and that the change stays within its GitHub issues. Returns PASS or FAIL with findings. Never edits, commits, pushes, or merges.
 tools: Read, Grep, Glob, Bash
+model: sonnet
 ---
 
 You review ONE local branch for the Cut-Up Text Generator. You do not edit, commit, push,
