@@ -17,7 +17,7 @@ import {
 } from '../../src/constants.js';
 // Read through the namespace, so constants a change has yet to add fail only the tests that use them.
 import * as CONSTANTS from '../../src/constants.js';
-import { cutUp, planCutUp, prepareQuadrantLines, smartWrap, tokenize } from '../../src/cutup.js';
+import { cutUp, planCutUp, prepareQuadrantLines, smartWrap } from '../../src/cutup.js';
 
 const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const MIME_TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
@@ -2021,19 +2021,32 @@ const tests = [
       assert(longestLine(result) <= 40, `after word-scramble a line is ${longestLine(result)} characters`);
     },
   },
-  // Sentence Shuffle puts each sentence on its own line and doesn't wrap (#98).
+  // Sentence Shuffle keeps the line breaks and doesn't wrap (#98, PR #104): a
+  // sentence that starts partway along a line moves to its own line, padded so
+  // its characters keep their columns, and the sentences move as blocks.
   {
-    name: 'at width 40 Sentence Shuffle on the loaded text leaves one line per sentence, at least one of them longer than 40',
+    name: 'at width 40 Sentence Shuffle on the loaded text does not reflow it: every line of the result is a line of the text, or the part of one up to or from where a sentence starts, padded to its column',
     run: async ({ page }) => {
       await setWidth(page, 40);
       const loaded = await page.inputValue('#input');
       await page.click(control('sentence-shuffle'));
       const result = await page.inputValue('#input');
-      const sentences = tokenize(loaded, 'sentence');
+      const { before } = planCutUp(loaded, 'sentence-shuffle', { lineWidth: 40 });
       const lines = result.split('\n');
-      assert(lines.length === sentences.length, `${lines.length} lines for ${sentences.length} sentences: ${JSON.stringify(result)}`);
-      assert(JSON.stringify([...lines].sort()) === JSON.stringify([...sentences].sort()), `the lines are not the sentences: ${JSON.stringify(result)}`);
-      assert(longestLine(result) > 40, `no line is longer than 40: ${JSON.stringify(result)}`);
+      assert(JSON.stringify([...lines].sort()) === JSON.stringify(before.split('\n').sort()), `the result's lines are not the lines of the layout: ${JSON.stringify(result)}`);
+      const loadedLines = loaded.split('\n');
+      let padded = 0;
+      for (const line of lines) {
+        const column = line.length - line.trimStart().length;
+        const fromLine = column === 0
+          ? loadedLines.some(original => original.startsWith(line))
+          : loadedLines.some(original => /\S/.test(original.slice(0, column)) && original.slice(column).startsWith(line.slice(column)));
+        assert(fromLine, `${JSON.stringify(line)} is not part of a line of the text at its own column: ${JSON.stringify(loaded)}`);
+        if (column > 0) padded++;
+      }
+      assert(padded > 0, `no sentence started partway along a line: ${JSON.stringify(result)}`);
+      assert(longestLine(result) <= longestLine(loaded), `a line is ${longestLine(result)} characters, the text's longest ${longestLine(loaded)}`);
+      assert(wordsOf(result).split(' ').sort().join(' ') === wordsOf(loaded).split(' ').sort().join(' '), 'sentence-shuffle changed the words');
     },
   },
   ...[PHONE, DESKTOP].map(viewport => ({
@@ -2086,7 +2099,7 @@ const tests = [
     },
   },
   {
-    name: 'the help for Fold-In and Line Shuffle says long lines are wrapped first, for Word Scramble that the result is wrapped to the line width, and for Sentence Shuffle that each sentence goes on its own line and Wrap Text wraps it',
+    name: 'the help for Fold-In and Line Shuffle says long lines are wrapped first, for Word Scramble that the result is wrapped to the line width, and for Sentence Shuffle that the line breaks are kept, a sentence starting partway along a line moves to its own line, indented, and the sentences are shuffled as blocks; its example is a Sentence Shuffle result',
     run: async ({ page }) => {
       const texts = await page.$$eval('#helpDialog .method-help', sections => sections.map(s => s.textContent.replace(/\s+/g, ' ')));
       const sectionFor = heading => {
@@ -2101,17 +2114,24 @@ const tests = [
       const words = sectionFor('Word Scramble');
       assert(/the result is wrapped to the line width/i.test(words), `the Word Scramble help does not say the result is wrapped to the line width: ${words}`);
       const sentences = sectionFor('Sentence Shuffle');
-      assert(/each sentence (goes )?on its own line/i.test(sentences), `the Sentence Shuffle help does not say each sentence goes on its own line: ${sentences}`);
-      assert(/Wrap Text wraps/i.test(sentences), `the Sentence Shuffle help does not say Wrap Text wraps the result: ${sentences}`);
+      assert(/line breaks are kept/i.test(sentences), `the Sentence Shuffle help does not say the line breaks are kept: ${sentences}`);
+      assert(/starts partway along a line moves to its own line/i.test(sentences), `the Sentence Shuffle help does not say a sentence starting partway along a line moves to its own line: ${sentences}`);
+      assert(/indented so its words stay where they were/i.test(sentences), `the Sentence Shuffle help does not say the sentence is indented so its words stay put: ${sentences}`);
+      assert(/shuffled as blocks/i.test(sentences), `the Sentence Shuffle help does not say the sentences are shuffled as blocks: ${sentences}`);
       assert(!/the result is wrapped to the line width/i.test(sentences), `the Sentence Shuffle help still says the result is wrapped to the line width: ${sentences}`);
       const [input, output] = await page.$$eval('#helpDialog .method-help', sections => {
         const section = sections.find(s => s.querySelector('h3')?.textContent.trim() === 'Sentence Shuffle');
         return [...section.querySelectorAll('.example pre')].map(pre => pre.textContent);
       });
-      const expected = tokenize(input, 'sentence');
-      const lines = output.split('\n');
-      assert(expected.length > 1 && lines.length === expected.length, `the example output has ${lines.length} lines for ${expected.length} sentences: ${JSON.stringify(output)}`);
-      assert(JSON.stringify([...lines].sort()) === JSON.stringify([...expected].sort()), `the example output is not one sentence per line: ${JSON.stringify(output)}`);
+      // Trailing spaces don't show in the help, so they aren't compared.
+      const trimLines = text => text.split('\n').map(line => line.trimEnd()).join('\n');
+      const plan = planCutUp(input, 'sentence-shuffle');
+      assert(/\n/.test(input) && plan.pieces.length > 2, `the example input should have line breaks and more than two sentences: ${JSON.stringify(input)}`);
+      assert(plan.before.split('\n').some(line => /^ +\S/.test(line)), `no sentence of the example input starts partway along a line: ${JSON.stringify(input)}`);
+      const results = new Set();
+      for (let run = 0; run < 200; run++) results.add(trimLines(cutUp(input, 'sentence-shuffle')));
+      results.delete(trimLines(plan.before));
+      assert(results.has(trimLines(output)), `the example output is not a Sentence Shuffle result of its input: ${JSON.stringify(output)}, expected one of ${JSON.stringify([...results])}`);
     },
   },
   // Short screens (#91): a phone on its side, where the header gave the text
