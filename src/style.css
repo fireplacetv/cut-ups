@@ -11,6 +11,10 @@
   --backdrop: rgba(27, 26, 23, 0.55);
   /* The far end of the bar's edge fades. */
   --clear: transparent;
+  /* Behind the pieces of a cut as they part and move (#82), alternating so
+     neighbors read as separate pieces. */
+  --cut-tint: color-mix(in srgb, var(--accent) 12%, transparent);
+  --cut-tint-alt: color-mix(in srgb, var(--rule) 22%, transparent);
 
   --font-mono: ui-monospace, 'SFMono-Regular', Menlo, Monaco, Consolas, 'Liberation Mono', 'Ubuntu Mono', monospace;
   --font-serif: ui-serif, Georgia, Cambria, 'Times New Roman', Times, serif;
@@ -190,6 +194,58 @@ textarea {
   overscroll-behavior: contain;
   background: var(--paper-raised);
   color: var(--ink);
+}
+
+/* Each cut plays in a layer laid over the textarea (#82). cutAnimation.js copies the
+   textarea's box, border, background and font onto it, so its text sits
+   exactly where the textarea's does. It only draws: clicks, wheels and
+   focus go to the textarea underneath, which stays in the page, hidden. */
+.cut-layer {
+  position: absolute;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+
+.cut-stage {
+  position: absolute;
+}
+
+.cut-text {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+}
+
+.cut-measure,
+.cut-pending {
+  visibility: hidden;
+}
+
+/* A moving piece holds one run of text per line it takes. */
+.cut-layer[data-style="move"] .cut-piece {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+.cut-fragment {
+  position: absolute;
+  white-space: pre;
+  transform-origin: 0 0;
+}
+
+.cut-layer:is([data-step="split"], [data-step="move"]) .cut-tint-0 .cut-fragment {
+  background: var(--cut-tint);
+}
+
+.cut-layer:is([data-step="split"], [data-step="move"]) .cut-tint-1 .cut-fragment {
+  background: var(--cut-tint-alt);
+}
+
+#input.under-cut-layer {
+  opacity: 0;
 }
 
 /* Buttons: flat, thin rule, ink inverts on hover (where there is one, see

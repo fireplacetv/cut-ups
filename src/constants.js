@@ -74,3 +74,24 @@ export const WIKIPEDIA_MIN_SECTION_CHARS = 40;
 // Undo/redo: most entries each of the undo and redo stacks keeps. The
 // oldest entry is dropped first. Nothing else assumes this value.
 export const HISTORY_LIMIT = 1;
+
+// Each cut plays as it happens (#82). 'move' shows the text cut into its
+// pieces and moves each piece to where it lands; 'typewriter' types the
+// result out piece by piece. A technique not listed here moves.
+export const CUT_ANIMATION_STYLE = { 'word-scramble': 'typewriter' };
+export const DEFAULT_CUT_ANIMATION_STYLE = 'move';
+export const CUT_ANIMATION_MS = 1000;
+// However long the text, every piece on screen is typed within this.
+export const TYPEWRITER_MS = 1000;
+// More pieces than this on screen (a group counts as one) can't be followed
+// as they move, so the cut is typed instead.
+export const MAX_MOVING_PIECES = 80;
+// Where each step of 'move' starts, as a share of CUT_ANIMATION_MS: the text
+// shows as it was until `split`, the pieces part until `move`, travel until
+// `join`, and rest where they landed until the end.
+export const CUT_ANIMATION_STEPS = { split: 0.15, move: 0.35, join: 0.9 };
+// How far apart the pieces draw when the text splits. Each piece, or group,
+// shrinks about its own center by this much on each side, but by no more
+// than CUT_SPLIT_MIN_SCALE so the text stays readable.
+export const CUT_SPLIT_GAP_PX = 6;
+export const CUT_SPLIT_MIN_SCALE = 0.9;

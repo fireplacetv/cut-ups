@@ -13,6 +13,9 @@ import {
   METHODS, DEFAULT_INPUT_TEXT, WIKIPEDIA_STATUS_CLEAR_MS, COPY_STATUS_CLEAR_MS,
   WIDTH_SLIDER_MIN, WIDTH_SLIDER_MAX, WIDTH_BUTTON_STEP, TOOLTIP_LONG_PRESS_MS, TOOLTIP_HOVER_DELAY_MS,
 } from '../../src/constants.js';
+// Read through the namespace, so constants a change has yet to add fail only the tests that use them.
+import * as CONSTANTS from '../../src/constants.js';
+import { cutUp, planCutUp, prepareQuadrantLines, smartWrap } from '../../src/cutup.js';
 
 const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const MIME_TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
@@ -139,8 +142,11 @@ function startServer() {
 // Opens a page with every non-local request aborted, so Random Wikipedia
 // always shows its error status and no test depends on the network.
 // clock: run the page's timers on Playwright's fake clock, which only moves when the test moves it.
-async function openPage(browser, baseUrl, { width = 1280, height = 900, path = '/index.html', hasTouch = false, clock = false } = {}) {
-  const context = await browser.newContext({ viewport: { width, height }, hasTouch });
+// clock: 'paused' also stops it following real time, which an installed clock otherwise does, so a
+// test can look at an animation at exactly the moment it chooses (#82).
+// reducedMotion: 'reduce' to ask for no animation, as prefers-reduced-motion does.
+async function openPage(browser, baseUrl, { width = 1280, height = 900, path = '/index.html', hasTouch = false, clock = false, reducedMotion = 'no-preference' } = {}) {
+  const context = await browser.newContext({ viewport: { width, height }, hasTouch, reducedMotion });
   await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: baseUrl });
   const page = await context.newPage();
   page.setDefaultTimeout(5000);
@@ -167,6 +173,9 @@ async function openPage(browser, baseUrl, { width = 1280, height = 900, path = '
   }
   if (clock) {
     await page.clock.install();
+  }
+  if (clock === 'paused') {
+    await page.clock.pauseAt(await page.evaluate(() => Date.now()) + 1);
   }
   return { page, context, errors, externalRequests };
 }
@@ -473,6 +482,165 @@ async function mockWikipedia(page) {
     body: JSON.stringify({ query: { pages: { 1: { title: MOCK_ARTICLE_TITLE, extract: MOCK_ARTICLE_LEAD } } } }),
   }));
 }
+
+// Each cut plays over the text (#82): a display-only layer over #input, with
+// an element per piece that carries the piece's `from` and `to` ranges.
+const CUT_LAYER = '.cut-layer';
+// Time to wait past an animation's end before checking it has ended.
+const ANIMATION_MARGIN_MS = 200;
+const DEFAULT_WIDTH = 80;
+const animationMs = style => (style === 'typewriter' ? CONSTANTS.TYPEWRITER_MS : CONSTANTS.CUT_ANIMATION_MS);
+const configuredStyle = method => CONSTANTS.CUT_ANIMATION_STYLE?.[method] ?? CONSTANTS.DEFAULT_CUT_ANIMATION_STYLE;
+const withoutSpace = text => text.replace(/\s+/g, '');
+// About 3,000 words, in paragraphs as the page would hold them.
+const WORDS_3000 = Array(35).fill(DEFAULT_INPUT_TEXT).join('\n\n');
+
+// The same small generator in the page and here, so a test knows exactly what
+// a shuffle in the page will give.
+const SEEDED_RANDOM = seed => {
+  let state = seed >>> 0;
+  return () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 2 ** 32;
+  };
+};
+async function seedPageRandom(page, seed) {
+  await page.evaluate(([source, s]) => { Math.random = (0, eval)(source)(s); }, [SEEDED_RANDOM.toString(), seed]);
+}
+function seededCutUp(seed, text, method, lineWidth = DEFAULT_WIDTH) {
+  const realRandom = Math.random;
+  Math.random = SEEDED_RANDOM(seed);
+  try {
+    return cutUp(text, method, { lineWidth });
+  } finally {
+    Math.random = realRandom;
+  }
+}
+
+// What the page shows of a cut: the text, Undo, and the layer and its pieces if one shows.
+function cutState(page) {
+  return page.evaluate(selector => {
+    const rect = el => { const { top, bottom, left, right } = el.getBoundingClientRect(); return { top, bottom, left, right }; };
+    const input = document.getElementById('input');
+    const layers = [...document.querySelectorAll(selector)];
+    const layer = layers.find(el => el.checkVisibility()) ?? null;
+    const focused = document.activeElement;
+    return {
+      value: input.value,
+      scrollTop: input.scrollTop,
+      undoEnabled: !document.getElementById('undoButton').disabled,
+      inputVisible: input.checkVisibility({ opacityProperty: true, visibilityProperty: true }),
+      inputBox: rect(input),
+      inputFont: [getComputedStyle(input).fontFamily, getComputedStyle(input).fontSize],
+      focus: focused.id || focused.dataset.method || focused.tagName,
+      layerCount: layers.length,
+      layer: layer && {
+        style: layer.dataset.style,
+        ariaHidden: layer.getAttribute('aria-hidden'),
+        pointerEvents: getComputedStyle(layer).pointerEvents,
+        editable: layer.isContentEditable || layer.querySelector('[contenteditable]') !== null,
+        focusable: layer.querySelectorAll('a, button, input, select, textarea, [tabindex]').length,
+        box: rect(layer),
+        // Every element inside it that has a box: none may leave the text area sideways.
+        widest: [...layer.querySelectorAll('*')].filter(el => el.getClientRects().length > 0).reduce((acc, el) => {
+          const r = el.getBoundingClientRect();
+          return { left: Math.min(acc.left, r.left), right: Math.max(acc.right, r.right) };
+        }, { left: Infinity, right: -Infinity }),
+        pieces: [...layer.querySelectorAll('[data-from][data-to]')].map(el => ({
+          from: el.dataset.from.split(',').map(Number),
+          to: el.dataset.to.split(',').map(Number),
+          group: el.dataset.group ?? null,
+          text: el.textContent,
+          font: [getComputedStyle(el).fontFamily, getComputedStyle(el).fontSize],
+          revealed: el.checkVisibility({ visibilityProperty: true, opacityProperty: true }),
+        })),
+      },
+    };
+  }, CUT_LAYER);
+}
+
+// Every piece element reads what #input holds at its `to` range, ignoring whitespace.
+function checkPiecesMatch(state, when) {
+  assert(state.layer.pieces.length > 0, `${when}: the layer has no piece elements`);
+  for (const piece of state.layer.pieces) {
+    const target = state.value.slice(piece.to[0], piece.to[1]);
+    assert(withoutSpace(piece.text) === withoutSpace(target) && withoutSpace(target) !== '',
+      `${when}: the piece [${piece.from}] -> [${piece.to}] reads ${JSON.stringify(piece.text)}, the text there ${JSON.stringify(target)}`);
+  }
+}
+
+// The layer covers exactly the text area, and nothing in it reaches past its sides.
+function checkLayerInsideText(state, when) {
+  const { box: layer, widest } = state.layer;
+  const text = state.inputBox;
+  for (const side of ['top', 'bottom', 'left', 'right']) {
+    assert(Math.abs(layer[side] - text[side]) <= 1, `${when}: the layer's ${side} is at ${layer[side]}px, the text area's at ${text[side]}px`);
+  }
+  assert(widest.left >= layer.left - 0.5 && widest.right <= layer.right + 0.5,
+    `${when}: the layer's contents span ${widest.left}-${widest.right}px, outside the text area's ${layer.left}-${layer.right}px`);
+}
+
+// Sets a flag in the page whenever a cut layer is added, so a test can check none ever was.
+async function watchForLayers(page) {
+  await page.evaluate(selector => {
+    window.cutLayersAdded = 0;
+    new MutationObserver(records => {
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          if (node instanceof Element && (node.matches(selector) || node.querySelector(selector))) {
+            window.cutLayersAdded++;
+          }
+        }
+      }
+    }).observe(document.body, { childList: true, subtree: true });
+  }, CUT_LAYER);
+}
+const layersAdded = page => page.evaluate(() => window.cutLayersAdded);
+
+// Text that prepareQuadrantLines() composes into exactly `count` lines at the default width.
+function quadrantTextWithLines(count) {
+  const words = [];
+  for (let i = 0; words.length < 2000; i++) {
+    words.push(['alpha', 'beta', 'gamma', 'delta', 'epsilon'][i % 5]);
+    const text = words.join(' ');
+    if (prepareQuadrantLines(text, DEFAULT_WIDTH).length === count) {
+      return text;
+    }
+  }
+  throw new Error(`no text composes to ${count} Quadrant lines`);
+}
+
+// One cut, then each action that must skip to its end (#82). Redo is not
+// here: a cut clears the redo stack, so Redo is never enabled while one plays.
+const SKIP_ACTIONS = [
+  {
+    name: 'a technique click, which then cuts the current text and plays its own animation',
+    act: page => page.click(control('fold-in')),
+    expected: first => cutUp(first, 'fold-in', { lineWidth: DEFAULT_WIDTH }),
+    nextLayer: 'fold-in',
+  },
+  { name: 'Wrap Text', act: page => page.click('#wrapButton'), expected: first => smartWrap(first, DEFAULT_WIDTH) },
+  { name: 'Undo', act: page => page.click('#undoButton'), expected: (first, original) => original },
+  {
+    name: 'Random Wikipedia, loading a text',
+    act: async page => {
+      await mockWikipedia(page);
+      await page.click('#wikipediaButton');
+    },
+    expected: first => first,
+  },
+  { name: 'Esc', act: page => page.keyboard.press('Escape'), expected: first => first },
+  {
+    name: 'a pointer down on the text area',
+    act: async page => {
+      const text = await box(page, '#input');
+      await page.mouse.move(text.left + 40, text.top + 40);
+      await page.mouse.down();
+    },
+    expected: first => first,
+  },
+  { name: 'focus to the text area', act: page => page.focus('#input'), expected: first => first },
+];
 
 function assert(condition, message) {
   if (!condition) {
@@ -1742,6 +1910,237 @@ const tests = [
       await page.tap('#copyButton');
       await page.waitForFunction(() => document.getElementById('copyStatus').textContent === 'Copied');
       assert(await page.evaluate(() => navigator.clipboard.readText()) === original, 'Copy did not copy the text');
+    },
+  },
+  // Each cut plays as it happens (#82). The text and Undo change at the
+  // click; the animation only draws over them, so it can end at any moment.
+  ...METHODS.map(method => ({
+    name: `${method}: the text and Undo change at the click, the cut plays in an aria-hidden layer over the text, and when it ends the text shows with focus unchanged`,
+    clock: 'paused',
+    run: async ({ page }) => {
+      const original = await page.inputValue('#input');
+      await seedPageRandom(page, 7);
+      await page.click(control(method));
+      const playing = await cutState(page);
+      const style = configuredStyle(method);
+      assert(playing.value === seededCutUp(7, original, method), `right after the click #input does not hold the cut: ${JSON.stringify(playing.value.slice(0, 80))}`);
+      assert(playing.undoEnabled, 'Undo is not enabled right after the click');
+      assert(playing.layer, 'no layer shows right after the click');
+      assert(playing.layerCount === 1, `${playing.layerCount} layers`);
+      assert(playing.layer.ariaHidden === 'true', `the layer's aria-hidden is ${playing.layer.ariaHidden}`);
+      assert(playing.layer.pointerEvents === 'none', `the layer takes pointer events (${playing.layer.pointerEvents})`);
+      assert(!playing.layer.editable && playing.layer.focusable === 0, 'the layer is editable or holds something focusable');
+      assert(playing.layer.style === style, `the layer plays '${playing.layer.style}', expected '${style}'`);
+      assert(!playing.inputVisible, '#input shows under the layer while it plays');
+      checkLayerInsideText(playing, 'while it plays');
+      checkPiecesMatch(playing, 'while it plays');
+      for (const piece of playing.layer.pieces) {
+        assert(piece.font.join() === playing.inputFont.join(), `a piece is in ${piece.font.join(' ')}, the text in ${playing.inputFont.join(' ')}`);
+      }
+      await page.clock.runFor(animationMs(style) + ANIMATION_MARGIN_MS);
+      const ended = await cutState(page);
+      assert(ended.layer === null && ended.layerCount === 0, `the layer is still there ${animationMs(style) + ANIMATION_MARGIN_MS}ms after the click`);
+      assert(ended.inputVisible, '#input is not visible after the animation');
+      assert(ended.value === playing.value, 'the text changed when the animation ended');
+      assert(ended.focus === playing.focus, `focus moved from ${playing.focus} to ${ended.focus}`);
+    },
+  })),
+  {
+    name: 'Fold-In on a known text: one piece element per line, in two groups',
+    clock: 'paused',
+    run: async ({ page }) => {
+      const lines = ['first line', 'second line', 'third line', 'fourth line', 'fifth line', 'sixth line', 'seventh line'];
+      await page.fill('#input', lines.join('\n'));
+      await page.click(control('fold-in'));
+      const { layer, value } = await cutState(page);
+      assert(layer, 'no layer');
+      assert(layer.pieces.length === lines.length, `${layer.pieces.length} piece elements for ${lines.length} lines`);
+      assert(layer.pieces.every(p => lines.includes(p.text.trim())), `pieces read ${layer.pieces.map(p => JSON.stringify(p.text)).join(', ')}`);
+      const groups = layer.pieces.map(p => p.group);
+      assert(groups.filter(g => g === 'first').length === 3 && groups.filter(g => g === 'second').length === 4, `groups are ${groups.join(', ')}`);
+      assert(value === cutUp(lines.join('\n'), 'fold-in'), 'the text is not the Fold-In of the lines');
+    },
+  },
+  ...[[5, 1], [4, 0]].map(([composed, ungrouped]) => ({
+    name: `Quadrant on text of ${composed} composed lines: four groups${ungrouped ? ', and one ungrouped piece for the held-out line' : ' and no ungrouped piece'}`,
+    clock: 'paused',
+    run: async ({ page }) => {
+      const text = quadrantTextWithLines(composed);
+      assert(planCutUp(text, 'quadrant', { lineWidth: DEFAULT_WIDTH }).pieces.filter(p => p.group === null).length === ungrouped, 'the test text is wrong');
+      await page.fill('#input', text);
+      await page.click(control('quadrant'));
+      const { layer } = await cutState(page);
+      assert(layer, 'no layer');
+      const groups = new Set(layer.pieces.map(p => p.group).filter(Boolean));
+      assert([...groups].sort().join() === 'bottom-left,bottom-right,top-left,top-right', `groups are ${[...groups].join(', ')}`);
+      const loose = layer.pieces.filter(p => p.group === null).length;
+      assert(loose === ungrouped, `${loose} ungrouped pieces, expected ${ungrouped}`);
+    },
+  })),
+  {
+    name: 'Words on about 3,000 words: a typewriter whose revealed pieces grow over time, gone within TYPEWRITER_MS',
+    clock: 'paused',
+    run: async ({ page }) => {
+      await page.fill('#input', WORDS_3000);
+      await page.click(control('word-scramble'));
+      const counts = [];
+      const step = CONSTANTS.TYPEWRITER_MS / 4;
+      let state = await cutState(page);
+      assert(state.layer?.style === 'typewriter', `the layer plays '${state.layer?.style}'`);
+      checkPiecesMatch(state, 'at the click');
+      for (let i = 0; i < 4; i++) {
+        counts.push(state.layer.pieces.filter(p => p.revealed).length);
+        await page.clock.runFor(step);
+        state = await cutState(page);
+        if (i < 3) {
+          assert(state.layer, `the layer is gone ${(i + 1) * step}ms after the click`);
+        }
+      }
+      assert(counts.every((n, i) => i === 0 || n > counts[i - 1]), `revealed pieces over time: ${counts.join(', ')}`);
+      await page.clock.runFor(ANIMATION_MARGIN_MS);
+      state = await cutState(page);
+      assert(state.layer === null && state.inputVisible, `the layer is still there ${CONSTANTS.TYPEWRITER_MS + ANIMATION_MARGIN_MS}ms after the click`);
+    },
+  },
+  {
+    name: 'a moving cut with more than MAX_MOVING_PIECES pieces on screen plays as a typewriter instead',
+    clock: 'paused',
+    run: async ({ page }) => {
+      assert(configuredStyle('sentence-shuffle') === 'move', 'Sentences no longer move');
+      await page.fill('#input', Array(600).fill('Go now.').join(' '));
+      await page.click(control('sentence-shuffle'));
+      const state = await cutState(page);
+      assert(state.layer?.style === 'typewriter', `the layer plays '${state.layer?.style}'`);
+      checkPiecesMatch(state, 'at the click');
+    },
+  },
+  ...SKIP_ACTIONS.map(action => ({
+    name: `while a cut plays, ${action.name} ends it at once and leaves the right text`,
+    clock: 'paused',
+    run: async ({ page }) => {
+      const original = await page.inputValue('#input');
+      await seedPageRandom(page, 3);
+      await page.click(control('quadrant'));
+      const first = await cutState(page);
+      assert(first.layer, 'no layer after the first cut');
+      await action.act(page);
+      const after = await cutState(page);
+      if (action.nextLayer) {
+        assert(after.layerCount === 1 && after.layer?.style === configuredStyle(action.nextLayer), `after ${action.name}: ${after.layerCount} layers, playing '${after.layer?.style}'`);
+        checkPiecesMatch(after, `after ${action.name}`);
+      } else {
+        assert(after.layerCount === 0, `the layer is still there after ${action.name}`);
+        assert(after.inputVisible, `#input is not visible after ${action.name}`);
+      }
+      assert(after.value === action.expected(first.value, original), `after ${action.name} the text is ${JSON.stringify(after.value.slice(0, 80))}`);
+      if (action.name.startsWith('Random Wikipedia')) {
+        await page.waitForFunction(title => document.getElementById('input').value.includes(title), MOCK_ARTICLE_TITLE);
+        const loaded = await page.inputValue('#input');
+        // appendSourceText() trims the end of the text before adding the article.
+        assert(loaded.startsWith(first.value.trimEnd()), 'the article did not go after the cut text');
+        assert((await cutState(page)).layerCount === 0, 'a layer shows after the article loaded');
+      }
+    },
+  })),
+  {
+    name: 'no layer after a cut with nothing to cut, or after Undo and Redo',
+    clock: 'paused',
+    run: async ({ page }) => {
+      await page.fill('#input', 'just one line');
+      await watchForLayers(page);
+      await page.click(control('line-shuffle'));
+      assert(await layersAdded(page) === 0, 'a layer was added for a cut with nothing to cut');
+      assert(await page.inputValue('#input') === 'just one line', 'the one line changed');
+      await page.fill('#input', DEFAULT_INPUT_TEXT);
+      await page.click(control('word-scramble'));
+      await page.clock.runFor(CONSTANTS.TYPEWRITER_MS + ANIMATION_MARGIN_MS);
+      await watchForLayers(page);
+      for (const id of ['undoButton', 'redoButton']) {
+        await page.click(`#${id}`);
+        assert(await layersAdded(page) === 0, `a layer was added for ${id}`);
+        assert((await cutState(page)).inputVisible, `#input is not visible after ${id}`);
+      }
+    },
+  },
+  {
+    name: 'with prefers-reduced-motion: reduce, no layer appears for any technique and each cut works as before',
+    reducedMotion: 'reduce',
+    run: async ({ page }) => {
+      await watchForLayers(page);
+      for (const [i, method] of METHODS.entries()) {
+        const before = await page.inputValue('#input');
+        await seedPageRandom(page, 11 + i);
+        await page.click(control(method));
+        const state = await cutState(page);
+        assert(state.value === seededCutUp(11 + i, before, method), `${method} did not cut the text`);
+        assert(state.undoEnabled && state.inputVisible, `${method}: Undo disabled or #input hidden`);
+      }
+      assert(await layersAdded(page) === 0, `${await layersAdded(page)} layers were added`);
+    },
+  },
+  {
+    name: "after a cut's animation, the text is scrolled as it is after the same cut with reduced motion",
+    clock: 'paused',
+    run: async ({ page }) => {
+      const reduced = await openPage(page.context().browser(), new URL(page.url()).origin, { reducedMotion: 'reduce' });
+      try {
+        for (const [i, method] of METHODS.entries()) {
+          const scrolls = [];
+          for (const [p, wait] of [[page, true], [reduced.page, false]]) {
+            await p.fill('#input', LONG_TEXT);
+            await p.$eval('#input', el => { el.scrollTop = 600; });
+            await seedPageRandom(p, 21 + i);
+            await p.click(control(method));
+            if (wait) {
+              assert((await cutState(p)).layer, `${method}: no layer`);
+              await p.clock.runFor(animationMs(configuredStyle(method)) + ANIMATION_MARGIN_MS);
+            }
+            const state = await cutState(p);
+            assert(state.layerCount === 0, `${method}: a layer is still there`);
+            scrolls.push(state.scrollTop);
+          }
+          assert(scrolls[0] === scrolls[1], `${method}: scrollTop is ${scrolls[0]} after the animation, ${scrolls[1]} with reduced motion`);
+        }
+      } finally {
+        await reduced.context.close();
+      }
+    },
+  },
+  ...BAR_VIEWPORTS.map(viewport => ({
+    name: `layout at ${viewport.width}x${viewport.height} while each cut plays: no sideways page scroll, and the layer stays inside the text area`,
+    ...viewport,
+    clock: 'paused',
+    run: async ({ page }) => {
+      for (const method of METHODS) {
+        await page.click(control(method));
+        const duration = animationMs(configuredStyle(method));
+        assert(duration > 0, `${method}: no animation duration (${duration})`);
+        for (let t = 0; t < duration; t += duration / 5) {
+          const when = `${method}, ${t}ms in`;
+          await checkLayout(page, when);
+          const state = await cutState(page);
+          assert(state.layer, `${when}: no layer`);
+          checkLayerInsideText(state, when);
+          await page.clock.runFor(duration / 5);
+        }
+      }
+    },
+  })),
+  {
+    name: `short touch screen at ${SHORT_PHONE.width}x${SHORT_PHONE.height}: tapping the text while a cut plays ends it, and the bar steps aside as before`,
+    ...SHORT_PHONE,
+    hasTouch: true,
+    clock: 'paused',
+    run: async ({ page }) => {
+      await page.tap(control('fold-in'));
+      const playing = await cutState(page);
+      assert(playing.layer, 'no layer after the cut');
+      await page.tap('#input');
+      const after = await cutState(page);
+      assert(after.layerCount === 0 && after.inputVisible, 'the layer is still there after tapping the text');
+      assert(after.focus === 'input', `focus is on ${after.focus}`);
+      assert(after.value === playing.value, 'the text changed');
+      assert(await box(page, BAR) === null, 'the bar is displayed while the text has focus');
     },
   },
   {

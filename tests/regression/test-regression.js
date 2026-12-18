@@ -3,6 +3,11 @@ import { buildExportFilename, buildExportPayload } from '../../src/export.js';
 import { createHistory, record, undo, redo } from '../../src/history.js';
 import { HISTORY_LIMIT, METHODS, METHOD_TO_UNIT, DEFAULT_INPUT_TEXT } from '../../src/constants.js';
 import { readFileSync } from 'node:fs';
+import * as constants from '../../src/constants.js';
+
+// Loaded here rather than imported at the top, so a missing module fails only
+// its own tests. Importing it in Node, where there is no DOM, must not throw.
+const cutAnimationModule = await import('../../src/cutAnimation.js').catch(error => ({ loadError: error }));
 
 // Read through the module namespace so a missing export fails only the tests
 // that use it, not the whole file at import time.
@@ -1402,6 +1407,49 @@ const planNoOpTestCases = PLAN_NO_OP_CASES.map(({ method, text, why }) => ({
   },
 }));
 
+// Choosing the animation style for a cut (#82): the style set for the
+// technique, unless more pieces are on screen than can move legibly.
+const animationStyleTestCases = [
+  {
+    name: 'src/cutAnimation.js imports in Node, with no DOM, and exports chooseAnimationStyle()',
+    check: () => {
+      if (cutAnimationModule.loadError) throw new Error(`import failed: ${cutAnimationModule.loadError.message}`);
+      if (typeof cutAnimationModule.chooseAnimationStyle !== 'function') throw new Error('no chooseAnimationStyle() export');
+    },
+  },
+  {
+    name: 'the animation constants: Word Scramble types, the rest move; 1000ms each; at most 80 moving pieces',
+    check: () => {
+      const { CUT_ANIMATION_STYLE, DEFAULT_CUT_ANIMATION_STYLE, CUT_ANIMATION_MS, TYPEWRITER_MS, MAX_MOVING_PIECES } = constants;
+      if (JSON.stringify(CUT_ANIMATION_STYLE) !== JSON.stringify({ 'word-scramble': 'typewriter' })) {
+        throw new Error(`CUT_ANIMATION_STYLE is ${JSON.stringify(CUT_ANIMATION_STYLE)}`);
+      }
+      if (DEFAULT_CUT_ANIMATION_STYLE !== 'move') throw new Error(`the default style is ${DEFAULT_CUT_ANIMATION_STYLE}`);
+      if (CUT_ANIMATION_MS !== 1000 || TYPEWRITER_MS !== 1000 || MAX_MOVING_PIECES !== 80) {
+        throw new Error(`CUT_ANIMATION_MS ${CUT_ANIMATION_MS}, TYPEWRITER_MS ${TYPEWRITER_MS}, MAX_MOVING_PIECES ${MAX_MOVING_PIECES}`);
+      }
+    },
+  },
+  ...['move', 'typewriter'].map(style => ({
+    name: `chooseAnimationStyle('${style}', n) is '${style}' for n up to MAX_MOVING_PIECES, and 'typewriter' above it`,
+    check: () => {
+      const max = constants.MAX_MOVING_PIECES;
+      for (const count of [0, 1, max - 1, max]) {
+        const chosen = cutAnimationModule.chooseAnimationStyle(style, count);
+        if (chosen !== style) throw new Error(`${count} pieces: ${chosen}`);
+      }
+      for (const count of [max + 1, max * 10, 5000]) {
+        const chosen = cutAnimationModule.chooseAnimationStyle(style, count);
+        if (chosen !== 'typewriter') throw new Error(`${count} pieces: ${chosen}`);
+      }
+    },
+  })),
+];
+
+function runAnimationStyleTests() {
+  return runCheckCases('CUT ANIMATION STYLE TESTS', animationStyleTestCases);
+}
+
 function runPlanTests() {
   return runCheckCases('CUT PLAN TESTS', [...planTestCases, ...planNoOpTestCases]);
 }
@@ -1418,6 +1466,7 @@ export {
   runSentenceDetectionTests,
   runLongLineWrapTests,
   runPlanTests,
+  runAnimationStyleTests,
 };
 
 // Only auto-run when this file is executed directly (e.g. `node
@@ -1434,10 +1483,11 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const sentenceDetectionSuccess = runSentenceDetectionTests();
   const longLineWrapSuccess = runLongLineWrapTests();
   const planSuccess = runPlanTests();
+  const animationStyleSuccess = runAnimationStyleTests();
   process.exit(
     regressionSuccess && smartWrapSuccess && reassembleSuccess && quadrantWordIntegritySuccess &&
       exportSuccess && historySuccess && styleSuccess && inputValidationSuccess && sentenceDetectionSuccess &&
-      longLineWrapSuccess && planSuccess
+      longLineWrapSuccess && planSuccess && animationStyleSuccess
       ? 0
       : 1
   );
