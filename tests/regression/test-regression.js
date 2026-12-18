@@ -1,8 +1,12 @@
-import { cutUp, tokenize, smartWrap, reassemble } from '../../src/cutup.js';
+import * as cutupModule from '../../src/cutup.js';
 import { buildExportFilename, buildExportPayload } from '../../src/export.js';
 import { createHistory, record, undo, redo } from '../../src/history.js';
-import { HISTORY_LIMIT, METHODS } from '../../src/constants.js';
+import { HISTORY_LIMIT, METHODS, DEFAULT_INPUT_TEXT } from '../../src/constants.js';
 import { readFileSync } from 'node:fs';
+
+// Read through the module namespace so a missing export fails only the tests
+// that use it, not the whole file at import time.
+const { cutUp, tokenize, smartWrap, reassemble, wrapLongLines } = cutupModule;
 
 // Each case exercises one method against the invariants documented in
 // CLAUDE.md ("Key Invariants"): word/sentence count preservation, and
@@ -973,6 +977,191 @@ const sentenceDetectionTestCases = [
   },
 ];
 
+// Wrapping long lines (#89). Fold-In and Line Shuffle cut on line breaks, so
+// text with one long line per paragraph is wrapped to the line width first.
+
+// Greedy word wrap of one line, written here independently of src/cutup.js so
+// the line-count checks below don't test wrapLongLines() against itself.
+function wrapLineForTest(line, width) {
+  const lines = [];
+  let current = '';
+  for (const word of line.split(/\s+/).filter(w => w.length > 0)) {
+    if (!current) {
+      current = word;
+    } else if (current.length + 1 + word.length <= width) {
+      current += ' ' + word;
+    } else {
+      lines.push(current);
+      current = word;
+    }
+  }
+  if (current) lines.push(current);
+  return lines;
+}
+
+// The text with every line longer than width wrapped, other lines untouched.
+function wrapTextForTest(text, width) {
+  return text.split('\n').flatMap(line => (line.length > width ? wrapLineForTest(line, width) : [line])).join('\n');
+}
+
+function sortedWords(text) {
+  return text.split(/\s+/).filter(w => w.length > 0).sort();
+}
+
+function sameWords(a, b) {
+  return JSON.stringify(sortedWords(a)) === JSON.stringify(sortedWords(b));
+}
+
+function longestLine(text) {
+  return Math.max(...text.split('\n').map(line => line.length));
+}
+
+const LONG_LINE = 'The cut-up technique is a literary and visual art method where text is cut into pieces and rearranged.';
+const LINE_METHODS = ['fold-in', 'line-shuffle'];
+const LINE_METHOD_RUNS = 20;
+
+const longLineWrapTestCases = [
+  {
+    name: 'wrapLongLines splits a long line at word boundaries, as smartWrap would, with no line over width',
+    check: () => {
+      const result = wrapLongLines(LONG_LINE, 30);
+      if (result !== smartWrap(LONG_LINE, 30)) {
+        throw new Error(`expected smartWrap's wrap of the line, got ${JSON.stringify(result)}`);
+      }
+      if (longestLine(result) > 30) throw new Error(`a line is over 30: ${JSON.stringify(result)}`);
+      if (result.split('\n').length < 3) throw new Error(`expected at least 3 lines: ${JSON.stringify(result)}`);
+      if (!sameWords(result, LONG_LINE)) throw new Error(`words changed: ${JSON.stringify(result)}`);
+    },
+  },
+  {
+    name: 'wrapLongLines keeps short lines, blank lines and the breaks between them exactly',
+    check: () => {
+      const input = 'short one\n\n  indented  \nx\n   \n\n\nlast line';
+      const result = wrapLongLines(input, 30);
+      if (result !== input) throw new Error(`expected unchanged, got ${JSON.stringify(result)}`);
+      const lineOfWidth = 'a'.repeat(10) + ' ' + 'b'.repeat(19);
+      if (wrapLongLines(lineOfWidth, 30) !== lineOfWidth) throw new Error('a line of exactly width was wrapped');
+    },
+  },
+  {
+    name: 'wrapLongLines wraps only the long lines and never joins short ones',
+    check: () => {
+      const input = `one\ntwo\n\n${LONG_LINE}\nthree`;
+      const expected = `one\ntwo\n\n${smartWrap(LONG_LINE, 30)}\nthree`;
+      const result = wrapLongLines(input, 30);
+      if (result !== expected) throw new Error(`expected ${JSON.stringify(expected)}, got ${JSON.stringify(result)}`);
+    },
+  },
+  {
+    name: 'wrapLongLines keeps a word longer than width whole on a line of its own',
+    check: () => {
+      const result = wrapLongLines('a supercalifragilistic b', 10);
+      if (result !== 'a\nsupercalifragilistic\nb') throw new Error(`got ${JSON.stringify(result)}`);
+    },
+  },
+  {
+    name: 'wrapLongLines returns empty text as-is and does not mutate its input',
+    check: () => {
+      if (wrapLongLines('', 30) !== '') throw new Error('empty text was not returned as-is');
+      const input = `${LONG_LINE}\n\n${LONG_LINE}`;
+      const copy = `${LONG_LINE}\n\n${LONG_LINE}`;
+      wrapLongLines(input, 30);
+      if (input !== copy) throw new Error('input changed');
+    },
+  },
+  {
+    name: "cutUp('aaa bbb ccc ddd eee fff ggg hhh', 'fold-in', { lineWidth: 7 }) wraps then folds",
+    check: () => {
+      const result = cutUp('aaa bbb ccc ddd eee fff ggg hhh', 'fold-in', { lineWidth: 7 });
+      const expected = 'aaa bbb\neee fff\nccc ddd\nggg hhh';
+      if (result !== expected) throw new Error(`expected ${JSON.stringify(expected)}, got ${JSON.stringify(result)}`);
+    },
+  },
+  {
+    name: 'Fold-In on DEFAULT_INPUT_TEXT at width 80 changes it into more than 3 lines, none over 80',
+    check: () => {
+      const result = cutUp(DEFAULT_INPUT_TEXT, 'fold-in', { lineWidth: 80 });
+      if (result === DEFAULT_INPUT_TEXT) throw new Error('Fold-In returned the input unchanged');
+      const lines = result.split('\n').length;
+      if (lines <= 3) throw new Error(`only ${lines} lines: ${JSON.stringify(result)}`);
+      if (longestLine(result) > 80) throw new Error(`a line is ${longestLine(result)} characters`);
+    },
+  },
+  {
+    name: "Fold-In still folds 'a\\nb\\nc\\nd' to 'a\\nc\\nb\\nd', and a second Fold-In keeps the line count",
+    check: () => {
+      const once = cutUp('a\nb\nc\nd', 'fold-in', { lineWidth: 80 });
+      if (once !== 'a\nc\nb\nd') throw new Error(`got ${JSON.stringify(once)}`);
+      const twice = cutUp(once, 'fold-in', { lineWidth: 80 });
+      if (twice.split('\n').length !== 4) throw new Error(`second Fold-In gave ${JSON.stringify(twice)}`);
+      const folded = cutUp(DEFAULT_INPUT_TEXT, 'fold-in', { lineWidth: 80 });
+      const refolded = cutUp(folded, 'fold-in', { lineWidth: 80 });
+      if (refolded.split('\n').length !== folded.split('\n').length) {
+        throw new Error(`second Fold-In of the default text: ${folded.split('\n').length} -> ${refolded.split('\n').length} lines`);
+      }
+    },
+  },
+  ...LINE_METHODS.flatMap(method => [40, 80].map(width => ({
+    name: `${method} at width ${width} on DEFAULT_INPUT_TEXT keeps every word, and its line count is the input's after long lines are wrapped`,
+    check: () => {
+      const expectedLines = wrapTextForTest(DEFAULT_INPUT_TEXT, width).split('\n').length;
+      for (let run = 0; run < LINE_METHOD_RUNS; run++) {
+        const result = cutUp(DEFAULT_INPUT_TEXT, method, { lineWidth: width });
+        if (!sameWords(result, DEFAULT_INPUT_TEXT)) throw new Error(`words changed: ${JSON.stringify(result)}`);
+        const lines = result.split('\n').length;
+        if (lines !== expectedLines) throw new Error(`expected ${expectedLines} lines, got ${lines}`);
+        if (longestLine(result) > width) throw new Error(`a line is ${longestLine(result)} characters`);
+      }
+    },
+  }))),
+  ...['sentence-shuffle', 'word-scramble'].flatMap(method => [40, 80].map(width => ({
+    name: `${method} at width ${width} on wrapped DEFAULT_INPUT_TEXT returns more than one line, none over ${width}, with the same words${method === 'sentence-shuffle' ? ' and sentence count' : ''}`,
+    check: () => {
+      const wrapped = wrapTextForTest(DEFAULT_INPUT_TEXT, width);
+      for (let run = 0; run < LINE_METHOD_RUNS; run++) {
+        const result = cutUp(wrapped, method, { lineWidth: width });
+        const lines = result.split('\n').length;
+        if (lines <= 1) throw new Error(`only ${lines} line: ${JSON.stringify(result)}`);
+        if (longestLine(result) > width) throw new Error(`a line is ${longestLine(result)} characters`);
+        if (!sameWords(result, wrapped)) throw new Error(`words changed: ${JSON.stringify(result)}`);
+        if (method === 'sentence-shuffle' && countSentences(result) !== countSentences(wrapped)) {
+          throw new Error(`sentence count ${countSentences(wrapped)} -> ${countSentences(result)}`);
+        }
+      }
+    },
+  }))),
+  {
+    name: "tokenize(text, 'sentence') collapses whitespace runs inside a sentence to one space",
+    check: () => {
+      const result = tokenize('One two\nthree.  Four\n\n five   six.', 'sentence');
+      const expected = ['One two three.', 'Four five six.'];
+      if (JSON.stringify(result) !== JSON.stringify(expected)) {
+        throw new Error(`expected ${JSON.stringify(expected)}, got ${JSON.stringify(result)}`);
+      }
+    },
+  },
+  ...[
+    ['quadrant', 'The quick brown fox'],
+    ['fold-in', 'The quick brown fox jumps over the dog.'],
+    ['line-shuffle', 'The quick brown fox jumps over the dog.'],
+    ['sentence-shuffle', 'The quick brown fox jumps over the dog.'],
+    ['word-scramble', 'fox'],
+  ].map(([method, line]) => ({
+    name: `${method} returns a single chunk on one line of lineWidth characters or fewer unchanged, and empty input as empty`,
+    check: () => {
+      const width = 40;
+      if (line.length > width) throw new Error('test line is too long');
+      const result = cutUp(line, method, { lineWidth: width });
+      if (result !== line) throw new Error(`expected unchanged, got ${JSON.stringify(result)}`);
+      if (cutUp('', method, { lineWidth: width }) !== '') throw new Error('empty input did not return empty');
+    },
+  })),
+];
+
+function runLongLineWrapTests() {
+  return runCheckCases('LONG LINE WRAP TESTS', longLineWrapTestCases);
+}
+
 function runInputValidationTests() {
   return runCheckCases('INPUT VALIDATION TESTS', inputValidationTestCases);
 }
@@ -991,6 +1180,7 @@ export {
   runStyleTests,
   runInputValidationTests,
   runSentenceDetectionTests,
+  runLongLineWrapTests,
 };
 
 // Only auto-run when this file is executed directly (e.g. `node
@@ -1005,9 +1195,11 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const styleSuccess = runStyleTests();
   const inputValidationSuccess = runInputValidationTests();
   const sentenceDetectionSuccess = runSentenceDetectionTests();
+  const longLineWrapSuccess = runLongLineWrapTests();
   process.exit(
     regressionSuccess && smartWrapSuccess && reassembleSuccess && quadrantWordIntegritySuccess &&
-      exportSuccess && historySuccess && styleSuccess && inputValidationSuccess && sentenceDetectionSuccess
+      exportSuccess && historySuccess && styleSuccess && inputValidationSuccess && sentenceDetectionSuccess &&
+      longLineWrapSuccess
       ? 0
       : 1
   );
