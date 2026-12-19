@@ -12,12 +12,14 @@
   /* The far end of the bar's edge fades. */
   --clear: transparent;
   /* Behind the pieces of a cut while it plays (#82): one per group, or in
-     turn, so neighbors read as separate pieces. Light enough that --ink on
-     each keeps well above WCAG AA contrast. The cut lines use --accent. */
-  --cut-tint-1: #f3cdc6;
-  --cut-tint-2: #c9dcf0;
-  --cut-tint-3: #efe0a6;
-  --cut-tint-4: #cfe5c6;
+     turn, so neighbors read as separate pieces. The tints differ in lightness
+     as well as hue, so they stay apart from each other and from the paper in
+     grayscale (#105). Light enough that --ink on each keeps well above WCAG
+     AA contrast. The cut lines use --accent. */
+  --cut-tint-1: #d7a5a0;
+  --cut-tint-2: #7da0bf;
+  --cut-tint-3: #eddeb2;
+  --cut-tint-4: #b1cfaa;
 
   --font-mono: ui-monospace, 'SFMono-Regular', Menlo, Monaco, Consolas, 'Liberation Mono', 'Ubuntu Mono', monospace;
   --font-serif: ui-serif, Georgia, Cambria, 'Times New Roman', Times, serif;
