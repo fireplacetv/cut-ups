@@ -231,7 +231,7 @@ const smartWrapTestCases = [
     },
   },
   {
-    // Wrap Text reflows Quadrant's jagged rows into even lines.
+    // Wrap Text reflows Quadrant's spaced-out rows into even lines.
     name: 'wrapped quadrant output at width 40 has no whitespace-only line and keeps every word',
     input: (() => {
       const quadrantInput = 'The quick brown fox jumps over the lazy dog. A journey of a thousand miles ' +
@@ -344,8 +344,9 @@ function runReassembleTests() {
 }
 
 // Quadrant (#99) cuts the lines of wrapLongLines(text, lineWidth) down the
-// middle, moves the cut around any word it would split, and rejoins each row's
-// two fragments with one space. PRs #21 and #28 fixed split words, glued words
+// middle, moves the cut around any word it would split, and puts each half's
+// rows back with white space so every quadrant keeps its shape (the owner's
+// comment on PR #110). PRs #21 and #28 fixed split words, glued words
 // and an extra row in the old padded layout; these cases keep them fixed.
 // The seeded runs cut random texts at every width from 4 to 120 and check
 // every whitespace-separated token of the output is one of the known
@@ -387,8 +388,8 @@ function forEachQuadrantRun(check) {
         for (let trial = 0; trial < 3; trial++) {
           const wordCount = Math.ceil(lineWidth / 2) + 10 + trial * 15;
           for (const input of [randomQuadrantText(wordCount), randomQuadrantLines(wordCount)]) {
-            const result = cutUp(input, 'quadrant', { lineWidth });
-            check({ input, lineWidth, result, where: `seed ${seed}, lineWidth ${lineWidth}, input ${JSON.stringify(input)}` });
+            const plan = cutupModule.planCutUp(input, 'quadrant', { lineWidth });
+            check({ input, lineWidth, plan, result: plan.after, where: `seed ${seed}, lineWidth ${lineWidth}, input ${JSON.stringify(input)}` });
           }
         }
       }
@@ -406,6 +407,83 @@ function quadrantFragments(plan) {
     fragments[line][piece.group.endsWith('-left') ? 'left' : 'right'] = sliceOf(plan.before, piece.from);
   }
   return fragments;
+}
+
+// Checks a Quadrant plan's result keeps each quadrant's shape. In each half
+// (the rows built from two quadrants side by side), the left side's pieces are
+// the group whose pieces reach column 0, and C, the column the right side is
+// placed at, is one past the longest left side. A left quadrant's pieces all
+// start at one column: 0 on the left side, exactly C on the right. A right
+// quadrant's pieces keep their jagged left edge: each is as far right of the
+// group's leftmost piece as it was in `before`. No row has trailing space.
+function checkQuadrantShape(plan, where) {
+  const rows = plan.after.split('\n');
+  const trailing = rows.find(row => /\s$/.test(row));
+  if (trailing !== undefined) {
+    throw new Error(`${where}: row ${JSON.stringify(trailing)} has trailing whitespace, in ${JSON.stringify(plan.after)}`);
+  }
+  const halfRows = Math.floor(rows.length / 2);
+  for (const half of [0, 1]) {
+    const groups = new Map();
+    for (const piece of plan.pieces) {
+      if (piece.group === null) continue;
+      const to = lineAndColumn(plan.after, piece.to[0]);
+      if (Math.floor(to.line / halfRows) !== half) continue;
+      const placed = {
+        row: to.line,
+        start: to.column,
+        end: lineAndColumn(plan.after, piece.to[1]).column,
+        original: lineAndColumn(plan.before, piece.from[0]).column,
+      };
+      groups.set(piece.group, [...(groups.get(piece.group) ?? []), placed]);
+    }
+    if (groups.size > 2) throw new Error(`${where}: half ${half} has pieces of ${groups.size} quadrants`);
+    const minOf = (pieces, key) => Math.min(...pieces.map(p => p[key]));
+    const leftGroup = [...groups.keys()].find(group => minOf(groups.get(group), 'start') === 0);
+    const column = 1 + (leftGroup === undefined ? 0 : Math.max(...groups.get(leftGroup).map(p => p.end)));
+    for (const [group, pieces] of groups) {
+      const side = group === leftGroup ? 0 : column;
+      if (minOf(pieces, 'start') !== side) {
+        throw new Error(`${where}: half ${half}'s ${group} pieces start at column ${minOf(pieces, 'start')}, expected ${side} (C is ${column}), in ${JSON.stringify(plan.after)}`);
+      }
+      const isLeftQuadrant = group.endsWith('-left');
+      for (const p of pieces) {
+        const indent = isLeftQuadrant ? 0 : p.original - minOf(pieces, 'original');
+        if (p.start !== side + indent) {
+          throw new Error(`${where}: half ${half}'s ${group} piece in row ${p.row} starts at column ${p.start}, expected ${side + indent}, in ${JSON.stringify(plan.after)}`);
+        }
+      }
+    }
+  }
+}
+
+// The Quadrant example in the help (index.html) at width 32, the random
+// numbers that make shuffle() put its quadrants in the order the help shows
+// (bottom-right, top-left, then top-right, bottom-left), and the result.
+const QUADRANT_HELP_EXAMPLE = {
+  input: 'The cat sat on the mat and slept\nin the sun. The dog ran in the\npark until dark, then went home\nto sleep.',
+  random: [0.6, 0.5, 0.1],
+  output: [
+    'then went home The cat sat on',
+    '               in the sun. The',
+    'the mat and slept park until dark,',
+    ' dog ran in the   to sleep.',
+  ].join('\n'),
+};
+
+// Replaces Math.random with a fixed list of numbers while fn runs.
+function withRandomSequence(numbers, fn) {
+  const realRandom = Math.random;
+  let next = 0;
+  Math.random = () => {
+    if (next >= numbers.length) throw new Error('withRandomSequence(): ran out of numbers');
+    return numbers[next++];
+  };
+  try {
+    return fn();
+  } finally {
+    Math.random = realRandom;
+  }
 }
 
 // Fixed inputs at width 20 (midCol 10) and each grid line's expected left
@@ -510,14 +588,19 @@ const quadrantWordIntegrityTestCases = [
     },
   },
   {
-    name: 'quadrant rows have no padding: no leading or trailing whitespace and no two spaces in a row, over seeded runs at widths 4 to 120',
+    name: 'quadrant rows keep each quadrant\'s shape: no trailing whitespace, left quadrants at column 0 or exactly at C_half, right quadrants keep their jagged left edge, over seeded runs at widths 4 to 120',
     check: () => {
-      forEachQuadrantRun(({ result, where }) => {
-        const padded = result.split('\n').find(row => /^\s|\s$| {2}/.test(row));
-        if (padded !== undefined) {
-          throw new Error(`${where}: row ${JSON.stringify(padded)} is padded, in ${JSON.stringify(result)}`);
-        }
-      });
+      forEachQuadrantRun(({ plan, where }) => checkQuadrantShape(plan, where));
+    },
+  },
+  {
+    name: 'quadrant puts the help example back with white space so the quadrants keep their shape (width 32)',
+    check: () => {
+      const { input, random, output } = QUADRANT_HELP_EXAMPLE;
+      const result = withRandomSequence(random, () => cutUp(input, 'quadrant', { lineWidth: 32 }));
+      if (result !== output) {
+        throw new Error(`got ${JSON.stringify(result)}, expected ${JSON.stringify(output)}`);
+      }
     },
   },
   ...QUADRANT_CUT_CASES.map(({ name, text, left, right, beforeIsInput }) => ({
