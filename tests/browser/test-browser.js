@@ -498,6 +498,9 @@ const FRAME_MARGIN_MS = 50;
 const POSITION_TOLERANCE_PX = 1.5;
 // Body text on every highlight tint meets WCAG AA for normal text.
 const MIN_TINT_CONTRAST = 4.5;
+// Any two of the highlight tints and the text area's background stay apart
+// in grayscale (#105): their WCAG contrast ratio is at least this.
+const MIN_TINT_SEPARATION = 1.25;
 const TINT_COUNT = 4;
 const DEFAULT_WIDTH = 80;
 const withoutSpace = text => text.replace(/\s+/g, '');
@@ -544,6 +547,51 @@ const CUT_STAGES_WITHOUT_LINES = [
   ['clear', 'CUT_CLEAR_MS'],
 ];
 const hasCutLines = method => EXPECTED_CUT_LINES[method].horizontal + EXPECTED_CUT_LINES[method].vertical > 0;
+// The page's highlight tints, its text area's background (`paper`) and text
+// color (`ink`), as RGB. Each tint has its `name` and is `shown` as drawn
+// over the paper, or is null when its variable is not defined.
+async function readTints(page) {
+  const { tints, paper, ink } = await page.evaluate(count => {
+    const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+    const rgba = color => {
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.fillStyle = 'transparent';
+      ctx.fillStyle = color;
+      ctx.fillRect(0, 0, 1, 1);
+      return [...ctx.getImageData(0, 0, 1, 1).data];
+    };
+    const input = getComputedStyle(document.getElementById('input'));
+    const root = getComputedStyle(document.documentElement);
+    return {
+      tints: Array.from({ length: count }, (_, i) => {
+        const value = root.getPropertyValue(`--cut-tint-${i + 1}`).trim();
+        return { name: `--cut-tint-${i + 1}`, tint: value ? rgba(value) : null };
+      }),
+      paper: rgba(input.backgroundColor),
+      ink: rgba(input.color),
+    };
+  }, TINT_COUNT);
+  // The tint as drawn over the text area's background.
+  const over = (color, under) => [0, 1, 2].map(i => color[i] * (color[3] / 255) + under[i] * (1 - color[3] / 255));
+  return {
+    tints: tints.map(({ name, tint }) => ({ name, shown: tint && over(tint, paper) })),
+    paper: paper.slice(0, 3),
+    ink: ink.slice(0, 3),
+  };
+}
+// WCAG relative luminance of an RGB color.
+function luminance(rgb) {
+  const [r, g, b] = rgb.map(c => {
+    const s = c / 255;
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+// WCAG contrast ratio between two RGB colors.
+function contrast(a, b) {
+  const [light, dark] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (light + 0.05) / (dark + 0.05);
+}
 // The stages `method` plays on DEFAULT_INPUT_TEXT (or, given true or false,
 // the stages of a cut with or without lines), with when each starts, its
 // middle and its end in ms after the click, in the order they play, and the
@@ -2620,43 +2668,31 @@ const tests = [
   {
     name: `body text on each of the ${TINT_COUNT} highlight tints meets WCAG AA contrast (${MIN_TINT_CONTRAST}:1)`,
     run: async ({ page }) => {
-      const tints = await page.evaluate(count => {
-        const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
-        const rgba = color => {
-          ctx.clearRect(0, 0, 1, 1);
-          ctx.fillStyle = 'transparent';
-          ctx.fillStyle = color;
-          ctx.fillRect(0, 0, 1, 1);
-          return [...ctx.getImageData(0, 0, 1, 1).data];
-        };
-        const input = getComputedStyle(document.getElementById('input'));
-        const root = getComputedStyle(document.documentElement);
-        return Array.from({ length: count }, (_, i) => ({
-          name: `--cut-tint-${i + 1}`,
-          tint: root.getPropertyValue(`--cut-tint-${i + 1}`).trim() && rgba(root.getPropertyValue(`--cut-tint-${i + 1}`)),
-          paper: rgba(input.backgroundColor),
-          ink: rgba(input.color),
-        }));
-      }, TINT_COUNT);
-      const luminance = rgb => {
-        const [r, g, b] = rgb.map(c => {
-          const s = c / 255;
-          return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
-        });
-        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-      };
+      const { tints, ink } = await readTints(page);
       const seen = new Set();
-      for (const { name, tint, paper, ink } of tints) {
-        assert(tint, `${name} is not defined`);
-        // The tint as drawn over the text area's background.
-        const a = tint[3] / 255;
-        const shown = [0, 1, 2].map(i => tint[i] * a + paper[i] * (1 - a));
-        const [light, dark] = [luminance(shown), luminance(ink.slice(0, 3))].sort((x, y) => y - x);
-        const ratio = (light + 0.05) / (dark + 0.05);
+      for (const { name, shown } of tints) {
+        assert(shown, `${name} is not defined`);
+        const ratio = contrast(shown, ink);
         assert(ratio >= MIN_TINT_CONTRAST, `text on ${name} has a contrast of ${ratio.toFixed(2)}:1`);
         seen.add(shown.map(Math.round).join());
       }
       assert(seen.size === TINT_COUNT, `the ${TINT_COUNT} tints show as ${seen.size} colors`);
+    },
+  },
+  {
+    name: `any two of the ${TINT_COUNT} highlight tints and the text area's background are at least ${MIN_TINT_SEPARATION}:1 apart in contrast, so they stay apart in grayscale`,
+    run: async ({ page }) => {
+      const { tints, paper } = await readTints(page);
+      const colors = [{ name: "the text area's background", shown: paper }, ...tints];
+      for (const { name, shown } of tints) assert(shown, `${name} is not defined`);
+      const close = [];
+      for (let i = 0; i < colors.length; i++) {
+        for (let j = i + 1; j < colors.length; j++) {
+          const ratio = contrast(colors[i].shown, colors[j].shown);
+          if (ratio < MIN_TINT_SEPARATION) close.push(`${colors[i].name} and ${colors[j].name} are ${ratio.toFixed(3)}:1 apart`);
+        }
+      }
+      assert(close.length === 0, `below ${MIN_TINT_SEPARATION}:1: ${close.join('; ')}`);
     },
   },
   ...METHODS.filter(hasCutLines).map(method => {
