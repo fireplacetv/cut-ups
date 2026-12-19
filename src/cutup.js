@@ -482,6 +482,23 @@ function planCutUp(text, method, options = {}) {
 }
 
 /**
+ * The cut a plan describes, run backwards, so Undo can play it (#96): each
+ * piece runs from where it is in `after` back to where it was in `before`,
+ * keeping its group. The pieces stay in the plan's order, so reversing twice
+ * gives the plan back; the animation sorts them for itself. Returns new
+ * arrays, so the plan passed in can't be changed through the result.
+ * @param {{before: string, after: string, pieces: {from: number[], to: number[], group: string|null}[]}} plan
+ * @returns {{before: string, after: string, pieces: {from: number[], to: number[], group: string|null}[]}}
+ */
+function reversePlan(plan) {
+  return {
+    before: plan.after,
+    after: plan.before,
+    pieces: plan.pieces.map(({ from, to, group }) => ({ from: [...to], to: [...from], group })),
+  };
+}
+
+/**
  * Sentence Shuffle's result layout (#98): the text with its line breaks kept,
  * and a line break just before each sentence that starts partway along a
  * line. The new line is padded with one space per character before the
@@ -663,4 +680,4 @@ function wrapLongLines(text, width) {
     .join('\n');
 }
 
-export { cutUp, planCutUp, tokenize, smartWrap, wrapLongLines, reassemble };
+export { cutUp, planCutUp, reversePlan, tokenize, smartWrap, wrapLongLines, reassemble };
