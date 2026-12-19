@@ -25,6 +25,9 @@ all of them.
    - It has the `epic` label or has sub-issues. An epic is never implemented directly: list
      its open sub-issues and ask which to run (several are fine).
    - It has the `blocked` label. Quote the latest comment explaining why.
+   - It has the `needs-triage` or `needs-info` label: it is still a raw idea, not a backlog
+     item. Suggest `/backlog triage <N>`, and for `needs-info` quote the open questions from
+     the latest `Triage questions` comment.
    - Any issue it is blocked by is still open and is not one of the issues in this run. That
      work hasn't merged yet, even if its PR is open. A link stays after its blocker closes, so
      check each blocker's state, and name the open ones:

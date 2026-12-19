@@ -154,7 +154,8 @@ Feature and fix work is done by a repeatable loop of Claude Code agents:
 - **Backlog:** the open GitHub issues. Each issue has `### Where`, `### Problem`,
   `### Acceptance check` and `### Changes behavior?` sections
   (`.github/ISSUE_TEMPLATE/backlog-item.yml`). Labels:
-  `needs-ui-check`, `blocked`, `epic`. Big features are an `epic` issue whose body is the plan,
+  `needs-ui-check`, `blocked`, `epic`, and `needs-triage` / `needs-info` for raw ideas not yet
+  shaped. Big features are an `epic` issue whose body is the plan,
   with sub-issues, and "blocked by" links say what must merge first. Ids are issue numbers;
   older items and PRs refer to `B-NNN` ids, and each migrated issue says which one it was.
 - **Priority:** the user's call, made outside the repo (for example on a project board). No
@@ -162,9 +163,14 @@ Feature and fix work is done by a repeatable loop of Claude Code agents:
 - **Intake:** `/backlog <idea or changes in plain words>` shapes issues and files them,
   asking the user only about real open questions. It splits big features into an epic with
   sub-issues. `/backlog` with no arguments reviews the open issues.
+- **Raw ideas:** the user can also file an idea in their own words with the "Raw idea" form
+  (`.github/ISSUE_TEMPLATE/raw-idea.yml`, label `needs-triage`). `/backlog triage` rewrites
+  each one in place into a backlog item (same number, same place on the board, original text
+  quoted at the bottom), splits it into an epic, or asks questions in an issue comment and
+  labels it `needs-info` until the user answers there.
 - **Run:** `/implement <N> [<M> ...]` implements issue `#N`, or several issues together on
-  one branch and one PR. It refuses closed, `blocked` or `epic` issues, issues still blocked by
-  an open issue outside the run, and issues already in flight.
+  one branch and one PR. It refuses closed, `blocked`, `epic`, `needs-triage` or `needs-info`
+  issues, issues still blocked by an open issue outside the run, and issues already in flight.
 - **Agents:** `.claude/agents/implementer.md` implements the issues on one
   `claude/<ids>-<slug>` branch (for example `claude/42-43-<slug>`), writing the test for each
   acceptance check first.
