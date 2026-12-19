@@ -1038,7 +1038,8 @@ const SKIP_ACTIONS = [
     nextLayer: true,
   },
   { name: 'Wrap Text', act: page => page.click('#wrapButton'), expected: first => smartWrap(first, DEFAULT_WIDTH) },
-  { name: 'Undo', act: page => page.click('#undoButton'), expected: (first, original) => original },
+  // Undo then plays the cut backwards in its own layer (#96).
+  { name: 'Undo, which then plays the cut backwards in its own layer', act: page => page.click('#undoButton'), expected: (first, original) => original, reversesCut: true },
   {
     name: 'Random Wikipedia, loading a text',
     act: async page => {
@@ -1067,6 +1068,38 @@ const SKIP_ACTIONS = [
 const SKIP_MOMENTS = [
   { name: 'as it starts', at: () => 0 },
   { name: 'while the pieces move', at: stages => stages.move.mid },
+];
+
+// A known text for Fold-In, short enough that nothing is wrapped: its plan's
+// before is the text itself.
+const FOLD_IN_KNOWN_TEXT = ['first line', 'second line', 'third line', 'fourth line', 'fifth line', 'sixth line', 'seventh line'].join('\n');
+
+// Cuts FOLD_IN_KNOWN_TEXT with Fold-In and waits out its animation, if any.
+// Needs a paused clock.
+async function foldInAndWait(page) {
+  await page.fill('#input', FOLD_IN_KNOWN_TEXT);
+  await page.click(control('fold-in'));
+  await page.clock.runFor(CONSTANTS.CUT_ANIMATION_MS + ANIMATION_MARGIN_MS);
+  const state = await cutState(page);
+  const result = cutUp(FOLD_IN_KNOWN_TEXT, 'fold-in', { lineWidth: DEFAULT_WIDTH });
+  assert(state.layerCount === 0 && state.value === result, `after the cut's animation: ${state.layerCount} layers, text ${JSON.stringify(state.value)}`);
+  return { original: FOLD_IN_KNOWN_TEXT, result };
+}
+
+// When Undo and Redo change the text at once (#96): what changes after the
+// Fold-In cut, and what Undo then restores.
+const UNDO_WITHOUT_LAYER = [
+  {
+    name: 'when a character was typed after the cut',
+    change: async page => {
+      await page.focus('#input');
+      await page.keyboard.press('Control+End');
+      await page.keyboard.type('x');
+    },
+    expected: ({ original }) => original,
+  },
+  { name: 'after Wrap Text', change: page => page.click('#wrapButton'), expected: ({ result }) => result },
+  { name: "with reducedMotion: 'reduce'", reducedMotion: 'reduce', expected: ({ original }) => original },
 ];
 
 function assert(condition, message) {
@@ -3111,9 +3144,24 @@ const tests = [
       if (action.keepsFocus) {
         assert(first.focus === 'input', `the text area lost focus to ${first.focus} before the pointer down`);
       }
+      await watchForLayers(page);
       await action.act(page);
       const after = await cutState(page);
-      if (action.nextLayer) {
+      if (action.reversesCut) {
+        // The cut's layer is gone and Undo's is the one layer: its pieces run
+        // from the cut's result back to the text before it.
+        assert(await layersAdded(page) === 1 && after.layerCount === 1 && after.layer, `after ${action.name}: ${await layersAdded(page)} layers added, ${after.layerCount} showing, expected Undo's one`);
+        checkPiecesMatch(after, `after ${action.name}`);
+        for (const piece of after.layer.pieces) {
+          const source = first.value.slice(piece.from[0], piece.from[1]);
+          assert(withoutSpace(piece.text) === withoutSpace(source),
+            `after ${action.name}: the piece [${piece.from}] -> [${piece.to}] reads ${JSON.stringify(piece.text)}, the cut's result there ${JSON.stringify(source)}`);
+        }
+        await page.clock.runFor(CONSTANTS.CUT_ANIMATION_MS + ANIMATION_MARGIN_MS);
+        const ended = await cutState(page);
+        assert(ended.layerCount === 0 && ended.inputVisible, `Undo's layer is still there ${CONSTANTS.CUT_ANIMATION_MS + ANIMATION_MARGIN_MS}ms after it`);
+        assert(ended.value === original, `after Undo's animation the text is ${JSON.stringify(ended.value.slice(0, 80))}`);
+      } else if (action.nextLayer) {
         const firstStage = cutStages('fold-in').names[0];
         assert(after.layerCount === 1 && after.layer?.stage === firstStage, `after ${action.name}: ${after.layerCount} layers, at stage '${after.layer?.stage}', expected '${firstStage}'`);
         checkPiecesMatch(after, `after ${action.name}`);
@@ -3210,7 +3258,8 @@ const tests = [
     },
   },
   {
-    name: 'no layer after a cut with nothing to cut, or after Undo and Redo',
+    // Undo and Redo play the cut since #96: the tests below say when they don't.
+    name: 'no layer after a cut with nothing to cut',
     clock: 'paused',
     run: async ({ page }) => {
       // The watcher would see a layer: a normal cut adds one.
@@ -3220,17 +3269,74 @@ const tests = [
       await page.click(control('line-shuffle'));
       assert(await layersAdded(page) === 0, 'a layer was added for a cut with nothing to cut');
       assert(await page.inputValue('#input') === 'just one line', 'the one line changed');
-      await page.fill('#input', DEFAULT_INPUT_TEXT);
-      await page.click(control('word-scramble'));
-      await page.clock.runFor(CONSTANTS.CUT_ANIMATION_MS + ANIMATION_MARGIN_MS);
-      await watchForLayers(page);
-      for (const id of ['undoButton', 'redoButton']) {
+    },
+  },
+  // Undo and Redo play the cut they take back or bring back (#96).
+  {
+    name: 'Fold-In on a known text, after its animation: Undo shows a layer, then removes it, leaving the original text; Redo then shows a layer, then removes it, leaving the result',
+    clock: 'paused',
+    run: async ({ page }) => {
+      const { original, result } = await foldInAndWait(page);
+      for (const [id, expected] of [['undoButton', original], ['redoButton', result]]) {
         await page.click(`#${id}`);
-        assert(await layersAdded(page) === 0, `a layer was added for ${id}`);
-        assert((await cutState(page)).inputVisible, `#input is not visible after ${id}`);
+        const playing = await cutState(page);
+        assert(playing.layer && playing.layerCount === 1, `no layer right after ${id} (${playing.layerCount} layers)`);
+        assert(playing.value === expected, `right after ${id} #input holds ${JSON.stringify(playing.value)}`);
+        assert(!playing.inputVisible, `#input shows under the layer after ${id}`);
+        checkLayerInsideText(playing, `after ${id}`);
+        checkPiecesMatch(playing, `after ${id}`);
+        await page.clock.runFor(CONSTANTS.CUT_ANIMATION_MS + ANIMATION_MARGIN_MS);
+        const ended = await cutState(page);
+        assert(ended.layerCount === 0 && ended.inputVisible, `the layer is still there ${CONSTANTS.CUT_ANIMATION_MS + ANIMATION_MARGIN_MS}ms after ${id}`);
+        assert(ended.value === expected, `after ${id}'s animation #input holds ${JSON.stringify(ended.value)}`);
       }
     },
   },
+  {
+    name: 'Fold-In on a known text: Undo plays the cut backwards, each piece first drawn where the text showed it after the cut and last where the original text has it, and Redo plays it forwards',
+    clock: 'paused',
+    run: async ({ page }) => {
+      const plan = planCutUp(FOLD_IN_KNOWN_TEXT, 'fold-in', { lineWidth: DEFAULT_WIDTH });
+      assert(plan.before === FOLD_IN_KNOWN_TEXT && plan.after !== plan.before, 'the known text is not cut as it is');
+      await foldInAndWait(page);
+      // Built here, not with reversePlan(), so the test reads only what the page draws.
+      const backwards = { before: plan.after, after: plan.before };
+      for (const [id, played] of [['undoButton', backwards], ['redoButton', plan]]) {
+        await page.click(`#${id}`);
+        const at = animationClock(page);
+        const started = await cutState(page);
+        assert(started.layer, `no layer after ${id}`);
+        const { stages, total } = cutStages(started.layer.lines.length > 0);
+        await at(FRAME_MARGIN_MS);
+        checkPositions(await piecePositions(page, played), 'from', `${id}, ${FRAME_MARGIN_MS}ms in`);
+        await at(stages.moved.mid);
+        checkPositions(await piecePositions(page, played), 'to', `${id}, ${stages.moved.mid}ms in`);
+        await at(total + ANIMATION_MARGIN_MS);
+        assert((await cutState(page)).layerCount === 0, `the layer is still there ${total + ANIMATION_MARGIN_MS}ms after ${id}`);
+      }
+    },
+  },
+  ...UNDO_WITHOUT_LAYER.map(({ name, reducedMotion = 'no-preference', change, expected }) => ({
+    name: `Undo shows no layer ${name}, and neither does Redo`,
+    clock: 'paused',
+    reducedMotion,
+    run: async ({ page }) => {
+      const { original, result } = await foldInAndWait(page);
+      await watchForLayers(page);
+      await change?.(page);
+      const changed = await page.inputValue('#input');
+      assert(!change || changed !== result, `the change ${name} left the text as it was`);
+      await page.click('#undoButton');
+      let state = await cutState(page);
+      assert(await layersAdded(page) === 0, `a layer was added for Undo ${name}`);
+      assert(state.inputVisible, `#input is not visible after Undo ${name}`);
+      assert(state.value === expected({ original, result }), `after Undo ${name} #input holds ${JSON.stringify(state.value)}`);
+      await page.click('#redoButton');
+      state = await cutState(page);
+      assert(await layersAdded(page) === 0, `a layer was added for Redo ${name}`);
+      assert(state.value === changed, `after Redo ${name} #input holds ${JSON.stringify(state.value)}`);
+    },
+  })),
   {
     name: 'with prefers-reduced-motion: reduce, no layer appears for any technique and each cut works as before',
     reducedMotion: 'reduce',
