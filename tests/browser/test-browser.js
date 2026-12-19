@@ -17,7 +17,7 @@ import {
 } from '../../src/constants.js';
 // Read through the namespace, so constants a change has yet to add fail only the tests that use them.
 import * as CONSTANTS from '../../src/constants.js';
-import { cutUp, planCutUp, prepareQuadrantLines, smartWrap, tokenize } from '../../src/cutup.js';
+import { cutUp, planCutUp, smartWrap, tokenize, wrapLongLines } from '../../src/cutup.js';
 
 const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const MIME_TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
@@ -169,6 +169,12 @@ async function openPage(browser, baseUrl, { width = 1280, height = 900, path = '
     externalRequests.push(route.request().url());
     return route.abort();
   });
+  // Every page starts from the same random sequence, so each test sees the same
+  // cuts on every run. Quadrant's shuffle can leave all four quarters in place
+  // (1 time in 24), and on text whose lines are already clean that returns the
+  // text as it was, which plays no animation (#99); a test that seeds its own
+  // sequence (seedPageRandom()) replaces this one.
+  await page.addInitScript(([source, seed]) => { Math.random = (0, eval)(source)(seed); }, [SEEDED_RANDOM.toString(), PAGE_RANDOM_SEED]);
   await page.goto(`${baseUrl}${path}`);
   if (path === '/index.html') {
     await page.waitForFunction(() => document.getElementById('input').value.length > 0);
@@ -504,15 +510,22 @@ const withoutSpace = text => text.replace(/\s+/g, '');
 // About 3,000 words, in paragraphs as the page would hold them.
 const WORDS_3000 = Array(35).fill(DEFAULT_INPUT_TEXT).join('\n\n');
 // The cut lines each technique gives on DEFAULT_INPUT_TEXT at the default width:
-// one between Fold-In's halves, Quadrant's row cut and column cut, and none
-// for techniques whose pieces have no groups.
+// one between Fold-In's halves; Quadrant's row cut, and its jagged column cut
+// (#99) as one vertical line per row of the seven it cuts across, since each
+// row's cut falls at a different column from the row above; and none for
+// techniques whose pieces have no groups.
 const EXPECTED_CUT_LINES = {
   'fold-in': { horizontal: 1, vertical: 0 },
-  quadrant: { horizontal: 1, vertical: 1 },
+  quadrant: { horizontal: 1, vertical: 7 },
   'line-shuffle': { horizontal: 0, vertical: 0 },
   'sentence-shuffle': { horizontal: 0, vertical: 0 },
   'word-scramble': { horizontal: 0, vertical: 0 },
 };
+// Quadrant's groups, in the order its rows put them back: top-left and
+// top-right side by side, then bottom-left and bottom-right.
+const QUADRANTS = ['top-left', 'top-right', 'bottom-left', 'bottom-right'];
+// Every ordering of items.
+const orderings = items => (items.length <= 1 ? [items] : items.flatMap((item, i) => orderings([...items.slice(0, i), ...items.slice(i + 1)]).map(rest => [item, ...rest])));
 // Which groups sit above, below, left of and right of the cuts between them.
 const GROUP_SIDES = {
   above: ['first', 'top-left', 'top-right'],
@@ -618,6 +631,8 @@ const SEEDED_RANDOM = seed => {
     return state / 2 ** 32;
   };
 };
+// The seed every page's Math.random starts from (see openPage()).
+const PAGE_RANDOM_SEED = 1;
 async function seedPageRandom(page, seed) {
   await page.evaluate(([source, s]) => { Math.random = (0, eval)(source)(s); }, [SEEDED_RANDOM.toString(), seed]);
 }
@@ -940,13 +955,14 @@ async function resizeText(page, viewport) {
   }
 }
 
-// Text that prepareQuadrantLines() composes into exactly `count` lines at the default width.
+// Text that Quadrant cuts as exactly `count` lines at the default width: the
+// lines of wrapLongLines(), as for Line Shuffle (#99).
 function quadrantTextWithLines(count) {
   const words = [];
   for (let i = 0; words.length < 2000; i++) {
     words.push(['alpha', 'beta', 'gamma', 'delta', 'epsilon'][i % 5]);
     const text = words.join(' ');
-    if (prepareQuadrantLines(text, DEFAULT_WIDTH).length === count) {
+    if (wrapLongLines(text, DEFAULT_WIDTH).split('\n').length === count) {
       return text;
     }
   }
@@ -1138,23 +1154,39 @@ const tests = [
     },
   },
   {
-    // The example is hand-written, so check it is what quadrantCut2D() does:
-    // the input's four quarters, each moved to a new place.
-    name: 'the Quadrant help example moves whole quarters of the input',
+    // The example is hand-written, so check it is what Quadrant does (#99):
+    // the input's four quarters, cut with the jagged cut planCutUp() reports,
+    // each moved to a new place and rejoined with one space and no padding.
+    name: 'the Quadrant help says the cut jags around words, and its example moves whole quarters of the input, rejoined with no padding',
     run: async ({ page }) => {
-      const { blocks, heading } = await page.$eval('#helpDialog', dialog => {
+      const { blocks, text } = await page.$eval('#helpDialog', dialog => {
         const section = [...dialog.querySelectorAll('.method-help')].find(s => /Quadrant/.test(s.textContent));
-        return { blocks: [...section.querySelectorAll('pre')].map(pre => pre.textContent.split('\n')), heading: section.textContent };
+        return { blocks: [...section.querySelectorAll('pre')].map(pre => pre.textContent), text: section.textContent.replace(/\s+/g, ' ') };
       });
-      const midCol = Math.floor(Number(heading.match(/width (\d+)/)[1]) / 2);
-      const quarters = lines => {
-        const half = lines.length / 2;
-        const cut = rows => [rows.map(l => l.slice(0, midCol).trim()), rows.map(l => l.slice(midCol).trim())];
-        return [...cut(lines.slice(0, half)), ...cut(lines.slice(half))].map(q => q.join('|'));
-      };
-      const [before, after] = blocks.map(quarters);
-      assert([...before].sort().join('/') === [...after].sort().join('/'), 'output is not the input quarters rearranged');
-      assert(before.every((quarter, i) => quarter !== after[i]), 'example should move every quarter');
+      assert(/jags around any word/i.test(text), `the Quadrant help does not say the cut jags around words: ${text}`);
+      assert(!/two columns/i.test(text), `the Quadrant help still describes two columns: ${text}`);
+      const [input, output] = blocks;
+      const lineWidth = Number(text.match(/width (\d+)/)[1]);
+      const plan = planCutUp(input, 'quadrant', { lineWidth });
+      assert(plan.before === input, `the example input is not laid out as Quadrant cuts it: ${JSON.stringify(plan.before)}`);
+      const lines = input.split('\n');
+      const grid = lines.length - (lines.length % 2);
+      const quarters = Object.fromEntries(QUADRANTS.map(q => [q, Array(grid / 2).fill('')]));
+      for (const piece of plan.pieces.filter(p => p.group !== null)) {
+        const row = input.slice(0, piece.from[0]).split('\n').length - 1;
+        quarters[piece.group][row % (grid / 2)] = input.slice(...piece.from);
+      }
+      const arrangements = orderings(QUADRANTS).filter(order => {
+        const rows = [];
+        for (const [first, second] of [order.slice(0, 2), order.slice(2)]) {
+          quarters[first].forEach((fragment, i) => rows.push([fragment, quarters[second][i]].filter(Boolean).join(' ')));
+        }
+        return [...rows, ...lines.slice(grid)].join('\n') === output;
+      });
+      assert(arrangements.length > 0, `the example output is not the input quarters rearranged: ${JSON.stringify(output)}`);
+      assert(arrangements.some(order => order.every((q, i) => q !== QUADRANTS[i])), 'example should move every quarter');
+      const cuts = plan.pieces.filter(p => p.group?.endsWith('-right')).map(p => p.from[0] - input.lastIndexOf('\n', p.from[0] - 1) - 1);
+      assert(new Set(cuts).size > 1, `the example's cut does not jag: every right piece starts at column ${cuts[0]}`);
     },
   },
   {
@@ -2693,12 +2725,21 @@ const tests = [
           `${count('horizontal')} horizontal and ${count('vertical')} vertical cut lines, expected ${expected.horizontal} and ${expected.vertical}`);
         assert(drawn.lines.length === expected.horizontal + expected.vertical, `${drawn.lines.length} cut lines`);
 
-        // Each line runs between the groups it cuts apart, where the pieces still are.
+        // Each line runs between the groups it cuts apart, where the pieces still are:
+        // a horizontal line between all the pieces above and below it, a vertical
+        // one between the left and right pieces of every row it spans, so the
+        // vertical lines follow Quadrant's jagged cut (#99).
         layer = await linesAt(stages['lines-drawn'].mid);
-        const boxesOf = groups => layer.pieces.filter(p => groups.includes(p.group)).map(p => p.box);
         for (const line of layer.lines) {
-          const [first, second] = line.orientation === 'horizontal' ? [GROUP_SIDES.above, GROUP_SIDES.below] : [GROUP_SIDES.left, GROUP_SIDES.right];
-          const [end, start] = line.orientation === 'horizontal' ? ['bottom', 'top'] : ['right', 'left'];
+          const vertical = line.orientation === 'vertical';
+          const spanned = vertical
+            ? layer.pieces.filter(p => p.box.top < line.box.bottom - 0.5 && p.box.bottom > line.box.top + 0.5)
+            : layer.pieces;
+          const boxesOf = groups => spanned.filter(p => groups.includes(p.group)).map(p => p.box);
+          const [first, second] = vertical ? [GROUP_SIDES.left, GROUP_SIDES.right] : [GROUP_SIDES.above, GROUP_SIDES.below];
+          const [end, start] = vertical ? ['right', 'left'] : ['bottom', 'top'];
+          assert(boxesOf(first).length > 0 && boxesOf(second).length > 0,
+            `the ${line.orientation} cut line at ${line.center}px has no piece on one side of it`);
           const reach = Math.max(...boxesOf(first).map(b => b[end]));
           const next = Math.min(...boxesOf(second).map(b => b[start]));
           assert(reach <= line.center + 0.5 && line.center <= next + 0.5,
@@ -2788,11 +2829,11 @@ const tests = [
       await checkWatcherCountsACut(page);
     },
   })),
-  ...[[5, 1], [4, 0]].map(([composed, ungrouped]) => ({
-    name: `Quadrant on text of ${composed} composed lines: four groups${ungrouped ? ', and one ungrouped piece for the held-out line' : ' and no ungrouped piece'}`,
+  ...[[5, 1], [4, 0]].map(([lineCount, ungrouped]) => ({
+    name: `Quadrant on text of ${lineCount} lines: four groups${ungrouped ? ', and one ungrouped piece for the held-out line' : ' and no ungrouped piece'}`,
     clock: 'paused',
     run: async ({ page }) => {
-      const text = quadrantTextWithLines(composed);
+      const text = quadrantTextWithLines(lineCount);
       assert(planCutUp(text, 'quadrant', { lineWidth: DEFAULT_WIDTH }).pieces.filter(p => p.group === null).length === ungrouped, 'the test text is wrong');
       await page.fill('#input', text);
       await page.click(control('quadrant'));

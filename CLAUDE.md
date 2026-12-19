@@ -117,18 +117,19 @@ The generator writes to the current working directory, so always run it from `te
 
 ### Quadrant method
 
-`prepareQuadrantLines()` and `quadrantCut2D()` in `src/cutup.js` have doc comments explaining
-their non-obvious choices: the reserved separator column, the trailing space on every composed
-line, and holding out the last line when the count is odd. Read them before changing either
-function. They fixed mid-word splits, glued words and an extra output row (PRs #21 and #28),
-and `test-regression.js` guards each fix.
+Quadrant cuts the lines of `wrapLongLines(text, lineWidth)`, as Line Shuffle does, with no
+padding or column alignment (#99). `cutQuadrantLine()` and `quadrantCut2D()` in `src/cutup.js`
+have doc comments explaining their non-obvious choices: the jagged cut down the middle (at
+`Math.floor(lineWidth / 2)`, moved to the nearer end of any word it would split, with ties
+following the previous line's cut), trimmed fragments rejoined with one space, and holding out
+the last line when the count is odd (PR #28). Read them before changing either function.
+`test-regression.js` guards each rule with fixed inputs, and checks over seeded runs at widths
+4 to 120 that no word is split or glued, the row count is the line-method invariant, and no row
+is padded.
 
-- **By design:** quadrant output keeps its padding spaces and ragged gaps. There is no
-  automatic whitespace cleanup; "Wrap Text" (`smartWrap()`) tidies it on request.
-- **Still open:** a single word of length `>= halfWidth` becomes a composed line with a blank
-  left half. When two of these blank halves are shuffled into the same row, that row is fully
-  blank. This only happens at narrow widths where such words exist (for example 15 or less
-  with words of 7 or more characters). No words are lost.
+- **By design:** each half keeps its ragged edge, so rows are uneven. A word is never split,
+  whatever its length, so a word longer than half the width sits whole on one side. "Wrap Text"
+  (`smartWrap()`) reflows the rows on request.
 
 Planned work, large or small, lives in the open GitHub issues, not in this file.
 
