@@ -224,13 +224,14 @@ async function checkErrorClears(page, when) {
 }
 
 async function checkLayout(page, when) {
-  const { scrollWidth, innerWidth, offscreen, statusHeight } = await page.evaluate(() => ({
+  const { scrollWidth, innerWidth, offscreen, statusHeight } = await page.evaluate(layerSelector => ({
     scrollWidth: document.documentElement.scrollWidth,
     innerWidth: window.innerWidth,
     // Anything past the right edge, which `overflow-x: hidden` would hide
-    // from the scrollWidth check (#50's status was off-screen). The one
-    // exception is content of a sideways-scrolling container that is itself
-    // on screen, such as the bar (#74), as far as scrolling it reaches.
+    // from the scrollWidth check (#50's status was off-screen). The
+    // exceptions are content of a sideways-scrolling container that is itself
+    // on screen, such as the bar (#74), as far as scrolling it reaches, and
+    // content of the cut layer, which clips it (#112).
     // A fixed element (or one inside a fixed element) below the scroller
     // doesn't move when it scrolls, so it gets no exception.
     offscreen: [...document.body.querySelectorAll('*')]
@@ -239,6 +240,12 @@ async function checkLayout(page, when) {
         for (let a = el; a.parentElement; a = a.parentElement) {
           if (getComputedStyle(a).position === 'fixed') {
             return true;
+          }
+          // The cut layer clips what it draws to the text area's box, which
+          // checkLayerInsideText() checks, so a piece of a line wider than the
+          // text area (#112) shows nothing past the layer's side.
+          if (a.matches(layerSelector)) {
+            return a.getBoundingClientRect().right > window.innerWidth + 0.5;
           }
           const s = a.parentElement;
           const scrolls = ['auto', 'scroll'].includes(getComputedStyle(s).overflowX) && s.scrollWidth > s.clientWidth;
@@ -252,7 +259,7 @@ async function checkLayout(page, when) {
       })
       .map(el => el.id || el.className || el.tagName),
     statusHeight: document.getElementById('wikipediaStatus').getBoundingClientRect().height,
-  }));
+  }), CUT_LAYER);
   assert(scrollWidth <= innerWidth, `${when}: page is ${scrollWidth}px wide in a ${innerWidth}px viewport`);
   assert(offscreen.length === 0, `${when}: past the right edge: ${offscreen.join(', ')}`);
   assert(statusHeight <= MAX_STATUS_HEIGHT_PX, `${when}: status is ${statusHeight}px tall`);
@@ -463,6 +470,40 @@ async function checkTextFillsScreen(page, when, { minShare = MIN_PHONE_TEXT_SHAR
 
 function overlapVertically(a, b) {
   return a.top < b.bottom && b.top < a.bottom;
+}
+
+// The text area scrolls sideways instead of wrapping a line for display (#112).
+// One line far wider than the text area at any width, with spaces it could wrap at.
+const WIDE_LINE = Array(30).fill('wide line').join(' ');
+const WIDE_TEXT = `${WIDE_LINE}\nshort line`;
+// Enough short lines that the text area scrolls down whatever it holds, so
+// scrollHeight measures the text and not the text area's own height.
+const ROW_FILLER = Array(80).fill('x');
+// Lines of up to 200 characters, wider than the text area at any width, so Quadrant's result is too.
+const WIDE_QUADRANT_TEXT = wrapLongLines(Array(150).fill('alpha beta gamma delta epsilon').join(' '), 200);
+
+// How #input shows its current text: whether it scrolls sideways, and its
+// scrollHeight next to that of the same number of one-character lines, which
+// match only when every line of the text takes one row. Its value is put back.
+function textRows(page) {
+  return page.evaluate(filler => {
+    const input = document.getElementById('input');
+    const text = input.value;
+    const { scrollWidth, clientWidth } = input;
+    input.value = [text, ...filler].join('\n');
+    const height = input.scrollHeight;
+    input.value = [...text.split('\n').map(() => 'x'), ...filler].join('\n');
+    const oneRowEach = input.scrollHeight;
+    input.value = text;
+    return { scrollWidth, clientWidth, height, oneRowEach };
+  }, ROW_FILLER);
+}
+
+// Each line of #input's text takes one row, and the longest scrolls the text area sideways.
+async function checkNoSoftWrap(page, when) {
+  const rows = await textRows(page);
+  assert(rows.scrollWidth > rows.clientWidth, `${when}: the text area does not scroll sideways (scrollWidth ${rows.scrollWidth}px, clientWidth ${rows.clientWidth}px)`);
+  assert(rows.height === rows.oneRowEach, `${when}: the text is ${rows.height}px tall, ${rows.oneRowEach}px with one row per line, so a line wraps`);
 }
 
 // Long lines are wrapped on load, paste, Random Wikipedia and line cuts (#89).
@@ -752,11 +793,10 @@ function cutState(page) {
         editable: layer.isContentEditable || layer.querySelector('[contenteditable]') !== null,
         focusable: layer.querySelectorAll('a, button, input, select, textarea, [tabindex]').length,
         box: rect(layer),
-        // Every element inside it that has a box: none may leave the text area sideways.
-        widest: [...layer.querySelectorAll('*')].filter(el => el.getClientRects().length > 0).reduce((acc, el) => {
-          const r = el.getBoundingClientRect();
-          return { left: Math.min(acc.left, r.left), right: Math.max(acc.right, r.right) };
-        }, { left: Infinity, right: -Infinity }),
+        // Pieces of a line wider than the text area reach past its sides (#112),
+        // so the layer must clip what is inside it, and nothing may escape that.
+        overflow: [getComputedStyle(layer).overflowX, getComputedStyle(layer).overflowY],
+        unclipped: [...layer.querySelectorAll('*')].filter(el => getComputedStyle(el).position === 'fixed').length,
         pieces: [...layer.querySelectorAll('[data-from][data-to]')].map(el => {
           const around = textNodes(el)[0]?.parentElement ?? el;
           return {
@@ -939,15 +979,16 @@ function checkPiecesMatch(state, when) {
   }
 }
 
-// The layer covers exactly the text area, and nothing in it reaches past its sides.
+// The layer covers exactly the text area and clips everything in it to that
+// box, so nothing it draws shows past the text area's sides.
 function checkLayerInsideText(state, when) {
-  const { box: layer, widest } = state.layer;
+  const { box: layer, overflow, unclipped } = state.layer;
   const text = state.inputBox;
   for (const side of ['top', 'bottom', 'left', 'right']) {
     assert(Math.abs(layer[side] - text[side]) <= 1, `${when}: the layer's ${side} is at ${layer[side]}px, the text area's at ${text[side]}px`);
   }
-  assert(widest.left >= layer.left - 0.5 && widest.right <= layer.right + 0.5,
-    `${when}: the layer's contents span ${widest.left}-${widest.right}px, outside the text area's ${layer.left}-${layer.right}px`);
+  assert(overflow.every(value => value === 'hidden' || value === 'clip'), `${when}: the layer does not clip its contents (overflow ${overflow.join(' ')})`);
+  assert(unclipped === 0, `${when}: ${unclipped} elements in the layer are fixed, which its clipping does not hold`);
 }
 
 // Counts, in the page, every cut layer added from now on, so a test can check
@@ -1091,6 +1132,30 @@ const tests = [
       await checkLayout(page, 'on load');
       await showWikipediaStatus(page);
       await checkLayout(page, 'with a status message');
+      await page.fill('#input', WIDE_TEXT);
+      await checkLayout(page, 'with a line wider than the text area');
+    },
+  })),
+  ...[PHONE, DESKTOP].map(viewport => ({
+    name: `at ${viewport.width}px a line wider than the text area takes one row and scrolls the text area sideways, and the text is unchanged`,
+    ...viewport,
+    run: async ({ page }) => {
+      await page.fill('#input', WIDE_TEXT);
+      await checkNoSoftWrap(page, 'with one wide line and a short one');
+      assert(await page.inputValue('#input') === WIDE_TEXT, 'the text changed');
+    },
+  })),
+  ...[PHONE, DESKTOP].map(viewport => ({
+    name: `at ${viewport.width}px every line of a Quadrant result wider than the text area takes one row`,
+    ...viewport,
+    run: async ({ page }) => {
+      await page.fill('#input', WIDE_QUADRANT_TEXT);
+      await seedPageRandom(page, 3);
+      await page.click(control('quadrant'));
+      await page.keyboard.press('Escape');
+      const result = await page.inputValue('#input');
+      assert(result === seededCutUp(3, WIDE_QUADRANT_TEXT, 'quadrant') && result !== WIDE_QUADRANT_TEXT, 'the text is not the seeded Quadrant cut');
+      await checkNoSoftWrap(page, 'after Quadrant');
     },
   })),
   {
@@ -2977,8 +3042,11 @@ const tests = [
     },
   }))),
   // A horizontal cut line spans the text, not the whole text area (PR #97).
-  ...[{ width: 1280, height: 800, exact: true }, { ...PHONE, exact: false }].map(viewport => ({
-    name: `at ${viewport.width}x${viewport.height}, each horizontal cut line starts at the text's left edge and ${viewport.exact ? 'ends at the right edge of the widest row of the text before the cut' : 'stays inside the text area'}`,
+  // On a phone the text is wider than the text area, which scrolls sideways
+  // instead of wrapping it (#112): the line still spans the text, and the
+  // layer clips it at the text area's side.
+  ...[{ width: 1280, height: 800, narrow: false }, { ...PHONE, narrow: true }].map(viewport => ({
+    name: `at ${viewport.width}x${viewport.height}, each horizontal cut line starts at the text's left edge and ends at the right edge of the widest row of the text before the cut, ${viewport.narrow ? 'past the side of the text area, which clips it' : 'inside the text area'}`,
     width: viewport.width,
     height: viewport.height,
     clock: 'paused',
@@ -2986,26 +3054,27 @@ const tests = [
       for (const method of METHODS.filter(m => EXPECTED_CUT_LINES[m].horizontal > 0)) {
         const { stages } = cutStages(method);
         await page.fill('#input', cutLineTextFor(method));
-        await page.$eval('#input', el => { el.scrollTop = 0; });
+        // The caret at the end of the text can scroll it sideways as well as down.
+        await page.$eval('#input', el => { el.scrollTop = 0; el.scrollLeft = 0; });
         await seedPageRandom(page, 13);
         await page.click(control(method));
         const plan = seededPlan(13, cutLineTextFor(method), method);
         await page.clock.runFor(stages['lines-drawn'].mid);
         const state = await cutState(page);
         assert(state.layer, `${method}: no layer`);
+        checkLayerInsideText(state, method);
         const extent = await textExtent(page, plan.before);
         const horizontal = state.layer.lines.filter(line => line.orientation === 'horizontal');
         assert(horizontal.length > 0, `${method}: no horizontal cut line`);
         for (const { box: line } of horizontal) {
           const where = `${method}: the horizontal cut line runs ${line.left.toFixed(1)}-${line.right.toFixed(1)}px`;
           assert(Math.abs(line.left - extent.left) <= 2, `${where}, the text starts at ${extent.left.toFixed(1)}px`);
-          assert(line.left >= extent.contentLeft - 0.5 && line.right <= extent.contentRight + 0.5,
-            `${where}, outside the text area's text box ${extent.contentLeft.toFixed(1)}-${extent.contentRight.toFixed(1)}px`);
-          if (viewport.exact) {
-            assert(Math.abs(line.right - extent.right) <= 2, `${where}, the widest row of the text before the cut ends at ${extent.right.toFixed(1)}px`);
-            assert(extent.right < extent.contentRight - 50, `${method}: the text fills the text area, so this does not tell a line across the text from one across the text area`);
+          assert(Math.abs(line.right - extent.right) <= 2, `${where}, the widest row of the text before the cut ends at ${extent.right.toFixed(1)}px`);
+          if (viewport.narrow) {
+            assert(extent.right > extent.contentRight + 50, `${method}: the text fits the text area, so this does not tell a line across the text from one stopped at the text area's side`);
           } else {
-            assert(line.right >= extent.right - 2, `${where}, short of the widest row of the text before the cut, which ends at ${extent.right.toFixed(1)}px`);
+            assert(line.right <= extent.contentRight + 0.5, `${where}, outside the text area's text box ${extent.contentLeft.toFixed(1)}-${extent.contentRight.toFixed(1)}px`);
+            assert(extent.right < extent.contentRight - 50, `${method}: the text fills the text area, so this does not tell a line across the text from one across the text area`);
           }
         }
         await page.keyboard.press('Escape');
@@ -3097,6 +3166,31 @@ const tests = [
       assert(state.layerCount === 0 && state.inputVisible, `the layer is still there ${total + ANIMATION_MARGIN_MS}ms after the click`);
     },
   },
+  // Lines wider than the text area scroll it sideways (#112), and the layer follows.
+  ...METHODS.map(method => ({
+    name: `${method} at ${PHONE.width}px with the text area scrolled sideways: every piece is drawn where the text has it before the cut and after it, and the layer clips to the text area`,
+    ...PHONE,
+    clock: 'paused',
+    run: async ({ page }) => {
+      const { stages } = cutStages(method);
+      const text = cutLineTextFor(method);
+      const plan = seededPlan(5, text, method);
+      await page.fill('#input', text);
+      await page.$eval('#input', el => { el.scrollTop = 0; el.scrollLeft = 120; });
+      await seedPageRandom(page, 5);
+      await page.click(control(method));
+      const at = animationClock(page);
+      const scrollLeft = await page.$eval('#input', el => el.scrollLeft);
+      assert(scrollLeft > 0, `the text area is not scrolled sideways during the cut (scrollLeft ${scrollLeft})`);
+      for (const [ms, where] of [[0, 'from'], [stages.moved.mid, 'to']]) {
+        await at(ms);
+        const state = await cutState(page);
+        assert(state.layer, `${ms}ms in: no layer`);
+        checkLayerInsideText(state, `${ms}ms in`);
+        checkPositions(await piecePositions(page, plan), where, `${ms}ms in, scrolled ${scrollLeft}px sideways`);
+      }
+    },
+  })),
   ...SKIP_MOMENTS.flatMap(moment => SKIP_ACTIONS.map(action => ({
     name: `while a cut plays, ${moment.name}, ${action.name} ends it at once and leaves the right text`,
     clock: 'paused',
