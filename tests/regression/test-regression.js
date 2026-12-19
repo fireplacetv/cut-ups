@@ -1,7 +1,7 @@
 import * as cutupModule from '../../src/cutup.js';
 import { buildExportFilename, buildExportPayload } from '../../src/export.js';
 import { createHistory, record, undo, redo } from '../../src/history.js';
-import { HISTORY_LIMIT, METHODS, METHOD_TO_UNIT, DEFAULT_INPUT_TEXT } from '../../src/constants.js';
+import { HISTORY_LIMIT, METHODS, METHOD_TO_UNIT, DEFAULT_INPUT_TEXT, SENTENCE_ABBREVIATIONS } from '../../src/constants.js';
 import { readFileSync } from 'node:fs';
 import * as constants from '../../src/constants.js';
 
@@ -998,16 +998,61 @@ const inputValidationTestCases = [
   },
 ];
 
-// Sentence detection (#43, part 2): abbreviations and a following lowercase
-// letter don't end a sentence. Expected arrays are the issue's exact spec.
+// Sentence detection (#43, #106): a terminator (. ! ?) followed by whitespace
+// or the end of the text ends a sentence, whatever comes next, unless the word
+// it ends is in SENTENCE_ABBREVIATIONS. A period inside a token ("3.5") doesn't.
+// There is no rule for initials, so "William S." ends a sentence (#106).
+// Expected arrays are the issues' exact spec.
 const SENTENCE_DETECTION_CASES = [
   { input: 'Dr. Smith came. He left.', expected: ['Dr. Smith came.', 'He left.'] },
   { input: 'Use e.g. this one. Ok.', expected: ['Use e.g. this one.', 'Ok.'] },
-  { input: 'Wait... then go. Done.', expected: ['Wait... then go.', 'Done.'] },
+  { input: 'Wait... then go. Done.', expected: ['Wait...', 'then go.', 'Done.'] },
   { input: 'Wait... Then go.', expected: ['Wait...', 'Then go.'] },
   { input: 'Pi is 3.5 today. Yes.', expected: ['Pi is 3.5 today.', 'Yes.'] },
-  { input: 'Is it? yes. No!', expected: ['Is it? yes.', 'No!'] },
+  { input: 'Is it? yes. No!', expected: ['Is it?', 'yes.', 'No!'] },
+  { input: 'It ended. then it began.', expected: ['It ended.', 'then it began.'] },
+  { input: 'William S. Burroughs wrote.', expected: ['William S.', 'Burroughs wrote.'] },
 ];
+
+// Chained cut-ups (#106): cuts keep every word whole, so every terminator
+// survives, and each one must still end a sentence after any number of cuts.
+const CHAINED_CUTS = 20;
+const CHAINED_CUT_RUNS = 20;
+const ABBREVIATIONS_FOR_TEST = new Set(SENTENCE_ABBREVIATIONS.map(word => word.toLowerCase()));
+
+// Sentences the text should have: one per word ending in . ! or ? that isn't
+// an abbreviation, plus one if any non-whitespace follows the last such word.
+function expectedSentenceCountForTest(text) {
+  const words = text.split(/\s+/).filter(word => word.length > 0);
+  let count = 0;
+  let wordsAfterLastEnd = 0;
+  for (const word of words) {
+    if (/[.!?]$/.test(word) && !ABBREVIATIONS_FOR_TEST.has(word.toLowerCase())) {
+      count++;
+      wordsAfterLastEnd = 0;
+    } else {
+      wordsAfterLastEnd++;
+    }
+  }
+  return count + (wordsAfterLastEnd > 0 ? 1 : 0);
+}
+
+function checkChainedCuts(pickMethod) {
+  for (let run = 0; run < CHAINED_CUT_RUNS; run++) {
+    let text = DEFAULT_INPUT_TEXT;
+    for (let cut = 1; cut <= CHAINED_CUTS; cut++) {
+      const method = pickMethod();
+      text = cutUp(text, method);
+      const expected = expectedSentenceCountForTest(text);
+      const actual = tokenize(text, 'sentence').length;
+      if (actual !== expected) {
+        throw new Error(
+          `run ${run + 1}, cut ${cut} (${method}): expected ${expected} sentences, got ${actual} in ${JSON.stringify(text)}`
+        );
+      }
+    }
+  }
+}
 
 // Every ordering of `items`, so a shuffled output can be matched exactly
 // against the expected sentences without re-tokenizing it.
@@ -1081,6 +1126,14 @@ const sentenceDetectionTestCases = [
       }
     },
   })),
+  ...METHODS.map(method => ({
+    name: `${CHAINED_CUTS} ${method} cuts in a row on DEFAULT_INPUT_TEXT keep a sentence for every terminator (#106)`,
+    check: () => checkChainedCuts(() => method),
+  })),
+  {
+    name: `${CHAINED_CUTS} cuts in a row with a random method on DEFAULT_INPUT_TEXT keep a sentence for every terminator (#106)`,
+    check: () => checkChainedCuts(() => METHODS[Math.floor(Math.random() * METHODS.length)]),
+  },
   {
     name: 'Mr., Mrs., Ms., St., vs. and i.e. do not end a sentence',
     check: () => {
