@@ -95,7 +95,7 @@ fails when they differ, so bump both together.
 
 These properties must hold across ALL methods:
 - ✓ Word count preserved (shuffle methods)
-- ✓ Line count equals that of the input after lines longer than the line width are wrapped (line-based methods)
+- ✓ Line count equals that of the input after lines longer than the line width are wrapped (line-based methods). Quadrant: same, or one more when the line count is odd
 - ✓ Sentence count preserved (sentence methods)
 - ✓ Empty input returns empty output
 - ✓ Single token returns unchanged
@@ -117,18 +117,28 @@ The generator writes to the current working directory, so always run it from `te
 
 ### Quadrant method
 
-`prepareQuadrantLines()` and `quadrantCut2D()` in `src/cutup.js` have doc comments explaining
-their non-obvious choices: the reserved separator column, the trailing space on every composed
-line, and holding out the last line when the count is odd. Read them before changing either
-function. They fixed mid-word splits, glued words and an extra output row (PRs #21 and #28),
-and `test-regression.js` guards each fix.
+Quadrant cuts the lines of `wrapLongLines(text, lineWidth)`, as Line Shuffle does (#99).
+`cutQuadrantLine()`, `joinQuadrantHalf()` and `quadrantCut2D()` in `src/cutup.js` have doc
+comments explaining their non-obvious choices: the jagged cut down the middle (at
+`Math.floor(lineWidth / 2)`, moved to the nearer end of any word it would split, with ties
+following the previous line's cut), putting each half back with white space so every quadrant
+keeps its shape (the owner's comment on PR #110), and cutting every line, the last one too (the
+owner's second comment on PR #110, which replaced PR #28's held-out last line). Read them before
+changing these functions. With n lines the top quadrants take floor(n / 2) and the bottom ones
+the rest, so with an odd count the bottom quadrants are a row taller. The quadrants still
+shuffle freely, and each half of the output is as tall as its taller quadrant, so an odd count
+gives n or n + 1 rows. In each half, a left quadrant's
+fragments are left-aligned; a right quadrant's keep their jagged left edge (each indented by how
+far right of the quadrant's leftmost fragment it started); and the right side starts one column
+past the longest left side. No row has trailing whitespace. `test-regression.js` guards each
+rule with fixed inputs (including the help example), and checks over seeded runs at widths 4 to
+120 that no word is split or glued, the row count is n (or n + 1 when n is odd), and every
+quadrant keeps its shape. The cut animation draws the jagged cut as one connected line
+(`verticalCut()` in `src/cutAnimation.js`).
 
-- **By design:** quadrant output keeps its padding spaces and ragged gaps. There is no
-  automatic whitespace cleanup; "Wrap Text" (`smartWrap()`) tidies it on request.
-- **Still open:** a single word of length `>= halfWidth` becomes a composed line with a blank
-  left half. When two of these blank halves are shuffled into the same row, that row is fully
-  blank. This only happens at narrow widths where such words exist (for example 15 or less
-  with words of 7 or more characters). No words are lost.
+- **By design:** rows have leading spaces and gaps, so every quadrant keeps its shape. A word is
+  never split, whatever its length, so a word longer than half the width sits whole on one side.
+  "Wrap Text" (`smartWrap()`) reflows the rows on request.
 
 Planned work, large or small, lives in the open GitHub issues, not in this file.
 

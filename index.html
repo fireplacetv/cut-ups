@@ -155,20 +155,23 @@
     <div class="method-help">
       <h3>Quadrant Cut (2D)</h3>
       <p>
-        Lays your text out in two columns at the current line width, cuts it down the middle and across, and shuffles the four quarters.
+        Cuts your text down the middle and across, and shuffles the four quarters.
+        Lines longer than the line width are wrapped first.
+        The cut down the middle jags around any word it would split, so every word stays whole.
+        The quarters go back together with white space, so each keeps its shape and its jagged edge.
       </p>
       <div class="example">
         <div><strong>Input (width 32):</strong>
-          <pre>The cat sat on  the mat and
-slept in the    sun. The dog
-ran in the park until dark,
-then went home  to sleep.</pre>
+          <pre>The cat sat on the mat and slept
+in the sun. The dog ran in the
+park until dark, then went home
+to sleep.</pre>
         </div>
         <div><strong>Output:</strong>
-          <pre>until dark,     ran in the park
-to sleep.       then went home
-the mat and     The cat sat on
-sun. The dog    slept in the</pre>
+          <pre>then went home The cat sat on
+               in the sun. The
+the mat and slept park until dark,
+ dog ran in the   to sleep.</pre>
         </div>
       </div>
     </div>
@@ -256,7 +259,7 @@ ran.</pre>
     <ul>
       <li><strong>Layer techniques:</strong> each result replaces your text, so apply another method to it, for example Word Scramble then Sentence Shuffle.</li>
       <li><strong>Try different source texts:</strong> prose, lists, recipes or song lyrics all cut up differently.</li>
-      <li><strong>Tidy up after Quadrant:</strong> Wrap Text closes the ragged gaps Quadrant leaves.</li>
+      <li><strong>Tidy Quadrant's white space:</strong> Wrap Text reflows the spaced-out quarters Quadrant leaves into even lines.</li>
     </ul>
     </div>
   </dialog>
