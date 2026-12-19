@@ -15,7 +15,7 @@ to find connections in language that you would not find on purpose.
 
 | Technique | What it does |
 |-----------|--------------|
-| **Quadrant** | Cuts the text down the middle and across into four quarters, shuffles them and puts them back together. Lines longer than the line width are wrapped first. The cut down the middle jags around any word it would split, so every word stays whole, and the quarters go back together with white space so each keeps its shape. With an odd number of lines the bottom quarters take the extra line, so the result can be one row longer. This is the closest to cutting a page with scissors. |
+| **Quadrant** | Cuts the text down the middle and across into four quarters and shuffles them into a 2×2 grid. Lines longer than the line width are wrapped first. The cut down the middle jags around any word it would split, so every word stays whole. Each quarter moves as a whole block, padded with white space so every character keeps its place within it, so the result can be wider than the text. With an odd number of lines the bottom quarters take the extra line, so the result can be one row longer. This is the closest to cutting a page with scissors. |
 | **Fold-In** | Splits the lines into a first half and a second half and interleaves them, like folding a page down the middle and reading across the fold. |
 | **Lines** | Shuffles the lines. Each line stays whole. |
 | **Sentences** | Shuffles the sentences. Each sentence stays whole. |
