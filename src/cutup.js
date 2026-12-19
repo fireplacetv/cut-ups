@@ -99,161 +99,184 @@ function shuffle(chunks) {
 }
 
 /**
- * Pre-processes text for quadrantCut2D() so its column cut (at
- * Math.floor(lineWidth / 2)) never lands in the middle of a word, and so
- * the fragments it produces never get glued together with no separator
- * once quadrantCut2D() shuffles and reassembles them.
- *
- * Wraps to one less than half of lineWidth first — since smartWrap() never
- * breaks a word, every resulting half-line already ends on a word boundary,
- * and the reserved column guarantees a half-line that fits in one column
- * (see below) is short enough that padding it out always adds at least one
- * real space. Half-lines are then paired up two at a time: the left half of
- * each pair is padded with spaces out to exactly halfWidth, the right half
- * is appended directly after it, and a single guaranteed space is appended
- * after that. Appending (rather than slicing to width) is what keeps the
- * right half intact — quadrantCut2D()'s slice at midCol only ever cuts
- * *before* it, at column halfWidth, never through it, no matter how long
- * it is.
- *
- * The two guaranteed spaces (one after the left half, one at the very end
- * of the line) are what make the result safe to shuffle. quadrantCut2D()
- * slices each composed line into a left fragment (chars before halfWidth)
- * and a right fragment (chars from halfWidth on, including the trailing
- * space we appended), shuffles the four resulting quadrants as whole
- * groups, and reassembles rows by directly concatenating whichever
- * fragment lands in each position - so any left fragment can end up next
- * to any right fragment from a *different* original row. Without a
- * guaranteed trailing space on *both* fragment types, a right fragment at
- * least halfWidth characters long (e.g. one holding an overlong word) would
- * have nothing added by quadrantCut2D()'s own padEnd(midCol) if it landed
- * in the first position of a reassembled row, and would glue directly onto
- * whatever followed it (e.g. "epsilon" + "zeta" -> "epsilonzeta"). Because
- * every composed line here always ends in a real space, every right
- * fragment does too, so that can't happen; the left half's own guaranteed
- * space (from the reserved column) covers the equivalent case for left
- * fragments the same way.
- *
- * A half-line that is itself one word too long to fit in halfWidth can't be
- * used as the *left* half of a pair — its own length would already carry
- * past column halfWidth, so the cut would land inside it instead of before
- * it. Such a half-line is used as a lone *right* half instead, paired with
- * a blank left column, so it starts exactly at column halfWidth and — like
- * any right half — is never cut into. The half-line that would have paired
- * with it is carried over to pair with the next one instead, so nothing is
- * dropped.
- *
- * @param {string} text - Source text.
- * @param {number} lineWidth - Target full width that will be passed to quadrantCut2D.
- * @returns {string[]} Composed full-width lines, ready for quadrantCut2D().
+ * Quadrant's nominal cut column (owner on PR #110): the middle of the median
+ * line, half the median length of the lines that aren't blank or only
+ * whitespace (with an even count, the mean of the middle two), at least 1.
+ * The median, not the mean, so one very short or very long line doesn't pull
+ * the cut away from the middle of the others. The text is cut as it is, so
+ * its own lines set the column, not the line-width setting.
+ * @param {string[]} lines - The text's lines, at least one with text.
+ * @returns {number}
  */
-function prepareQuadrantLines(text, lineWidth) {
-  const halfWidth = Math.floor(lineWidth / 2);
-  // One column shorter than halfWidth, so padEnd(halfWidth) below always has
-  // at least one space to add for any half-line that fits within it.
-  const contentWidth = Math.max(halfWidth - 1, 1);
-  const halfLines = smartWrap(text, contentWidth).split('\n');
-
-  const composed = [];
-  let i = 0;
-  while (i < halfLines.length) {
-    const left = halfLines[i];
-
-    if (left.length >= halfWidth) {
-      // A single word too long to fit left of the cut. Put it in the right
-      // slot instead (with a blank left) so it starts exactly at column
-      // halfWidth rather than straddling it, and try the next half-line
-      // again as a fresh left.
-      composed.push(''.padEnd(halfWidth) + left + ' ');
-      i += 1;
-    } else {
-      const right = halfLines[i + 1] || '';
-      composed.push(left.padEnd(halfWidth) + right + ' ');
-      i += 2;
-    }
-  }
-
-  return composed;
+function quadrantMidColumn(lines) {
+  const lengths = lines.filter(line => /\S/.test(line)).map(line => line.length).sort((a, b) => a - b);
+  const middle = Math.floor(lengths.length / 2);
+  const median = lengths.length % 2 === 1 ? lengths[middle] : (lengths[middle - 1] + lengths[middle]) / 2;
+  return Math.max(1, Math.floor(median / 2));
 }
 
 /**
- * Splits text into four quadrants (top-left/top-right/bottom-left/bottom-right)
- * by row and column midpoints, shuffles the quadrants, then reassembles them
- * back into full-width rows.
+ * Where Quadrant cuts one line (#99): down the middle of the page, at
+ * midCol, unless that would split a word. Then the cut jags to whichever end
+ * of the word is closer to midCol, so the word goes to the side that holds
+ * more of its characters, and a word is never split, whatever its length.
+ * A line no longer than midCol, or blank or only whitespace, goes left whole.
  *
- * Callers should pass lines produced by prepareQuadrantLines() rather than a
- * plain smartWrap()+split('\n'), so the column cut at midCol lands on a word
- * boundary instead of splitting a word (see prepareQuadrantLines() for how).
+ * On a tie (the word's two ends equally far from midCol) the cut goes to the
+ * end closer to the previous line's cut, so the cut runs down the page as
+ * straight as the words allow. With no previous cut to compare (the first
+ * line, a blank line, or a line no longer than midCol), or one at midCol
+ * itself (equally close to both ends), the word goes left.
  *
- * With an odd number of lines, the last line is held out of the shuffle and
- * appended unchanged as the last row (B-001). Splitting all N lines would
- * give the bottom half one more line than the top; every quadrant would
- * then be padded to that length, producing N + 1 rows with a blank cell
- * mid-block and sometimes a fully blank row. Holding the line out keeps all
- * four quadrants the same height, so the output has exactly N rows. The
- * held-out line keeps prepareQuadrantLines()'s trailing space, and it is
- * its own row, so it cannot glue onto a neighbor.
+ * Nothing is trimmed (owner on PR #110): the two fragments are the line
+ * before and after the cut, every space and tab kept.
+ * @param {string} line - One line of the text, as it is.
+ * @param {number} midCol - quadrantMidColumn() of the text's lines.
+ * @param {number|null} previousCut - The previous line's tieCut.
+ * @returns {{left: string, right: string, column: number, tieCut: number|null}}
+ *   The two fragments; the column the line is cut at; and the cut the next
+ *   line's tie compares with (null when this line has none to compare).
+ */
+function cutQuadrantLine(line, midCol, previousCut) {
+  if (line.length <= midCol || !/\S/.test(line)) {
+    return { left: line, right: '', column: line.length, tieCut: null };
+  }
+
+  let cut = midCol;
+  if (/\S/.test(line[midCol - 1]) && /\S/.test(line[midCol])) {
+    let start = midCol - 1;
+    while (start > 0 && /\S/.test(line[start - 1])) start--;
+    let end = midCol + 1;
+    while (end < line.length && /\S/.test(line[end])) end++;
+
+    const toStart = midCol - start;
+    const toEnd = end - midCol;
+    if (toStart !== toEnd) {
+      cut = toStart < toEnd ? start : end;
+    } else {
+      const followsLeft = previousCut !== null && Math.abs(start - previousCut) < Math.abs(end - previousCut);
+      cut = followsLeft ? start : end;
+    }
+  }
+
+  return { left: line.slice(0, cut), right: line.slice(cut), column: cut, tieCut: cut };
+}
+
+/**
+ * One quadrant as a block of text (the owner's review on PR #110): one row
+ * per line it was cut from, each fragment at the column it had in its line,
+ * less the block's left edge, so every character keeps its place within the
+ * quadrant. A left quadrant's edge is column 0; a right quadrant's is its
+ * smallest cut column, so its jagged left edge stays as indentation. A line
+ * whose fragment is empty is a blank row.
+ * @param {{text: string, start: number}[]} fragments - As cut, row by row,
+ *   with the column each starts at in its line.
+ * @param {boolean} isRight - Whether it is a right quadrant.
+ * @returns {string[]} The block's rows: padding, then the fragment as it is.
+ */
+function quadrantBlock(fragments, isRight) {
+  const placed = fragments.filter(fragment => fragment.text !== '');
+  const edge = isRight && placed.length > 0 ? Math.min(...placed.map(fragment => fragment.start)) : 0;
+  return fragments.map(({ text, start }) => (text === '' ? '' : ' '.repeat(start - edge) + text));
+}
+
+/**
+ * Lays four quadrant blocks out as a 2x2 grid of whole blocks. The right
+ * column starts one column past the widest row of the left column, on every
+ * row, so each block moves as one unit and the output can be wider than the
+ * input. W, the widest row of the left column, counts the spaces its
+ * fragments end with, so at least one padding space always comes between the
+ * columns and no two words can glue together. Each grid row is as tall as
+ * its taller block; a shorter block sits at the top of its cell. Padding goes
+ * only before a right cell's row, so a row ends with the input's own
+ * characters (its spaces included) and never with padding; a row with
+ * nothing in either cell is blank.
+ * @param {string[][]} blocks - The blocks' rows (quadrantBlock()) in their
+ *   slots: top-left, top-right, bottom-left, bottom-right.
+ * @returns {string[]} The rows of the grid.
+ */
+function layOutQuadrantGrid([topLeft, topRight, bottomLeft, bottomRight]) {
+  const column = 1 + Math.max(0, ...[...topLeft, ...bottomLeft].map(row => row.length));
+  const rows = [];
+  for (const [left, right] of [[topLeft, topRight], [bottomLeft, bottomRight]]) {
+    for (let i = 0; i < Math.max(left.length, right.length); i++) {
+      const [leftRow, rightRow] = [left[i] ?? '', right[i] ?? ''];
+      rows.push(rightRow === '' ? leftRow : leftRow.padEnd(column) + rightRow);
+    }
+  }
+  return rows;
+}
+
+/**
+ * Splits lines into four quadrants (top-left/top-right/bottom-left/
+ * bottom-right) by row and by a jagged cut down the middle (see
+ * cutQuadrantLine()), makes each quadrant a block that keeps its shape
+ * (quadrantBlock()), shuffles the blocks into the four slots, and lays them
+ * out as a 2x2 grid of whole blocks (layOutQuadrantGrid()). Lines are never
+ * interleaved: each quadrant moves as one unit, every fragment by the same
+ * rows and columns (the owner's review on PR #110). Every fragment is trimmed
+ * and whole words only, and at least one space separates the two columns, so
+ * no two words can glue together (#99, which replaced the padded half-width
+ * columns of PRs #21 and #28 with a jagged cut through the lines as they are).
+ * The lines are the text's own, taken as they are, and the cut column is
+ * quadrantMidColumn() (owner on PR #110); the only characters added are
+ * padding spaces.
  *
- * For planCutUp() it also reports the cut as chunks: each grid line's left
- * and right fragment in order, then the held-out line, with the order they
- * appear in the result and the quadrant each came from.
+ * Every line is cut, the last one too (the owner's second comment on PR
+ * #110, which replaced PR #28's held-out last line). With n lines the top
+ * quadrants take floor(n / 2) of them and the bottom ones the rest, so with
+ * an odd count the bottom quadrants are a row taller. The blocks still
+ * shuffle freely, and each grid row is as tall as its taller block. So the
+ * output has n rows, or n + 1 when n is odd and each grid row holds one top
+ * and one bottom quadrant.
  *
- * @param {string[]} lines - Text split into lines (see prepareQuadrantLines()).
- * @param {number} lineWidth - Character width used to find the column midpoint.
+ * For planCutUp() it also reports the cut as chunks: each line's left and
+ * right fragment in order, with the order they appear in the result and the
+ * quadrant each came from.
+ *
+ * @param {string[]} lines - The text's lines, as they are.
  * @returns {{rows: string[], chunks: string[], order: number[], groups: (string|null)[]}}
  *   rows: the reassembled lines with quadrants shuffled. chunks: the
  *   fragments in `lines` order; order: their indices in `rows` order;
- *   groups: each chunk's quadrant, or null for the held-out line.
+ *   groups: each chunk's quadrant (null only when there is nothing to cut).
  */
-function quadrantCut2D(lines, lineWidth) {
+function quadrantCut2D(lines) {
   if (lines.length < 2) return { rows: lines, chunks: lines, order: lines.map((_, i) => i), groups: lines.map(() => null) };
 
-  const heldOut = lines.length % 2 === 1 ? lines[lines.length - 1] : null;
-  const gridLines = heldOut === null ? lines : lines.slice(0, -1);
+  const midRow = Math.floor(lines.length / 2);
+  const midCol = quadrantMidColumn(lines);
 
-  const midRow = Math.floor(gridLines.length / 2);
-  const midCol = Math.floor(lineWidth / 2);
-
-  // Chunk 2r is grid line r's left fragment and 2r + 1 its right fragment;
-  // each quadrant is a list of chunk indices.
+  // Chunk 2r is line r's left fragment and 2r + 1 its right fragment; each
+  // quadrant is a list of chunk indices.
   const chunks = [];
   const groups = [];
+  const starts = [];
   const quadrants = [[], [], [], []];
-  gridLines.forEach((line, r) => {
+  let previousCut = null;
+  lines.forEach((line, r) => {
     const half = r < midRow ? 'top' : 'bottom';
     const q = r < midRow ? 0 : 2;
+    const { left, right, column, tieCut } = cutQuadrantLine(line, midCol, previousCut);
+    previousCut = tieCut;
     quadrants[q].push(chunks.length);
-    chunks.push(line.slice(0, midCol));
+    chunks.push(left);
     groups.push(`${half}-left`);
+    starts.push(0);
     quadrants[q + 1].push(chunks.length);
-    chunks.push(line.slice(midCol));
+    chunks.push(right);
     groups.push(`${half}-right`);
+    starts.push(column);
   });
 
-  const shuffled = shuffle(quadrants);
+  const blocks = quadrants.map((quadrant, q) => quadrantBlock(quadrant.map(i => ({ text: chunks[i], start: starts[i] })), q % 2 === 1));
+  const slots = shuffle([0, 1, 2, 3]);
+  const rows = layOutQuadrantGrid(slots.map(q => blocks[q]));
 
-  const rows = [];
   const order = [];
-  const maxLines = Math.max(...shuffled.map(q => q.length));
-  const cell = (q, i) => {
-    if (i >= q.length) return ''.padEnd(midCol);
-    order.push(q[i]);
-    return chunks[q[i]].padEnd(midCol);
-  };
-
-  for (let i = 0; i < maxLines; i++) {
-    rows.push(cell(shuffled[0], i) + cell(shuffled[1], i));
-  }
-
-  for (let i = 0; i < maxLines; i++) {
-    rows.push(cell(shuffled[2], i) + cell(shuffled[3], i));
-  }
-
-  if (heldOut !== null) {
-    order.push(chunks.length);
-    chunks.push(heldOut);
-    groups.push(null);
-    rows.push(heldOut);
+  for (const [left, right] of [[quadrants[slots[0]], quadrants[slots[1]]], [quadrants[slots[2]], quadrants[slots[3]]]]) {
+    for (let i = 0; i < Math.max(left.length, right.length); i++) {
+      order.push(...[left[i], right[i]].filter(index => index !== undefined));
+    }
   }
 
   return { rows, chunks, order, groups };
@@ -321,14 +344,14 @@ function reassemble(chunks, unit) {
  * @param {string} text - Source text.
  * @param {'quadrant'|'fold-in'|'line-shuffle'|'sentence-shuffle'|'word-scramble'} method
  * @param {{lineWidth?: number}} [options] - lineWidth (an integer >= 4) is
- *   used by 'quadrant', which uses it (via prepareQuadrantLines()) to build
- *   lines whose column midpoint always falls on a word boundary before
- *   splitting into a 2D grid, and by the line methods ('fold-in',
- *   'line-shuffle'), which first wrap lines longer than it (via
- *   wrapLongLines()) so a paragraph on one line still has lines to cut, and
- *   by 'word-scramble', whose joined result is wrapped to it the same way.
- *   'sentence-shuffle' keeps the text's line breaks and doesn't wrap, so it
- *   doesn't change that result. It is validated for every method.
+ *   used by the line methods ('fold-in', 'line-shuffle'),
+ *   which first wrap lines longer than it (via wrapLongLines()) so a
+ *   paragraph on one line still has lines to cut; and by 'word-scramble',
+ *   whose joined result is wrapped to it the same way.
+ *   'sentence-shuffle' keeps the text's line breaks and doesn't wrap, and
+ *   'quadrant' cuts the text as it is, at the middle of its median line
+ *   (owner on PR #110), so it changes neither result. It is validated for
+ *   every method.
  * @returns {string} Transformed text. Empty/blank input and single-chunk
  *   input are returned unchanged (see "Key Invariants" in CLAUDE.md).
  * @throws {Error} If text is not a string; or, for non-blank text, if method
@@ -352,8 +375,8 @@ function cutUp(text, method, options = {}) {
  * @returns {{input: string, before: string, after: string,
  *   pieces: {from: number[], to: number[], group: string|null}[]}}
  *   input: the text passed in. before: the text the pieces start from (the
- *   text with its long lines wrapped for the line methods, Quadrant's
- *   composed lines, or the text itself). For Sentence Shuffle it is the text
+ *   text with its long lines wrapped for the line methods, or the text
+ *   itself, as for Quadrant, which cuts the text as it is). For Sentence Shuffle it is the text
  *   itself, so the sentences are highlighted where they are, and they land
  *   in after already laid out with each sentence starting its own line (see
  *   layOutSentences()).
@@ -392,15 +415,17 @@ function planCutUp(text, method, options = {}) {
   let after;
   let cut;
 
-  // Quadrant uses lines as its unit, and needs them pre-processed so its
-  // column midpoint always falls on a word boundary (see prepareQuadrantLines()).
+  // Quadrant cuts the text as it is, its own lines with every space kept, each
+  // down the middle with a jagged cut that never splits a word (see
+  // quadrantCut2D()). Nothing is wrapped first (owner on PR #110), so one long
+  // line has nothing to cut.
   if (method === 'quadrant') {
-    const lines = prepareQuadrantLines(text, lineWidth);
+    before = text;
+    const lines = text.split('\n');
     if (lines.length < 2) {
       return noCut;
     }
-    cut = quadrantCut2D(lines, lineWidth);
-    before = lines.join('\n');
+    cut = quadrantCut2D(lines);
     after = reassemble(cut.rows, unit);
   } else {
     let chunks;
@@ -541,7 +566,7 @@ function findIgnoringWhitespace(text, chunk, from) {
  * The positions of every piece of a cut, shared by all the techniques.
  * Searches forward through `before` in chunk order and through `after` in
  * the new order, so no technique computes positions itself. Chunks that are
- * only whitespace (Quadrant's blank halves, blank lines) are not pieces.
+ * only whitespace or empty (Quadrant's empty halves, blank lines) are not pieces.
  * @param {string} before
  * @param {string} after
  * @param {{chunks: string[], order: number[], groups: (string|null)[]|null}} cut
@@ -638,4 +663,4 @@ function wrapLongLines(text, width) {
     .join('\n');
 }
 
-export { cutUp, planCutUp, tokenize, smartWrap, wrapLongLines, reassemble, prepareQuadrantLines };
+export { cutUp, planCutUp, tokenize, smartWrap, wrapLongLines, reassemble };

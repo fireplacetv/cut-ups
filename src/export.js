@@ -23,8 +23,8 @@ function buildExportFilename(date) {
 
 /**
  * Describes the file to save for the given text. The content is the text
- * exactly as given: no trimming or newline normalization, because the
- * quadrant method's spacing and blank rows are part of its output.
+ * exactly as given: no trimming or newline normalization, because a cut's
+ * line breaks, blank rows and indentation are part of its output.
  * @param {string} text - Current textarea content.
  * @param {Date} date - Timestamp for the filename.
  * @returns {{filename: string, mimeType: string, content: string}}
