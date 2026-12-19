@@ -344,9 +344,9 @@ function runReassembleTests() {
 }
 
 // Quadrant (#99) cuts the lines of wrapLongLines(text, lineWidth) down the
-// middle, moves the cut around any word it would split, and puts each half's
-// rows back with white space so every quadrant keeps its shape (the owner's
-// comment on PR #110). PRs #21 and #28 fixed split words and glued words in
+// middle, moves the cut around any word it would split, and lays the four
+// quadrants out as a 2x2 grid of whole blocks, padded so every quadrant keeps
+// its shape (the owner's review on PR #110). PRs #21 and #28 fixed split words and glued words in
 // the old padded layout; these cases keep them fixed. Every line is cut, the
 // last one too, so an odd count can give one more row (the owner's second
 // comment on PR #110 replaced #28's held-out last line).
@@ -371,13 +371,15 @@ function randomQuadrantText(wordCount) {
   return words.join(' ');
 }
 
-// Random-vocabulary text with line breaks and blank lines of its own, so the
-// lines Quadrant cuts are not only the ones wrapLongLines() makes.
+// Random-vocabulary text with line breaks, blank lines and indented lines of
+// its own, so the lines Quadrant cuts are not only the ones wrapLongLines()
+// makes, and a quadrant's pieces don't all start at one column.
 function randomQuadrantLines(wordCount) {
   return randomQuadrantText(wordCount).split(' ').reduce((text, word, i) => {
     if (i === 0) return word;
     const r = Math.random();
-    return text + (r < 0.08 ? '\n\n' : r < 0.25 ? '\n' : ' ') + word;
+    const indent = r < 0.25 && Math.random() < 0.3 ? ' '.repeat(1 + Math.floor(Math.random() * 4)) : '';
+    return text + (r < 0.08 ? '\n\n' : r < 0.25 ? '\n' : ' ') + indent + word;
   }, '');
 }
 
@@ -411,105 +413,132 @@ function quadrantFragments(plan) {
   return fragments;
 }
 
-// The number of rows in the top half of a Quadrant result. With n lines the
-// top quadrants have floor(n / 2) rows and the bottom ones ceil(n / 2), and a
-// half is as tall as the taller block put in it: n + 1 rows in all means each
-// half holds a bottom block; with n rows and n odd, one half holds both
-// bottom blocks, and the first piece of the result says which.
-function quadrantTopRows(plan) {
-  const n = plan.before.split('\n').length;
-  const rows = plan.after.split('\n').length;
-  if (n % 2 === 0) return n / 2;
-  if (rows === n + 1) return Math.ceil(n / 2);
-  const first = [...plan.pieces].sort((a, b) => a.to[0] - b.to[0])[0];
-  return first.group.startsWith('top') ? Math.floor(n / 2) : Math.ceil(n / 2);
-}
-
-// Checks a Quadrant plan's result keeps each quadrant's shape. In each half
-// (the rows built from two quadrants side by side), the left side's pieces are
-// the group whose pieces reach column 0, and C, the column the right side is
-// placed at, is one past the longest left side. A left quadrant's pieces all
-// start at one column: 0 on the left side, exactly C on the right. A right
-// quadrant's pieces keep their jagged left edge: each is as far right of the
-// group's leftmost piece as it was in `before`. No row has trailing space.
-function checkQuadrantShape(plan, where) {
+// Checks a Quadrant plan's result is the four quadrants laid out as whole
+// blocks in a 2x2 grid (the owner's review on PR #110). Each quadrant moves
+// as one unit: every piece of it moves by the same rows and columns from
+// `before` to `after`. A block's box starts at column 0 for a left quadrant
+// and at its leftmost piece for a right one. In the result, the left column's
+// blocks start at column 0 and the right column's at W + 1 in both grid rows,
+// W being the widest row of the left column. The grid's first row is as tall
+// as its taller block (top quadrants have floor(n / 2) rows, bottom ones the
+// rest) and the second starts below it. No row has trailing whitespace.
+function checkQuadrantGrid(plan, where) {
   const rows = plan.after.split('\n');
   const trailing = rows.find(row => /\s$/.test(row));
   if (trailing !== undefined) {
     throw new Error(`${where}: row ${JSON.stringify(trailing)} has trailing whitespace, in ${JSON.stringify(plan.after)}`);
   }
-  const topRows = quadrantTopRows(plan);
-  for (const half of [0, 1]) {
-    const groups = new Map();
-    for (const piece of plan.pieces) {
-      if (piece.group === null) throw new Error(`${where}: a piece has no quadrant: ${JSON.stringify(plan.before.slice(...piece.from))}`);
-      const to = lineAndColumn(plan.after, piece.to[0]);
-      if ((to.line < topRows ? 0 : 1) !== half) continue;
-      const placed = {
-        row: to.line,
-        start: to.column,
-        end: lineAndColumn(plan.after, piece.to[1]).column,
-        original: lineAndColumn(plan.before, piece.from[0]).column,
-      };
-      groups.set(piece.group, [...(groups.get(piece.group) ?? []), placed]);
+  const n = plan.before.split('\n').length;
+  const topRows = Math.floor(n / 2);
+  const heightOf = group => (group.startsWith('top') ? topRows : n - topRows);
+  const pieces = new Map();
+  for (const piece of plan.pieces) {
+    if (piece.group === null) throw new Error(`${where}: a piece has no quadrant: ${JSON.stringify(plan.before.slice(...piece.from))}`);
+    const placed = {
+      from: lineAndColumn(plan.before, piece.from[0]),
+      to: lineAndColumn(plan.after, piece.to[0]),
+      end: lineAndColumn(plan.after, piece.to[1]).column,
+    };
+    pieces.set(piece.group, [...(pieces.get(piece.group) ?? []), placed]);
+  }
+  const blocks = [...pieces].map(([group, list]) => {
+    const rowShift = list[0].to.line - list[0].from.line;
+    const columnShift = list[0].to.column - list[0].from.column;
+    const moved = list.find(p => p.to.line - p.from.line !== rowShift || p.to.column - p.from.column !== columnShift);
+    if (moved) {
+      throw new Error(`${where}: ${group} does not move as one block: its piece at line ${moved.from.line}, column ${moved.from.column} moves by (${moved.to.line - moved.from.line}, ${moved.to.column - moved.from.column}), another by (${rowShift}, ${columnShift}), in ${JSON.stringify(plan.after)}`);
     }
-    if (groups.size > 2) throw new Error(`${where}: half ${half} has pieces of ${groups.size} quadrants`);
-    const minOf = (pieces, key) => Math.min(...pieces.map(p => p[key]));
-    const leftGroup = [...groups.keys()].find(group => minOf(groups.get(group), 'start') === 0);
-    const column = 1 + (leftGroup === undefined ? 0 : Math.max(...groups.get(leftGroup).map(p => p.end)));
-    for (const [group, pieces] of groups) {
-      const side = group === leftGroup ? 0 : column;
-      if (minOf(pieces, 'start') !== side) {
-        throw new Error(`${where}: half ${half}'s ${group} pieces start at column ${minOf(pieces, 'start')}, expected ${side} (C is ${column}), in ${JSON.stringify(plan.after)}`);
-      }
-      const isLeftQuadrant = group.endsWith('-left');
-      for (const p of pieces) {
-        const indent = isLeftQuadrant ? 0 : p.original - minOf(pieces, 'original');
-        if (p.start !== side + indent) {
-          throw new Error(`${where}: half ${half}'s ${group} piece in row ${p.row} starts at column ${p.start}, expected ${side + indent}, in ${JSON.stringify(plan.after)}`);
-        }
-      }
+    const boxStart = group.endsWith('-left') ? 0 : Math.min(...list.map(p => p.from.column));
+    return {
+      group,
+      row: (group.startsWith('top') ? 0 : topRows) + rowShift,
+      column: boxStart + columnShift,
+      height: heightOf(group),
+      right: Math.max(...list.map(p => p.end)),
+    };
+  });
+  const leftColumn = blocks.filter(b => b.column === 0);
+  const width = Math.max(0, ...leftColumn.map(b => b.right));
+  const wrong = blocks.find(b => b.column !== 0 && b.column !== width + 1);
+  if (wrong) {
+    throw new Error(`${where}: ${wrong.group}'s box starts at column ${wrong.column}, not 0 or W + 1 = ${width + 1}, in ${JSON.stringify(plan.after)}`);
+  }
+  const gridRows = [...new Set(blocks.map(b => b.row))].sort((a, b) => a - b);
+  if (gridRows.length > 2 || (gridRows.length > 0 && gridRows[0] !== 0 && gridRows.length === 2)) {
+    throw new Error(`${where}: blocks start at rows ${gridRows.join(', ')}, in ${JSON.stringify(plan.after)}`);
+  }
+  for (const row of gridRows) {
+    const cells = blocks.filter(b => b.row === row);
+    if (cells.filter(b => b.column === 0).length > 1 || cells.filter(b => b.column !== 0).length > 1) {
+      throw new Error(`${where}: two blocks share a cell in the grid row at ${row}, in ${JSON.stringify(plan.after)}`);
+    }
+  }
+  const secondRow = gridRows.find(row => row !== 0);
+  if (secondRow !== undefined) {
+    const heights = [topRows, n - topRows];
+    const [first, second] = [blocks.filter(b => b.row === 0), blocks.filter(b => b.row === secondRow)];
+    const lower = rows.length - secondRow;
+    const tallest = cells => Math.max(...cells.map(b => b.height));
+    if (!heights.includes(secondRow) || tallest(first) > secondRow || !heights.includes(lower) || tallest(second) > lower
+      || (blocks.length === 4 && (secondRow !== tallest(first) || lower !== tallest(second)))) {
+      throw new Error(`${where}: grid rows of ${secondRow} and ${lower} rows don't fit blocks of ${first.map(b => b.height)} and ${second.map(b => b.height)} rows, in ${JSON.stringify(plan.after)}`);
     }
   }
 }
 
-// The Quadrant example in the help (index.html) at width 32, the random
-// numbers that make shuffle() put its quadrants in the order the help shows
-// (bottom-right, top-left, then top-right, bottom-left), and the result.
-const QUADRANT_HELP_EXAMPLE = {
-  input: 'The cat sat on the mat and slept\nin the sun. The dog ran in the\npark until dark, then went home\nto sleep.',
-  random: [0.6, 0.5, 0.1],
-  output: [
-    'then went home The cat sat on',
-    '               in the sun. The',
-    'the mat and slept park until dark,',
-    ' dog ran in the   to sleep.',
-  ].join('\n'),
-};
-
-// Five lines at width 20 (the owner's second comment on PR #110): the top
-// quadrants get 2 rows and the bottom ones 3, the last line included. With
-// the same random numbers as the help example, bottom-right and top-left make
-// the top half and top-right and bottom-left the bottom half, so each half
-// is 3 rows and the 2-row blocks leave white space at the bottom of theirs.
-const QUADRANT_ODD_EXAMPLE = {
-  input: [
-    'into the dark woods',
-    'we walked at night',
-    'under a pale moon',
-    'and the owls called',
-    'all night long',
-  ].join('\n'),
-  random: [0.6, 0.5, 0.1],
-  output: [
-    '   moon   into the',
-    '   called we walked',
-    'long',
-    'dark woods under a pale',
-    ' at night  and the owls',
-    '           all night',
-  ].join('\n'),
-};
+// The outputs the owner approved on PR #110, each with the random numbers
+// that make shuffle() put the quadrants (A top-left, B top-right, C
+// bottom-left, D bottom-right) in its slots: top-left, top-right, then
+// bottom-left, bottom-right. The first is the help example in index.html.
+const QUADRANT_FIVE_LINES = [
+  'one two three four five six seven',
+  'eight nine ten eleven twelve',
+  'thirteen fourteen fifteen sixteen',
+  'seventeen eighteen nineteen twenty',
+  'twenty-one twenty-two twenty-three',
+].join('\n');
+const QUADRANT_GRID_EXAMPLES = [
+  {
+    name: 'the help example at width 32, slots D A / B C',
+    input: 'The cat sat on the mat and slept\nin the sun. The dog ran in the\npark until dark, then went home\nto sleep.',
+    lineWidth: 32,
+    random: [0.6, 0.5, 0.1],
+    output: [
+      'then went home    The cat sat on',
+      '                  in the sun. The',
+      'the mat and slept park until dark,',
+      ' dog ran in the   to sleep.',
+    ].join('\n'),
+  },
+  {
+    name: 'five lines at width 34, slots D A / B C',
+    input: QUADRANT_FIVE_LINES,
+    lineWidth: 34,
+    random: [0.6, 0.5, 0.1],
+    output: [
+      'fifteen sixteen    one two three four',
+      ' nineteen twenty   eight nine ten',
+      '    twenty-three',
+      '    five six seven thirteen fourteen',
+      'eleven twelve      seventeen eighteen',
+      '                   twenty-one twenty-two',
+    ].join('\n'),
+  },
+  {
+    name: 'five lines at width 34, slots C B / A D',
+    input: QUADRANT_FIVE_LINES,
+    lineWidth: 34,
+    random: [0.9, 0.1, 0.6],
+    output: [
+      'thirteen fourteen         five six seven',
+      'seventeen eighteen    eleven twelve',
+      'twenty-one twenty-two',
+      'one two three four    fifteen sixteen',
+      'eight nine ten         nineteen twenty',
+      '                          twenty-three',
+    ].join('\n'),
+  },
+];
 
 // Replaces Math.random with a fixed list of numbers while fn runs.
 function withRandomSequence(numbers, fn) {
@@ -634,31 +663,20 @@ const quadrantWordIntegrityTestCases = [
     },
   },
   {
-    name: 'quadrant rows keep each quadrant\'s shape: no trailing whitespace, left quadrants at column 0 or exactly at C_half, right quadrants keep their jagged left edge, over seeded runs at widths 4 to 120',
+    name: 'quadrant lays out the four quadrants as whole blocks in a 2x2 grid: each moves as one unit, the right column starts at W + 1 in both grid rows, the grid rows fit their blocks, no trailing whitespace, over seeded runs at widths 4 to 120',
     check: () => {
-      forEachQuadrantRun(({ plan, where }) => checkQuadrantShape(plan, where));
+      forEachQuadrantRun(({ plan, where }) => checkQuadrantGrid(plan, where));
     },
   },
-  {
-    name: 'quadrant on 5 lines cuts the last line into the bottom quadrants, and a shorter block leaves white space in a taller half (width 20)',
+  ...QUADRANT_GRID_EXAMPLES.map(({ name, input, lineWidth, random, output }) => ({
+    name: `quadrant grid of whole blocks, as the owner approved on PR #110: ${name}`,
     check: () => {
-      const { input, random, output } = QUADRANT_ODD_EXAMPLE;
-      const result = withRandomSequence(random, () => cutUp(input, 'quadrant', { lineWidth: 20 }));
+      const result = withRandomSequence(random, () => cutUp(input, 'quadrant', { lineWidth }));
       if (result !== output) {
-        throw new Error(`got ${JSON.stringify(result)}, expected ${JSON.stringify(output)}`);
+        throw new Error(`got\n${result}\nexpected\n${output}`);
       }
     },
-  },
-  {
-    name: 'quadrant puts the help example back with white space so the quadrants keep their shape (width 32)',
-    check: () => {
-      const { input, random, output } = QUADRANT_HELP_EXAMPLE;
-      const result = withRandomSequence(random, () => cutUp(input, 'quadrant', { lineWidth: 32 }));
-      if (result !== output) {
-        throw new Error(`got ${JSON.stringify(result)}, expected ${JSON.stringify(output)}`);
-      }
-    },
-  },
+  })),
   ...QUADRANT_CUT_CASES.map(({ name, text, left, right, beforeIsInput }) => ({
     name: `quadrant cut at width 20: ${name}`,
     check: () => {

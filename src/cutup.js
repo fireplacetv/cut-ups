@@ -112,14 +112,15 @@ function shuffle(chunks) {
  * @param {string} line - One line, no longer than lineWidth unless it is one long word.
  * @param {number} midCol - Math.floor(lineWidth / 2).
  * @param {number|null} previousCut - The previous line's cut column, or null.
- * @returns {{left: string, right: string, rightStart: number, cut: number|null}}
- *   The two fragments, trimmed; the column the right fragment starts at in
- *   `line`; and this line's cut column for the next line's tie (null when
- *   this line has none to compare).
+ * @returns {{left: string, right: string, leftStart: number, rightStart: number, cut: number|null}}
+ *   The two fragments, trimmed; the columns they start at in `line`; and
+ *   this line's cut column for the next line's tie (null when this line has
+ *   none to compare).
  */
 function cutQuadrantLine(line, midCol, previousCut) {
+  const leftStart = Math.max(line.search(/\S/), 0);
   if (line.length <= midCol || !/\S/.test(line)) {
-    return { left: line.trim(), right: '', rightStart: line.length, cut: null };
+    return { left: line.trim(), right: '', leftStart, rightStart: line.length, cut: null };
   }
 
   let cut = midCol;
@@ -141,51 +142,68 @@ function cutQuadrantLine(line, midCol, previousCut) {
 
   const rest = line.slice(cut);
   const rightStart = cut + rest.length - rest.trimStart().length;
-  return { left: line.slice(0, cut).trim(), right: rest.trim(), rightStart, cut };
+  return { left: line.slice(0, cut).trim(), right: rest.trim(), leftStart, rightStart, cut };
 }
 
 /**
- * Puts one half of Quadrant's output back together (the owner's comment on
- * PR #110): the rows of two quadrants side by side, each keeping its shape.
- * The left side's pieces start at their indent, and the right side starts at
- * one column, one past the longest left side, plus each piece's indent, so
- * the right quadrant's pieces line up as a block whatever the left side holds.
- * A row ends at its last character: a row with no right piece is just its
- * left side, and a row with neither is blank.
- * @param {{text: string, indent: number}[]} lefts - The left side's pieces, trimmed.
- * @param {{text: string, indent: number}[]} rights - The right side's, row for row.
- * @returns {string[]} One row per piece pair.
+ * One quadrant as a block of text (the owner's review on PR #110): one row
+ * per line it was cut from, each fragment at the column it had in its line,
+ * less the block's left edge, so the characters keep their places within the
+ * quadrant. A left quadrant's edge is column 0; a right quadrant's is its
+ * leftmost fragment, so its jagged left edge stays as indentation. A line
+ * whose fragment is empty is a blank row.
+ * @param {{text: string, start: number}[]} fragments - Trimmed, row by row,
+ *   with the column each starts at in its line.
+ * @param {boolean} isRight - Whether it is a right quadrant.
+ * @returns {string[]} The block's rows, none with trailing space.
  */
-function joinQuadrantHalf(lefts, rights) {
-  const place = ({ text, indent }) => (text === '' ? '' : ' '.repeat(indent) + text);
-  const leftSides = lefts.map(place);
-  const column = 1 + Math.max(...leftSides.map(side => side.length));
-  return leftSides.map((side, i) => (rights[i].text === '' ? side : side.padEnd(column) + place(rights[i])));
+function quadrantBlock(fragments, isRight) {
+  const placed = fragments.filter(fragment => fragment.text !== '');
+  const edge = isRight && placed.length > 0 ? Math.min(...placed.map(fragment => fragment.start)) : 0;
+  return fragments.map(({ text, start }) => (text === '' ? '' : ' '.repeat(start - edge) + text));
+}
+
+/**
+ * Lays four quadrant blocks out as a 2x2 grid of whole blocks. The right
+ * column starts one column past the widest row of the left column, on every
+ * row, so each block moves as one unit and the output can be wider than the
+ * input. Each grid row is as tall as its taller block; a shorter block sits
+ * at the top of its cell. Rows end at their last character, and a row with
+ * nothing in either cell is blank.
+ * @param {string[][]} blocks - The blocks' rows (quadrantBlock()) in their
+ *   slots: top-left, top-right, bottom-left, bottom-right.
+ * @returns {string[]} The rows of the grid.
+ */
+function layOutQuadrantGrid([topLeft, topRight, bottomLeft, bottomRight]) {
+  const column = 1 + Math.max(0, ...[...topLeft, ...bottomLeft].map(row => row.length));
+  const rows = [];
+  for (const [left, right] of [[topLeft, topRight], [bottomLeft, bottomRight]]) {
+    for (let i = 0; i < Math.max(left.length, right.length); i++) {
+      rows.push(((left[i] ?? '').padEnd(column) + (right[i] ?? '')).trimEnd());
+    }
+  }
+  return rows;
 }
 
 /**
  * Splits lines into four quadrants (top-left/top-right/bottom-left/
  * bottom-right) by row and by a jagged cut down the middle (see
- * cutQuadrantLine()), shuffles the quadrants, then reassembles them into
- * rows, each half of the output separately (joinQuadrantHalf()), with white
- * space so every quadrant keeps its shape (the owner's comment on PR #110).
- * A left quadrant's fragments are left-aligned, with their jagged right edge.
- * A right quadrant's fragments keep their jagged left edge: each is indented
- * by how far right of the quadrant's leftmost fragment it started in its
- * line. Every fragment is trimmed and whole words only, and at least one
- * space separates the two sides, so no two words can glue together (#99,
- * which replaced the padded half-width columns of PRs #21 and #28 with a
- * jagged cut through the lines as they are).
+ * cutQuadrantLine()), makes each quadrant a block that keeps its shape
+ * (quadrantBlock()), shuffles the blocks into the four slots, and lays them
+ * out as a 2x2 grid of whole blocks (layOutQuadrantGrid()). Lines are never
+ * interleaved: each quadrant moves as one unit, every fragment by the same
+ * rows and columns (the owner's review on PR #110). Every fragment is trimmed
+ * and whole words only, and at least one space separates the two columns, so
+ * no two words can glue together (#99, which replaced the padded half-width
+ * columns of PRs #21 and #28 with a jagged cut through the lines as they are).
  *
  * Every line is cut, the last one too (the owner's second comment on PR
  * #110, which replaced PR #28's held-out last line). With n lines the top
  * quadrants take floor(n / 2) of them and the bottom ones the rest, so with
- * an odd count the bottom quadrants are a row taller. The quadrants still
- * shuffle freely, and each half of the output is as tall as the taller of
- * its two quadrants: a shorter one leaves empty fragments at the bottom of
- * its place, which joinQuadrantHalf() fills with white space. So the output
- * has n rows, or n + 1 when n is odd and each half holds one top and one
- * bottom quadrant.
+ * an odd count the bottom quadrants are a row taller. The blocks still
+ * shuffle freely, and each grid row is as tall as its taller block. So the
+ * output has n rows, or n + 1 when n is odd and each grid row holds one top
+ * and one bottom quadrant.
  *
  * For planCutUp() it also reports the cut as chunks: each line's left and
  * right fragment in order, with the order they appear in the result and the
@@ -214,37 +232,27 @@ function quadrantCut2D(lines, lineWidth) {
   lines.forEach((line, r) => {
     const half = r < midRow ? 'top' : 'bottom';
     const q = r < midRow ? 0 : 2;
-    const { left, right, rightStart, cut } = cutQuadrantLine(line, midCol, previousCut);
+    const { left, right, leftStart, rightStart, cut } = cutQuadrantLine(line, midCol, previousCut);
     previousCut = cut;
     quadrants[q].push(chunks.length);
     chunks.push(left);
     groups.push(`${half}-left`);
-    starts.push(0);
+    starts.push(leftStart);
     quadrants[q + 1].push(chunks.length);
     chunks.push(right);
     groups.push(`${half}-right`);
     starts.push(rightStart);
   });
 
-  // Each fragment's indent within its quadrant: 0 in a left quadrant, and in
-  // a right one how far right of the quadrant's leftmost fragment it started.
-  const indents = chunks.map(() => 0);
-  for (const quadrant of [quadrants[1], quadrants[3]]) {
-    const placed = quadrant.filter(i => chunks[i] !== '');
-    const leftmost = Math.min(...placed.map(i => starts[i]));
-    for (const i of placed) indents[i] = starts[i] - leftmost;
-  }
-  // Past the end of a shorter quadrant, its place in the half is empty.
-  const piece = i => (i === undefined ? { text: '', indent: 0 } : { text: chunks[i], indent: indents[i] });
+  const blocks = quadrants.map((quadrant, q) => quadrantBlock(quadrant.map(i => ({ text: chunks[i], start: starts[i] })), q % 2 === 1));
+  const slots = shuffle([0, 1, 2, 3]);
+  const rows = layOutQuadrantGrid(slots.map(q => blocks[q]));
 
-  const shuffled = shuffle(quadrants);
-
-  const rows = [];
   const order = [];
-  for (const [first, second] of [[shuffled[0], shuffled[1]], [shuffled[2], shuffled[3]]]) {
-    const places = Array.from({ length: Math.max(first.length, second.length) }, (_, row) => row);
-    for (const row of places) order.push(...[first[row], second[row]].filter(i => i !== undefined));
-    rows.push(...joinQuadrantHalf(places.map(row => piece(first[row])), places.map(row => piece(second[row]))));
+  for (const [left, right] of [[quadrants[slots[0]], quadrants[slots[1]]], [quadrants[slots[2]], quadrants[slots[3]]]]) {
+    for (let i = 0; i < Math.max(left.length, right.length); i++) {
+      order.push(...[left[i], right[i]].filter(index => index !== undefined));
+    }
   }
 
   return { rows, chunks, order, groups };

@@ -1209,9 +1209,9 @@ const tests = [
   {
     // The example is hand-written, so check it is what Quadrant does (#99):
     // the input's four quarters, cut with the jagged cut planCutUp() reports,
-    // each moved to a new place, and each half put back with white space so
-    // the quarters keep their shape (the owner's comment on PR #110).
-    name: 'the Quadrant help says the cut jags around words, and its example moves whole quarters of the input, put back with white space so each keeps its shape',
+    // each moved as a whole block to a new place in a 2x2 grid (the owner's
+    // review on PR #110).
+    name: 'the Quadrant help says the cut jags around words and the quarters move as whole blocks, and its example is the input quarters laid out as a 2x2 grid of whole blocks',
     run: async ({ page }) => {
       const { blocks, text } = await page.$eval('#helpDialog', dialog => {
         const section = [...dialog.querySelectorAll('.method-help')].find(s => /Quadrant/.test(s.textContent));
@@ -1219,6 +1219,7 @@ const tests = [
       });
       assert(/jags around any word/i.test(text), `the Quadrant help does not say the cut jags around words: ${text}`);
       assert(!/two columns/i.test(text), `the Quadrant help still describes two columns: ${text}`);
+      assert(/whole blocks/i.test(text), `the Quadrant help does not say the quarters move as whole blocks: ${text}`);
       const [input, output] = blocks;
       const lineWidth = Number(text.match(/width (\d+)/)[1]);
       const plan = planCutUp(input, 'quadrant', { lineWidth });
@@ -1235,21 +1236,22 @@ const tests = [
         quarters[piece.group][row] = input.slice(...piece.from);
         columns[piece.group][row] = piece.from[0] - input.lastIndexOf('\n', piece.from[0] - 1) - 1;
       }
-      // Each quarter's pieces as placed: a left quarter's at its left edge, a
-      // right quarter's indented as far as it was right of its leftmost piece.
+      // Each quarter as a block (the owner's review on PR #110): every piece at
+      // its column in its line, less the block's edge, which is column 0 for a
+      // left quarter and its leftmost piece for a right one.
       const placed = Object.fromEntries(QUADRANTS.map(q => {
-        const leftmost = Math.min(...columns[q].filter(c => c !== null));
-        return [q, quarters[q].map((text, i) => (text && q.endsWith('-right') ? ' '.repeat(columns[q][i] - leftmost) : '') + text)];
+        const edge = q.endsWith('-right') ? Math.min(...columns[q].filter(c => c !== null)) : 0;
+        return [q, quarters[q].map((text, i) => (text ? ' '.repeat(columns[q][i] - edge) : '') + text)];
       }));
       const arrangements = orderings(QUADRANTS).filter(order => {
+        // A 2x2 grid of whole blocks: the right column starts one column past
+        // the widest row of the left column, in both grid rows, and each grid
+        // row is as tall as its taller block.
+        const column = 1 + Math.max(...[...placed[order[0]], ...placed[order[2]]].map(row => row.length));
         const rows = [];
         for (const [first, second] of [order.slice(0, 2), order.slice(2)]) {
-          // A half is as tall as its taller quarter. The right side starts one
-          // column past the longest left side.
           const rowCount = Math.max(placed[first].length, placed[second].length);
-          const lefts = Array.from({ length: rowCount }, (_, i) => placed[first][i] ?? '');
-          const column = 1 + Math.max(...lefts.map(side => side.length));
-          lefts.forEach((side, i) => rows.push(placed[second][i] ? side.padEnd(column) + placed[second][i] : side));
+          for (let i = 0; i < rowCount; i++) rows.push(((placed[first][i] ?? '').padEnd(column) + (placed[second][i] ?? '')).trimEnd());
         }
         return rows.join('\n') === output;
       });
@@ -2885,6 +2887,47 @@ const tests = [
       }
     },
   })),
+  // Quadrant moves each quarter as one block (the owner's review on PR #110):
+  // halfway through the move, every piece of a quarter has moved by the same
+  // distance across and down, so the quarter keeps its shape. Some lines are
+  // indented, so a quarter's pieces don't all start at one column.
+  {
+    name: 'Quadrant moves each quarter as one block: halfway through the move, every piece of a quarter has moved by the same distance',
+    clock: 'paused',
+    run: async ({ page }) => {
+      const text = [
+        'one two three four five six seven eight nine ten eleven twelve thirteen',
+        '    fourteen fifteen sixteen seventeen eighteen nineteen twenty twenty-one',
+        'twenty-two twenty-three twenty-four twenty-five twenty-six twenty-seven',
+        '  twenty-eight twenty-nine thirty thirty-one thirty-two thirty-three',
+        'thirty-four thirty-five thirty-six thirty-seven thirty-eight thirty-nine',
+        '      forty forty-one forty-two forty-three forty-four forty-five forty-six',
+      ].join('\n');
+      const { stages } = cutStages('quadrant');
+      await page.fill('#input', text);
+      await seedPageRandom(page, 3);
+      await page.click(control('quadrant'));
+      const at = animationClock(page);
+      await at(stages.highlighted.mid);
+      const still = (await cutState(page)).layer;
+      await at(stages.move.mid);
+      const moving = (await cutState(page)).layer;
+      assert(still && moving, 'no layer');
+      const shifts = new Map();
+      for (const piece of still.pieces) {
+        const now = moving.pieces.find(p => p.from.join() === piece.from.join());
+        const shift = { x: now.box.left - piece.box.left, y: now.box.top - piece.box.top };
+        shifts.set(piece.group, [...(shifts.get(piece.group) ?? []), { shift, text: piece.text }]);
+      }
+      assert(shifts.size === 4, `${shifts.size} quarters have pieces`);
+      assert([...shifts.values()].some(list => list.some(({ shift }) => Math.abs(shift.x) > 1 || Math.abs(shift.y) > 1)), 'no quarter moved');
+      for (const [group, list] of shifts) {
+        const [first] = list;
+        const off = list.find(({ shift }) => Math.abs(shift.x - first.shift.x) > 0.5 || Math.abs(shift.y - first.shift.y) > 0.5);
+        assert(!off, `${group} does not move as one block: ${JSON.stringify(first.text)} moved by (${first.shift.x.toFixed(1)}, ${first.shift.y.toFixed(1)})px, ${JSON.stringify(off?.text)} by (${off?.shift.x.toFixed(1)}, ${off?.shift.y.toFixed(1)})px`);
+      }
+    },
+  },
   // A horizontal cut line spans the text, not the whole text area (PR #97).
   ...[{ width: 1280, height: 800, exact: true }, { ...PHONE, exact: false }].map(viewport => ({
     name: `at ${viewport.width}x${viewport.height}, each horizontal cut line starts at the text's left edge and ${viewport.exact ? 'ends at the right edge of the widest row of the text before the cut' : 'stays inside the text area'}`,

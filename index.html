@@ -158,7 +158,7 @@
         Cuts your text down the middle and across, and shuffles the four quarters.
         Lines longer than the line width are wrapped first.
         The cut down the middle jags around any word it would split, so every word stays whole.
-        The quarters go back together with white space, so each keeps its shape and its jagged edge.
+        The four quarters move as whole blocks into a 2&times;2 grid, padded with white space so each keeps its shape, so the result can be wider than your text.
       </p>
       <div class="example">
         <div><strong>Input (width 32):</strong>
@@ -168,8 +168,8 @@ park until dark, then went home
 to sleep.</pre>
         </div>
         <div><strong>Output:</strong>
-          <pre>then went home The cat sat on
-               in the sun. The
+          <pre>then went home    The cat sat on
+                  in the sun. The
 the mat and slept park until dark,
  dog ran in the   to sleep.</pre>
         </div>
