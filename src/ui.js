@@ -1,4 +1,4 @@
-import { planCutUp, smartWrap, wrapLongLines } from './cutup.js';
+import { planCutUp, reversePlan, smartWrap, wrapLongLines } from './cutup.js';
 import { DEFAULT_LINE_WIDTH, WIDTH_SLIDER_MIN, WIDTH_SLIDER_MAX, WIDTH_SLIDER_STEP, WIDTH_BUTTON_STEP, DEFAULT_INPUT_TEXT, COPY_STATUS_CLEAR_MS, WIKIPEDIA_STATUS_CLEAR_MS, TOOLTIP_HOVER_DELAY_MS, TOOLTIP_LONG_PRESS_MS, TOOLTIP_GAP_PX, TOOLTIP_EDGE_PX } from './constants.js';
 import { getSelectedMethod, setSelectedMethod, getSelectedWidth, setSelectedWidth } from './state.js';
 import { fetchRandomWikipediaText, appendSourceText } from './wikipedia.js';
@@ -67,28 +67,64 @@ export function initializeUI() {
   }
 
   // Every control that rewrites the textarea goes through here, so the text
-  // from just before the change can be undone. No change, no record.
-  function setInputText(newText) {
+  // from just before the change can be undone. No change, no record. A cut
+  // passes `{ plan }` as the animation, so Undo and Redo can play it (#96);
+  // every other change records none.
+  function setInputText(newText, animation = null) {
     skipCutAnimation();
     if (newText === inputEl.value) {
       return;
     }
-    history = record(history, inputEl.value);
+    history = record(history, inputEl.value, animation);
     inputEl.value = newText;
     updateHistoryButtons();
   }
 
+  // Plays a plan over the textarea, which must already hold plan.after. A
+  // plan that leaves the text as it was (Fold-In on 2 or 3 lines) has
+  // nothing to show, and reduced motion means no animation at all.
+  function playCut(plan) {
+    if (plan.pieces.length > 0 && plan.after !== plan.before && !reducedMotion.matches) {
+      cutAnimation = playCutAnimation(inputEl, plan);
+    }
+  }
+
+  // What Undo or Redo plays (#96): the cut backwards for Undo, forwards for
+  // Redo, but only while the text shown is where that cut left it and the
+  // text restored is where the cut started (Undo) or ended (Redo). After
+  // typing, or for a step that was not a cut, the text just changes.
+  function replayFor(step, shownText, direction) {
+    const plan = step.animation?.plan;
+    if (!plan) {
+      return null;
+    }
+    if (direction === 'undo') {
+      return shownText === plan.after && step.text === plan.input ? reversePlan(plan) : null;
+    }
+    return shownText === plan.input && step.text === plan.after ? plan : null;
+  }
+
   // Shared by Undo and Redo. The restored text was not produced by the
-  // last-pressed technique, so the selected-technique style is cleared.
-  function restoreFrom(step) {
+  // last-pressed technique, so the selected-technique style is cleared. As
+  // for a cut, the text changes first and the animation only draws over it.
+  function restoreFrom(step, direction) {
     skipCutAnimation();
     if (!step) {
       return;
     }
+    const replay = replayFor(step, inputEl.value, direction);
     history = step.history;
     inputEl.value = step.text;
     updateHistoryButtons();
     methodButtons.forEach(btn => btn.setAttribute('aria-pressed', 'false'));
+    // Logged, not thrown, as in performCutUp(): the text is already right.
+    try {
+      if (replay) {
+        playCut(replay);
+      }
+    } catch (error) {
+      console.error('Cut animation error:', error.message);
+    }
   }
 
   // Applies the currently selected method to the input textarea in place,
@@ -105,11 +141,8 @@ export function initializeUI() {
 
     try {
       const plan = planCutUp(text, getSelectedMethod(), { lineWidth: getSelectedWidth() });
-      setInputText(plan.after);
-      // A cut that leaves the text as it was (Fold-In on 2 or 3 lines) has nothing to show.
-      if (plan.pieces.length > 0 && plan.after !== plan.before && !reducedMotion.matches) {
-        cutAnimation = playCutAnimation(inputEl, plan);
-      }
+      setInputText(plan.after, { plan });
+      playCut(plan);
     } catch (error) {
       console.error('Cut-up error:', error.message);
     }
@@ -249,8 +282,8 @@ export function initializeUI() {
   });
 
   wrapButton.addEventListener('click', performWrap);
-  undoButton.addEventListener('click', () => restoreFrom(undo(history, inputEl.value)));
-  redoButton.addEventListener('click', () => restoreFrom(redo(history, inputEl.value)));
+  undoButton.addEventListener('click', () => restoreFrom(undo(history, inputEl.value), 'undo'));
+  redoButton.addEventListener('click', () => restoreFrom(redo(history, inputEl.value), 'redo'));
   copyButton.addEventListener('click', performCopy);
   // setInputText records the old text so Undo restores it, and skips
   // already-empty text so no history is recorded.

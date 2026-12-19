@@ -972,7 +972,7 @@ const historyTestCases = [
     check: () => {
       const texts = Array.from({ length: HISTORY_LIMIT + 2 }, (_, i) => `text ${i}`);
       let history = texts.reduce((acc, text) => record(acc, text), createHistory());
-      if (JSON.stringify(history.undo) !== JSON.stringify(texts.slice(-HISTORY_LIMIT))) {
+      if (JSON.stringify(history.undo.map(entry => entry.text)) !== JSON.stringify(texts.slice(-HISTORY_LIMIT))) {
         throw new Error(`undo stack ${JSON.stringify(history.undo)}, expected the newest ${HISTORY_LIMIT}`);
       }
       // Undo everything, newest first, then check redo is capped the same way.
@@ -989,8 +989,9 @@ const historyTestCases = [
       if (history.redo.length !== HISTORY_LIMIT) {
         throw new Error(`redo stack has ${history.redo.length} entries, expected ${HISTORY_LIMIT}`);
       }
-      const step = undo({ undo: ['x'], redo: Array(HISTORY_LIMIT).fill('old') }, 'newest');
-      if (step.history.redo.length !== HISTORY_LIMIT || step.history.redo.at(-1) !== 'newest') {
+      const entry = text => ({ text, animation: null });
+      const step = undo({ undo: [entry('x')], redo: Array(HISTORY_LIMIT).fill(entry('old')) }, 'newest');
+      if (step.history.redo.length !== HISTORY_LIMIT || step.history.redo.at(-1).text !== 'newest') {
         throw new Error(`redo at the limit: ${JSON.stringify(step.history.redo)}`);
       }
     },
@@ -1015,6 +1016,99 @@ const historyTestCases = [
       redo(undone.history, 'a');
       if (JSON.stringify(history) !== snapshot || JSON.stringify(undone.history) !== undoneSnapshot) {
         throw new Error('a history object was mutated');
+      }
+    },
+  },
+  // Each step can carry an animation (#96), which history.js stores and hands
+  // back without looking inside it.
+  {
+    name: 'record() stores each entry as { text, animation }, with null when no animation is given',
+    check: () => {
+      const animation = { plan: { before: 'a', after: 'b', pieces: [] } };
+      const withAnimation = record(createHistory(), 'before', animation);
+      const entry = withAnimation.undo.at(-1);
+      if (entry?.text !== 'before' || entry.animation !== animation) {
+        throw new Error(`record() with an animation stored ${JSON.stringify(entry)}`);
+      }
+      const without = record(createHistory(), 'before').undo.at(-1);
+      if (without?.text !== 'before' || without.animation !== null) {
+        throw new Error(`record() without an animation stored ${JSON.stringify(without)}`);
+      }
+      const explicitNull = record(createHistory(), 'before', null).undo.at(-1);
+      if (explicitNull?.animation !== null) {
+        throw new Error(`record() with null stored ${JSON.stringify(explicitNull)}`);
+      }
+    },
+  },
+  {
+    name: 'undo() and redo() return the animation stored with the step, which moves with its text between the stacks',
+    check: () => {
+      const animation = { plan: { before: 'before', after: 'after', pieces: [] } };
+      const undone = undo(record(createHistory(), 'before', animation), 'after');
+      if (undone?.text !== 'before' || undone.animation !== animation) {
+        throw new Error(`undo() returned ${JSON.stringify(undone && { text: undone.text, animation: undone.animation })}`);
+      }
+      const onRedo = undone.history.redo.at(-1);
+      if (undone.history.undo.length !== 0 || onRedo?.text !== 'after' || onRedo.animation !== animation) {
+        throw new Error(`after undo the stacks are ${JSON.stringify(undone.history)}`);
+      }
+      const redone = redo(undone.history, undone.text);
+      if (redone?.text !== 'after' || redone.animation !== animation) {
+        throw new Error(`redo() returned ${JSON.stringify(redone && { text: redone.text, animation: redone.animation })}`);
+      }
+      const onUndo = redone.history.undo.at(-1);
+      if (redone.history.redo.length !== 0 || onUndo?.text !== 'before' || onUndo.animation !== animation) {
+        throw new Error(`after redo the stacks are ${JSON.stringify(redone.history)}`);
+      }
+      const plain = undo(record(createHistory(), 'x'), 'y');
+      if (plain.animation !== null || redo(plain.history, plain.text).animation !== null) {
+        throw new Error('a step recorded without an animation came back with one');
+      }
+    },
+  },
+  {
+    name: 'with animations, each stack still keeps at most its limit of entries, the limit being the last parameter of record(), undo() and redo()',
+    check: () => {
+      const animations = [0, 1, 2, 3].map(i => ({ plan: { id: i } }));
+      const limit = 2;
+      let history = animations.reduce((acc, animation, i) => record(acc, `text ${i}`, animation, limit), createHistory());
+      if (history.undo.length !== limit || history.undo[0].animation !== animations[2] || history.undo[1].animation !== animations[3]) {
+        throw new Error(`the undo stack is ${JSON.stringify(history.undo)}, expected the newest ${limit}`);
+      }
+      let current = 'current';
+      for (let step = undo(history, current, limit); step; step = undo(history, current, limit)) {
+        history = step.history;
+        current = step.text;
+      }
+      if (history.redo.length !== limit || history.redo.map(entry => entry.animation).join() !== [animations[3], animations[2]].join()) {
+        throw new Error(`the redo stack is ${JSON.stringify(history.redo)}, expected ${limit} entries`);
+      }
+      const capped = redo({ undo: Array(limit).fill({ text: 'old', animation: null }), redo: [{ text: 'next', animation: animations[0] }] }, 'now', limit);
+      if (capped.history.undo.length !== limit || capped.history.undo.at(-1).text !== 'now' || capped.history.undo.at(-1).animation !== animations[0]) {
+        throw new Error(`redo at the limit: ${JSON.stringify(capped.history.undo)}`);
+      }
+      const defaultLimit = animations.reduce((acc, animation, i) => record(acc, `text ${i}`, animation), createHistory());
+      if (defaultLimit.undo.length !== Math.min(HISTORY_LIMIT, animations.length)) {
+        throw new Error(`with no limit passed the undo stack has ${defaultLimit.undo.length} entries, expected HISTORY_LIMIT (${HISTORY_LIMIT})`);
+      }
+    },
+  },
+  {
+    name: 'record(), undo() and redo() with animations mutate neither the history nor the animation passed in',
+    check: () => {
+      const animation = { plan: { before: 'a b', after: 'b a', pieces: [{ from: [0, 1], to: [2, 3], group: null }] } };
+      const animationSnapshot = JSON.stringify(animation);
+      const history = record(createHistory(), 'a b', animation);
+      const snapshot = JSON.stringify(history);
+      record(history, 'c', { plan: null });
+      const undone = undo(history, 'b a');
+      const undoneSnapshot = JSON.stringify(undone.history);
+      redo(undone.history, 'a b');
+      if (JSON.stringify(history) !== snapshot || JSON.stringify(undone.history) !== undoneSnapshot) {
+        throw new Error('a history object was mutated');
+      }
+      if (JSON.stringify(animation) !== animationSnapshot) {
+        throw new Error('the animation was mutated');
       }
     },
   },
@@ -1806,6 +1900,15 @@ function checkPlan(text, method, lineWidth) {
   if (plan.before !== before) {
     throw new Error(`before is ${JSON.stringify(plan.before)}, expected ${JSON.stringify(before)}`);
   }
+  checkPlanPieces(plan);
+  checkGroups(plan, method, lineWidth);
+  return plan;
+}
+
+// The checks every plan passes whatever made it: each piece reads the same in
+// both texts (ignoring whitespace), no two ranges overlap, and every
+// non-whitespace character of both texts is in a piece.
+function checkPlanPieces(plan) {
   for (const piece of plan.pieces) {
     const from = sliceOf(plan.before, piece.from);
     const to = sliceOf(plan.after, piece.to);
@@ -1818,8 +1921,6 @@ function checkPlan(text, method, lineWidth) {
   checkNoOverlap(plan.pieces.map(p => p.to), 'to');
   checkCovered(plan.before, plan.pieces.map(p => p.from), 'before');
   checkCovered(plan.after, plan.pieces.map(p => p.to), 'after');
-  checkGroups(plan, method, lineWidth);
-  return plan;
 }
 
 // The example from the owner's comment on PR #104, and the padded layout it
@@ -2082,6 +2183,71 @@ const planNoOpTestCases = PLAN_NO_OP_CASES.map(({ method, text, why }) => ({
   },
 }));
 
+// Undo plays a cut backwards from its plan reversed (#96): the pieces run
+// from where they are after the cut back to where they were before it.
+const planFields = plan => JSON.stringify({ before: plan.before, after: plan.after, pieces: plan.pieces });
+const reversePlanTestCases = [
+  {
+    name: 'reversePlan() is exported',
+    check: () => {
+      if (typeof cutupModule.reversePlan !== 'function') throw new Error('src/cutup.js does not export reversePlan()');
+    },
+  },
+  ...METHODS.flatMap(method => PLAN_INPUTS.map(({ name, text, lineWidth = 80 }) => ({
+    name: `${method} on ${name} at width ${lineWidth}: the reversed plan runs from after to before with each piece's from and to swapped and its group kept, passes the generic plan checks, reverses back to the plan, and leaves the plan as it was`,
+    check: () => {
+      for (const seed of PLAN_SEEDS) {
+        const plan = withSeededRandom(seed, () => cutupModule.planCutUp(text, method, { lineWidth }));
+        const snapshot = JSON.stringify(plan);
+        const reversed = cutupModule.reversePlan(plan);
+        if (JSON.stringify(plan) !== snapshot) throw new Error(`seed ${seed}: reversePlan() changed the plan passed in`);
+        if (reversed.before !== plan.after || reversed.after !== plan.before) {
+          throw new Error(`seed ${seed}: the reversed plan's before/after are not the plan's after/before`);
+        }
+        if (reversed.pieces.length !== plan.pieces.length) {
+          throw new Error(`seed ${seed}: ${reversed.pieces.length} reversed pieces for ${plan.pieces.length}`);
+        }
+        reversed.pieces.forEach((piece, i) => {
+          const original = plan.pieces[i];
+          if (piece.from.join() !== original.to.join() || piece.to.join() !== original.from.join() || piece.group !== original.group) {
+            throw new Error(`seed ${seed}: reversed piece ${i} is ${JSON.stringify(piece)}, from ${JSON.stringify(original)}`);
+          }
+        });
+        try {
+          // As in checkPlan(), a plan with no pieces is a cut with nothing to
+          // cut: its texts are equal and there is nothing to cover.
+          if (plan.pieces.length === 0) {
+            if (reversed.before !== reversed.after) throw new Error('no pieces, but before and after differ');
+          } else {
+            checkPlanPieces(reversed);
+          }
+        } catch (error) {
+          throw new Error(`seed ${seed}: the reversed plan: ${error.message}`);
+        }
+        const twice = cutupModule.reversePlan(reversed);
+        if (planFields(twice) !== planFields(plan)) {
+          throw new Error(`seed ${seed}: reversing twice gave ${planFields(twice).slice(0, 200)}`);
+        }
+        if (JSON.stringify(plan) !== snapshot) throw new Error(`seed ${seed}: changing or reversing the reversed plan changed the plan`);
+      }
+    },
+  }))),
+  {
+    name: 'reversePlan() shares no arrays with the plan passed in, so changing one cannot change the other',
+    check: () => {
+      const plan = withSeededRandom(1, () => cutupModule.planCutUp('one\ntwo\nthree\nfour\nfive', 'fold-in', { lineWidth: 80 }));
+      const snapshot = JSON.stringify(plan);
+      const reversed = cutupModule.reversePlan(plan);
+      if (reversed.pieces === plan.pieces) throw new Error('the reversed plan shares its pieces array');
+      for (const piece of reversed.pieces) {
+        piece.from[0] = -1;
+        piece.to[0] = -1;
+      }
+      if (JSON.stringify(plan) !== snapshot) throw new Error('changing the reversed pieces changed the plan');
+    },
+  },
+];
+
 // The cut animation (#82): one staged animation for every technique, slowed
 // down at the owner's request on PR #97. A cut with lines draws them first,
 // highlights the pieces and clears the lines before the pieces move; a cut
@@ -2155,7 +2321,7 @@ function runCutAnimationTests() {
 }
 
 function runPlanTests() {
-  return runCheckCases('CUT PLAN TESTS', [...planTestCases, ...planNoOpTestCases]);
+  return runCheckCases('CUT PLAN TESTS', [...planTestCases, ...planNoOpTestCases, ...reversePlanTestCases]);
 }
 
 export {
