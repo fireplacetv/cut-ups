@@ -157,7 +157,8 @@
       <p>
         Cuts your text down the middle and across, and shuffles the four quarters.
         Lines longer than the line width are wrapped first.
-        The cut down the middle jags around any word it would split, so every word stays whole and each half keeps its ragged edge.
+        The cut down the middle jags around any word it would split, so every word stays whole.
+        The quarters go back together with white space, so each keeps its shape and its jagged edge.
       </p>
       <div class="example">
         <div><strong>Input (width 32):</strong>
@@ -168,9 +169,9 @@ to sleep.</pre>
         </div>
         <div><strong>Output:</strong>
           <pre>then went home The cat sat on
-in the sun. The
+               in the sun. The
 the mat and slept park until dark,
-dog ran in the to sleep.</pre>
+ dog ran in the   to sleep.</pre>
         </div>
       </div>
     </div>
@@ -258,7 +259,7 @@ ran.</pre>
     <ul>
       <li><strong>Layer techniques:</strong> each result replaces your text, so apply another method to it, for example Word Scramble then Sentence Shuffle.</li>
       <li><strong>Try different source texts:</strong> prose, lists, recipes or song lyrics all cut up differently.</li>
-      <li><strong>Even out Quadrant's rows:</strong> Wrap Text reflows the jagged rows Quadrant leaves into even lines.</li>
+      <li><strong>Tidy Quadrant's white space:</strong> Wrap Text reflows the spaced-out quarters Quadrant leaves into even lines.</li>
     </ul>
     </div>
   </dialog>

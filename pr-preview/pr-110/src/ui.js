@@ -116,7 +116,7 @@ export function initializeUI() {
   }
 
   // Reflows the input textarea to the selected width and tidies its
-  // whitespace (e.g. the jagged rows a quadrant cut leaves), in place.
+  // whitespace (e.g. the white space a quadrant cut leaves), in place.
   function performWrap() {
     const text = inputEl.value;
     if (!text.trim()) {
