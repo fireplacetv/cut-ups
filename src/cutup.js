@@ -16,9 +16,11 @@ function describeArgument(value) {
 
 /**
  * Whether the character at index i ends a sentence: a terminator (. ! ?)
- * followed by whitespace or end-of-string, unless the word it ends is in
- * SENTENCE_ABBREVIATIONS ("Dr.") or the next non-space character is a
- * lowercase letter ("Wait... then go.").
+ * followed by whitespace or end-of-string, whatever comes next ("Wait... then
+ * go." is two sentences), unless the word it ends is in
+ * SENTENCE_ABBREVIATIONS ("Dr."). The rule looks only at the word itself, not
+ * at the word after it, so cut-ups, which keep every word whole, keep every
+ * sentence boundary and can be chained (#106).
  * @param {string} text
  * @param {number} i
  * @returns {boolean}
@@ -26,10 +28,8 @@ function describeArgument(value) {
 function endsSentenceAt(text, i) {
   if (!'.!?'.includes(text[i])) return false;
 
-  let next = i + 1;
+  const next = i + 1;
   if (next < text.length && !/\s/.test(text[next])) return false;
-  while (next < text.length && /\s/.test(text[next])) next++;
-  if (next < text.length && /\p{Ll}/u.test(text[next])) return false;
 
   let wordStart = i;
   while (wordStart > 0 && !/\s/.test(text[wordStart - 1])) wordStart--;
@@ -57,11 +57,10 @@ function tokenize(text, unit) {
 
     case 'sentence': {
       // Walk character by character and end a sentence wherever
-      // endsSentenceAt() says so: at a terminator (. ! ?) followed by
+      // endsSentenceAt() says so: at every terminator (. ! ?) followed by
       // whitespace or end-of-string, except after an abbreviation from
-      // SENTENCE_ABBREVIATIONS ("Dr. Smith") or before a lowercase letter
-      // ("Wait... then go."). A period inside a token ("3.5") is not followed
-      // by whitespace, so it never ends a sentence.
+      // SENTENCE_ABBREVIATIONS ("Dr. Smith"). A period inside a token ("3.5")
+      // is not followed by whitespace, so it never ends a sentence.
       const sentences = [];
       let current = '';
       for (let i = 0; i < text.length; i++) {
