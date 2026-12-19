@@ -1,7 +1,7 @@
 // Default wrap width (in characters) used by smartWrap and the quadrant method.
 export const DEFAULT_LINE_WIDTH = 80;
 // Smallest lineWidth cutUp() accepts, for every method. Quadrant no longer
-// uses it: it cuts at the middle of its text's average line (PR #110).
+// uses it: it cuts at the middle of its text's median line length (PR #110).
 export const MIN_LINE_WIDTH = 4;
 // Smallest width smartWrap() accepts.
 export const MIN_WRAP_WIDTH = 1;

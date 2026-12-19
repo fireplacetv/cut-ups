@@ -493,9 +493,9 @@ function checkQuadrantAsIs(input, plan, where) {
 // that make shuffle() put the quadrants (A top-left, B top-right, C
 // bottom-left, D bottom-right) in its slots: top-left, top-right, then
 // bottom-left, bottom-right. Taking the text as it is (owner on PR #110)
-// moved the cut to half the mean line length and kept the spaces at each
-// cut, so the outputs are those layouts with the new cut. The first is the
-// help example in index.html.
+// moved the cut to half the median line length (owner on PR #110) and kept
+// the spaces at each cut, so the outputs are those layouts with the new cut.
+// The first is the help example in index.html.
 const QUADRANT_FIVE_LINES = [
   'one two three four five six seven',
   'eight nine ten eleven twelve',
@@ -505,18 +505,18 @@ const QUADRANT_FIVE_LINES = [
 ].join('\n');
 const QUADRANT_GRID_EXAMPLES = [
   {
-    name: 'the help example (mean line length 25.5, cut column 12), slots D A / B C',
+    name: 'the help example (median line length 30.5, cut column 15), slots D A / B C',
     input: 'The cat sat on the mat and slept\nin the sun. The dog ran in the\npark until dark, then went home\nto sleep.',
     random: [0.6, 0.5, 0.1],
     output: [
-      'dark, then went home The cat sat ',
-      '                     in the sun. ',
-      'on the mat and slept park until ',
-      'The dog ran in the   to sleep.',
+      ' then went home   The cat sat on ',
+      '                  in the sun. The',
+      'the mat and slept park until dark,',
+      ' dog ran in the   to sleep.',
     ].join('\n'),
   },
   {
-    name: 'five lines (mean line length 32.4, cut column 16), slots D A / B C',
+    name: 'five lines (median line length 33, cut column 16), slots D A / B C',
     input: QUADRANT_FIVE_LINES,
     random: [0.6, 0.5, 0.1],
     output: [
@@ -529,7 +529,7 @@ const QUADRANT_GRID_EXAMPLES = [
     ].join('\n'),
   },
   {
-    name: 'five lines (mean line length 32.4, cut column 16), slots C B / A D',
+    name: 'five lines (median line length 33, cut column 16), slots C B / A D',
     input: QUADRANT_FIVE_LINES,
     random: [0.9, 0.1, 0.6],
     output: [
@@ -543,8 +543,8 @@ const QUADRANT_GRID_EXAMPLES = [
   },
   {
     // Leading, trailing and doubled spaces, a tab and a whitespace-only line,
-    // all kept where they were in their quadrant (mean of the three lines
-    // with text 15.3, cut column 7; the whitespace-only line goes left whole).
+    // all kept where they were in their quadrant (median of the three lines
+    // with text 14, cut column 7; the whitespace-only line goes left whole).
     name: 'text with leading, trailing and doubled spaces, a tab and a whitespace-only line, slots D A / B C',
     input: '  lead  and  double\ntrail here   \n    \nlast  line\tend',
     random: [0.6, 0.5, 0.1],
@@ -574,13 +574,13 @@ function withRandomSequence(numbers, fn) {
 
 // Fixed inputs and each line's expected left fragment, and right fragment
 // where it matters, as the words on each side (the pieces). Quadrant cuts at
-// half the mean length of the lines with text (owner on PR #110), so each
-// text ends with a line that brings that mean to 20 and the cut column to
-// 10, as the line width of 20 did before. That last line is not checked.
+// half the median length of the lines with text (owner on PR #110), so each
+// text ends with one more line of 20 characters than it has lines with text:
+// those make the median 20 and the cut column 10, as the line width of 20
+// did before. The added lines are not checked.
 function withCutColumn10(text) {
-  const counted = text.split('\n').filter(line => /\S/.test(line));
-  const length = 20 * (counted.length + 1) - counted.reduce((sum, line) => sum + line.length, 0);
-  return `${text}\nlast ${'x'.repeat(length - 5)}`;
+  const counted = text.split('\n').filter(line => /\S/.test(line)).length;
+  return [text, ...Array(counted + 1).fill(`last ${'x'.repeat(15)}`)].join('\n');
 }
 const QUADRANT_CUT_CASES = [
   {
@@ -704,27 +704,62 @@ const quadrantWordIntegrityTestCases = [
       checkQuadrantAsIs(text, plan, 'width 20');
     },
   },
-  {
-    name: 'quadrant cuts at half the mean length of the lines with text, whatever the line width: the same text at widths 20 and 80 is cut the same',
-    check: () => {
+  ...[
+    {
       // Lines of 30 characters, a blank and a whitespace-only line, which
       // don't count: the cut column is 15, not 10 or 40.
-      const text = 'the first line has thirty char\nanother line with thirty chars\n\n   \nand this one is thirty as well\na last line that is thirty too';
-      const lines = text.split('\n');
+      name: 'quadrant cuts at half the median length of the lines with text, whatever the line width: the same text at widths 20 and 80 is cut the same',
+      lines: ['the first line has thirty char', 'another line with thirty chars', '', '   ', 'and this one is thirty as well', 'a last line that is thirty too'],
+      midCol: 15,
+    },
+    {
+      // Four lines of 40 and one of 4: the median is 40 (cut column 20),
+      // where the mean, 32.8, would give 16.
+      name: 'quadrant cuts at half the median line length, not the mean: four long lines and one very short one, at widths 20 and 80',
+      lines: [
+        'a long line of forty characters, exactly',
+        'another line forty characters long here.',
+        'the third line, forty characters as well',
+        'and a fourth line of forty characters ok',
+        'tiny',
+      ],
+      midCol: 20,
+    },
+    {
+      // An even count of lines with text, 6, 30, 36 and 80 long: the median
+      // is the mean of the middle two, 33 (cut column 16), not 30 or 36
+      // (15 or 18), and not the mean, 38 (19). The blank line doesn't count.
+      name: 'quadrant cuts at half the median line length, with an even count of lines the mean of the middle two, at widths 20 and 80',
+      lines: [
+        'a cat.',
+        'the second line is thirty long',
+        '',
+        'a third line that is thirty-six char',
+        'and the longest line is eighty characters long, much longer than the other three',
+      ],
+      midCol: 16,
+    },
+  ].map(({ name, lines, midCol }) => ({
+    name,
+    check: () => {
+      if (quadrantMidColumnForTest(lines) !== midCol) {
+        throw new Error(`the test's cut column is ${quadrantMidColumnForTest(lines)}, expected ${midCol}`);
+      }
+      const text = lines.join('\n');
       const cuts = quadrantCutColumnsForTest(lines);
       const plans = [20, 80].map(lineWidth => withSeededRandom(9, () => cutupModule.planCutUp(text, 'quadrant', { lineWidth })));
       for (const plan of plans) {
         const lefts = quadrantFragments(plan).map(f => f.left);
         const expected = lines.map((line, r) => line.slice(0, cuts[r]).trim());
         if (JSON.stringify(lefts) !== JSON.stringify(expected)) {
-          throw new Error(`left fragments are ${JSON.stringify(lefts)}, expected ${JSON.stringify(expected)} (cut column 15)`);
+          throw new Error(`left fragments are ${JSON.stringify(lefts)}, expected ${JSON.stringify(expected)} (cut column ${midCol})`);
         }
       }
       if (plans[0].after !== plans[1].after) {
         throw new Error(`widths 20 and 80 give different results:\n${plans[0].after}\n---\n${plans[1].after}`);
       }
     },
-  },
+  })),
   {
     name: 'quadrant run on its own output four times keeps every character as it is, and each result is a whole-block grid of the text it cut',
     check: () => {
@@ -1629,12 +1664,14 @@ const PLAN_INPUTS = [
 ];
 const QUADRANT_GROUPS = ['top-left', 'top-right', 'bottom-left', 'bottom-right'];
 const PLAN_SEEDS = [1, 2, 3, 42, 1234];
-// Quadrant's nominal cut column (owner on PR #110): half the mean length of
-// the lines that aren't blank or whitespace-only, at least 1.
+// Quadrant's nominal cut column (owner on PR #110): half the median length
+// of the lines that aren't blank or whitespace-only (with an even count, the
+// mean of the middle two), at least 1.
 function quadrantMidColumnForTest(lines) {
-  const counted = lines.filter(line => /\S/.test(line));
-  const mean = counted.reduce((sum, line) => sum + line.length, 0) / counted.length;
-  return Math.max(1, Math.floor(mean / 2));
+  const lengths = lines.filter(line => /\S/.test(line)).map(line => line.length).sort((a, b) => a - b);
+  const middle = Math.floor(lengths.length / 2);
+  const median = lengths.length % 2 === 1 ? lengths[middle] : (lengths[middle - 1] + lengths[middle]) / 2;
+  return Math.max(1, Math.floor(median / 2));
 }
 
 // The column Quadrant cuts each line at (#99), worked out here from the rule
