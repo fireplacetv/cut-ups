@@ -186,10 +186,15 @@ textarea:focus-visible {
 /* Textarea: monospace because the quadrant method's columns depend on it.
    It can't be resized, since the page is exactly the screen's height, and
    overscroll-behavior: contain keeps scrolling past its end from moving the
-   page. */
+   page. Lines never wrap for display: each line of the text is one row, and
+   a wider one scrolls the textarea sideways, so Quadrant's columns and the
+   line methods' lines read as they are (#112). */
 textarea {
   flex: 1;
   min-height: 0;
+  white-space: pre;
+  overflow-wrap: normal;
+  overflow-x: auto;
   padding: 12px;
   border: 1px solid var(--ink);
   border-radius: var(--radius);

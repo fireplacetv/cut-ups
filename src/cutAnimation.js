@@ -53,7 +53,7 @@ const WITHOUT_LINES = timelineOf(CUT_STAGES_WITHOUT_LINES);
  *   more than once and after it has ended.
  */
 export function playCutAnimation(textarea, plan) {
-  const { layer, stage, textWidth } = buildLayer(textarea);
+  const { layer, stage } = buildLayer(textarea);
   const width = { outer: textarea.offsetWidth, inner: textarea.clientWidth };
   let height = textarea.clientHeight;
   let frame = null;
@@ -81,7 +81,7 @@ export function playCutAnimation(textarea, plan) {
   }
 
   try {
-    scene = layOut(stage, viewOf(textarea, textWidth), plan, layer);
+    scene = layOut(stage, viewOf(textarea), plan, layer);
     textarea.classList.add(UNDER_LAYER_CLASS);
     textarea.addEventListener('scroll', follow, { passive: true });
     resizes = new ResizeObserver(() => {
@@ -99,7 +99,7 @@ export function playCutAnimation(textarea, plan) {
       height = textarea.clientHeight;
       stage.replaceChildren();
       follow();
-      scene = layOut(stage, viewOf(textarea, textWidth), plan, layer, scene.timeline);
+      scene = layOut(stage, viewOf(textarea), plan, layer, scene.timeline);
       if (scene.tick(performance.now() - start)) {
         end();
       }
@@ -167,13 +167,13 @@ function buildLayer(textarea) {
 
   layer.append(stage);
   textarea.after(layer);
-  return { layer, stage, textWidth: width };
+  return { layer, stage };
 }
 
-// The part of the stage on screen, in the stage's own coordinates, and how wide its text is.
-function viewOf(textarea, width) {
+// The rows of the stage on screen, in the stage's own coordinates.
+function viewOf(textarea) {
   const top = textarea.scrollTop - (parseFloat(getComputedStyle(textarea).paddingTop) || 0);
-  return { top, bottom: top + textarea.clientHeight, width };
+  return { top, bottom: top + textarea.clientHeight };
 }
 
 // Lays out what the layer shows and returns its timeline, the stages it
@@ -332,7 +332,9 @@ const lastText = (text, end) => {
 // Only pieces with a group count, each in the row (line of `before`) its
 // text starts on. Where no group of the rows above is in the rows below, a
 // horizontal line runs between them, from the text's left edge to the right
-// edge of its widest row, rowsRight(). All the rows above and below count,
+// edge of its widest row, rowsRight(), even past the text area's side, as the
+// text area scrolls sideways instead of wrapping (#112) and the layer clips
+// what it can't show. All the rows above and below count,
 // not just the two either side: a Quadrant result cut again has rows that
 // hold one side only, and a left-only row next to a right-only row is not a
 // cut (owner on the PR #110 preview). Fold-In's halves and Quadrant's top and
@@ -397,7 +399,7 @@ function cutLines(before, byFrom, at, view, rowsRight) {
     const lastAbove = at(lastText(before, rows[i - 1][rows[i - 1].length - 1].from[1]));
     const firstBelow = at(firstText(before, rows[i][0].from[0]));
     const y = (lastAbove.bottom + firstBelow.y) / 2;
-    width ??= Math.min(rowsRight(), view.width);
+    width ??= rowsRight();
     lines.push({ orientation: 'horizontal', left: 0, top: y - CUT_LINE_PX / 2, width, height: CUT_LINE_PX });
   }
 
