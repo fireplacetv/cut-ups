@@ -231,7 +231,7 @@ const smartWrapTestCases = [
     },
   },
   {
-    // Quadrant pads with spaces, so its output is the main thing Wrap Text tidies.
+    // Wrap Text reflows Quadrant's spaced-out rows into even lines.
     name: 'wrapped quadrant output at width 40 has no whitespace-only line and keeps every word',
     input: (() => {
       const quadrantInput = 'The quick brown fox jumps over the lazy dog. A journey of a thousand miles ' +
@@ -289,8 +289,7 @@ function runSmartWrapTests() {
 // Guards against regressing the fix for reassemble()'s missing 'quadrant'
 // case, which previously fell through to the default `chunks.join('')` and
 // concatenated grid rows with no separator at all — losing every row break
-// and gluing words together wherever a row filled exactly to its padded
-// width. See tests below for the direct reassemble() check and an
+// and gluing words together across rows. See tests below for the direct reassemble() check and an
 // integration check that cutUp('quadrant') produces real line breaks.
 const reassembleTestCases = [
   {
@@ -344,21 +343,25 @@ function runReassembleTests() {
   return failed === 0;
 }
 
-// Guards against regressing the prepareQuadrantLines() fix for quadrant's
-// word-splitting bug: quadrantCut2D() cuts each line at a fixed character
-// column, which used to frequently land in the middle of a word (or, in an
-// earlier version of the fix, glue two adjacent words together with no
-// separator when a half-line filled exactly to its wrap width). Each case
-// runs cutUp('quadrant') many times across a spread of widths and asserts
-// every whitespace-separated token in the output is one of the known
-// vocabulary words - a corrupted (split or glued) token won't match any of
-// them. The vocabulary words are chosen so no two can concatenate into a
-// third: this is not an exhaustive check, but exact-match golden strings
-// aren't possible since quadrantCut2D()'s quadrant shuffle is randomized.
+// Quadrant (#99) cuts the lines of wrapLongLines(text, lineWidth) down the
+// middle, moves the cut around any word it would split, and lays the four
+// quadrants out as a 2x2 grid of whole blocks, padded so every quadrant keeps
+// its shape (the owner's review on PR #110). PRs #21 and #28 fixed split words and glued words in
+// the old padded layout; these cases keep them fixed. Every line is cut, the
+// last one too, so an odd count can give one more row (the owner's second
+// comment on PR #110 replaced #28's held-out last line).
+// The seeded runs cut random texts at every width from 4 to 120 and check
+// every whitespace-separated token of the output is one of the known
+// vocabulary words - a split or glued token won't match any of them. The
+// vocabulary words are chosen so no two can concatenate into a third: this is
+// not an exhaustive check, but exact-match golden strings aren't possible
+// since quadrantCut2D()'s quadrant shuffle is randomized.
 const QUADRANT_VOCAB = [
   'alpha', 'beta', 'gamma', 'delta', 'epsilon', 'zeta', 'eta', 'theta',
   'iota', 'kappa', 'lambda', 'sigma', 'omega', 'quokka', 'narwhal',
 ];
+const QUADRANT_WIDTHS = Array.from({ length: 120 - 4 + 1 }, (_, i) => 4 + i);
+const QUADRANT_SEEDS = [1, 2, 3];
 
 function randomQuadrantText(wordCount) {
   const words = [];
@@ -368,107 +371,440 @@ function randomQuadrantText(wordCount) {
   return words.join(' ');
 }
 
+// Random-vocabulary text with line breaks of its own, as a person might type
+// or paste it: blank lines, whitespace-only lines, leading and trailing
+// spaces, doubled spaces and tabs between words, and lines of any length.
+// Quadrant takes it as it is (owner on PR #110), so every character of it
+// must come through.
+function randomQuadrantLines(wordCount) {
+  const spaces = () => ' '.repeat(1 + Math.floor(Math.random() * 4));
+  return randomQuadrantText(wordCount).split(' ').reduce((text, word, i) => {
+    if (i === 0) return word;
+    const r = Math.random();
+    let gap = ' ';
+    if (r < 0.05) gap = '\n\n';
+    else if (r < 0.08) gap = `\n${spaces()}\n`;
+    else if (r < 0.25) gap = `${Math.random() < 0.3 ? spaces() : ''}\n${Math.random() < 0.3 ? spaces() : ''}`;
+    else if (r < 0.3) gap = '  ';
+    else if (r < 0.32) gap = '\t';
+    return text + gap + word;
+  }, '');
+}
+
+// Calls check once per seeded run: each seed, each width from 4 to 120, and
+// texts long enough to make several lines: one already broken into lines of
+// at most lineWidth, and one with lines of its own of any length. Quadrant
+// cuts both as they are.
+function forEachQuadrantRun(check) {
+  for (const seed of QUADRANT_SEEDS) {
+    withSeededRandom(seed, () => {
+      for (const lineWidth of QUADRANT_WIDTHS) {
+        for (let trial = 0; trial < 3; trial++) {
+          const wordCount = Math.ceil(lineWidth / 2) + 10 + trial * 15;
+          for (const input of [wrapLongLines(randomQuadrantText(wordCount), lineWidth), randomQuadrantLines(wordCount)]) {
+            const plan = cutupModule.planCutUp(input, 'quadrant', { lineWidth });
+            check({ input, lineWidth, plan, result: plan.after, where: `seed ${seed}, lineWidth ${lineWidth}, input ${JSON.stringify(input)}` });
+          }
+        }
+      }
+    });
+  }
+}
+
+// Each line of plan.before's left and right fragment, read from the pieces
+// and their groups; '' where a line has no such piece.
+function quadrantFragments(plan) {
+  const fragments = plan.before.split('\n').map(() => ({ left: '', right: '' }));
+  for (const piece of plan.pieces) {
+    if (piece.group === null) continue;
+    const { line } = lineAndColumn(plan.before, piece.from[0]);
+    fragments[line][piece.group.endsWith('-left') ? 'left' : 'right'] = sliceOf(plan.before, piece.from);
+  }
+  return fragments;
+}
+
+// Every order of items.
+const orderingsOf = items => (items.length <= 1 ? [items] : items.flatMap((item, i) => orderingsOf([...items.slice(0, i), ...items.slice(i + 1)]).map(rest => [item, ...rest])));
+
+// The result Quadrant gives for text with the quadrants (0 top-left, 1
+// top-right, 2 bottom-left, 3 bottom-right) in `slots` (top-left, top-right,
+// bottom-left, bottom-right), worked out here from the rules rather than from
+// cutup.js (owner on PR #110). The lines are the text's own, each cut at
+// quadrantCutColumnsForTest() with nothing trimmed. Each quadrant is a block:
+// a left one from column 0, a right one from its smallest cut column among
+// its non-empty fragments, so every character keeps its column in its block.
+// The right column starts at W + 1, W being the widest row of the left
+// column, and each grid row is as tall as its taller block. Padding goes only
+// before a right cell's row, so no row ends in padding.
+function quadrantLayoutForTest(text, slots) {
+  const lines = text.split('\n');
+  const cuts = quadrantCutColumnsForTest(lines);
+  const top = Math.floor(lines.length / 2);
+  const blocks = [[], [], [], []];
+  lines.forEach((line, r) => {
+    const q = r < top ? 0 : 2;
+    blocks[q].push(line.slice(0, cuts[r]));
+    blocks[q + 1].push({ text: line.slice(cuts[r]), cut: cuts[r] });
+  });
+  for (const q of [1, 3]) {
+    const edge = Math.min(...blocks[q].filter(f => f.text !== '').map(f => f.cut));
+    blocks[q] = blocks[q].map(f => (f.text === '' ? '' : ' '.repeat(f.cut - edge) + f.text));
+  }
+  const [topLeft, topRight, bottomLeft, bottomRight] = slots.map(q => blocks[q]);
+  const column = 1 + Math.max(0, ...[...topLeft, ...bottomLeft].map(row => row.length));
+  const rows = [];
+  for (const [left, right] of [[topLeft, topRight], [bottomLeft, bottomRight]]) {
+    for (let i = 0; i < Math.max(left.length, right.length); i++) {
+      const [l, r] = [left[i] ?? '', right[i] ?? ''];
+      rows.push(r === '' ? l : l.padEnd(column) + r);
+    }
+  }
+  return rows.join('\n');
+}
+
+// Checks plan is Quadrant's cut of `input` as it is: before is the input, the
+// result is one of the 24 layouts quadrantLayoutForTest() allows (so every
+// quadrant moved as one block and every character kept its column in it),
+// and the result holds every character of the input, spaces and tabs
+// included, plus padding spaces only.
+function checkQuadrantAsIs(input, plan, where) {
+  if (plan.before !== input) {
+    throw new Error(`${where}: before is ${JSON.stringify(plan.before)}, not the input as it is`);
+  }
+  if (input.split('\n').length < 2) {
+    if (plan.after !== input) throw new Error(`${where}: one line, but the result is not the input`);
+    return;
+  }
+  const layouts = orderingsOf([0, 1, 2, 3]).map(slots => quadrantLayoutForTest(input, slots));
+  if (!layouts.includes(plan.after)) {
+    throw new Error(`${where}: the result is not the input's quadrants as whole blocks in a grid: ${JSON.stringify(plan.after)}`);
+  }
+  const counts = text => [...text.replace(/\n/g, '')].reduce((map, c) => map.set(c, (map.get(c) ?? 0) + 1), new Map());
+  const [given, got] = [counts(input), counts(plan.after)];
+  for (const c of new Set([...given.keys(), ...got.keys()])) {
+    const [had, has] = [given.get(c) ?? 0, got.get(c) ?? 0];
+    if (c === ' ' ? has < had : has !== had) {
+      throw new Error(`${where}: the input has ${had} of ${JSON.stringify(c)}, the result ${has}: ${JSON.stringify(plan.after)}`);
+    }
+  }
+}
+
+// The outputs the owner approved on PR #110, each with the random numbers
+// that make shuffle() put the quadrants (A top-left, B top-right, C
+// bottom-left, D bottom-right) in its slots: top-left, top-right, then
+// bottom-left, bottom-right. Taking the text as it is (owner on PR #110)
+// moved the cut to half the median line length (owner on PR #110) and kept
+// the spaces at each cut, so the outputs are those layouts with the new cut.
+// The first is the help example in index.html.
+const QUADRANT_FIVE_LINES = [
+  'one two three four five six seven',
+  'eight nine ten eleven twelve',
+  'thirteen fourteen fifteen sixteen',
+  'seventeen eighteen nineteen twenty',
+  'twenty-one twenty-two twenty-three',
+].join('\n');
+const QUADRANT_GRID_EXAMPLES = [
+  {
+    name: 'the help example (median line length 30.5, cut column 15), slots D A / B C',
+    input: 'The cat sat on the mat and slept\nin the sun. The dog ran in the\npark until dark, then went home\nto sleep.',
+    random: [0.6, 0.5, 0.1],
+    output: [
+      ' then went home   The cat sat on ',
+      '                  in the sun. The',
+      'the mat and slept park until dark,',
+      ' dog ran in the   to sleep.',
+    ].join('\n'),
+  },
+  {
+    name: 'five lines (median line length 33, cut column 16), slots D A / B C',
+    input: QUADRANT_FIVE_LINES,
+    random: [0.6, 0.5, 0.1],
+    output: [
+      ' fifteen sixteen   one two three four',
+      '  nineteen twenty  eight nine ten ',
+      '     twenty-three',
+      '    five six seven thirteen fourteen',
+      'eleven twelve      seventeen eighteen',
+      '                   twenty-one twenty-two',
+    ].join('\n'),
+  },
+  {
+    name: 'five lines (median line length 33, cut column 16), slots C B / A D',
+    input: QUADRANT_FIVE_LINES,
+    random: [0.9, 0.1, 0.6],
+    output: [
+      'thirteen fourteen         five six seven',
+      'seventeen eighteen    eleven twelve',
+      'twenty-one twenty-two',
+      'one two three four     fifteen sixteen',
+      'eight nine ten          nineteen twenty',
+      '                           twenty-three',
+    ].join('\n'),
+  },
+  {
+    // Leading, trailing and doubled spaces, a tab and a whitespace-only line,
+    // all kept where they were in their quadrant (median of the three lines
+    // with text 14, cut column 7; the whitespace-only line goes left whole).
+    name: 'text with leading, trailing and doubled spaces, a tab and a whitespace-only line, slots D A / B C',
+    input: '  lead  and  double\ntrail here   \n    \nlast  line\tend',
+    random: [0.6, 0.5, 0.1],
+    output: [
+      `${' '.repeat(14)}  lead `,
+      `line\tend${' '.repeat(6)}trail `,
+      '  and  double     ',
+      `here   ${' '.repeat(7)}last  `,
+    ].join('\n'),
+  },
+];
+
+// Replaces Math.random with a fixed list of numbers while fn runs.
+function withRandomSequence(numbers, fn) {
+  const realRandom = Math.random;
+  let next = 0;
+  Math.random = () => {
+    if (next >= numbers.length) throw new Error('withRandomSequence(): ran out of numbers');
+    return numbers[next++];
+  };
+  try {
+    return fn();
+  } finally {
+    Math.random = realRandom;
+  }
+}
+
+// Fixed inputs and each line's expected left fragment, and right fragment
+// where it matters, as the words on each side (the pieces). Quadrant cuts at
+// half the median length of the lines with text (owner on PR #110), so each
+// text ends with one more line of 20 characters than it has lines with text:
+// those make the median 20 and the cut column 10, as the line width of 20
+// did before. The added lines are not checked.
+function withCutColumn10(text) {
+  const counted = text.split('\n').filter(line => /\S/.test(line)).length;
+  return [text, ...Array(counted + 1).fill(`last ${'x'.repeat(15)}`)].join('\n');
+}
+const QUADRANT_CUT_CASES = [
+  {
+    name: '(a) a cut on a space stays at midCol',
+    text: 'sunlit sea and sand\nwarm winds blow by',
+    left: ['sunlit sea', 'warm winds'],
+    right: ['and sand', 'blow by'],
+  },
+  {
+    name: '(b) a word mostly left of midCol goes left',
+    text: 'the elephants ran\nbeside the river',
+    left: ['the elephants', 'beside the'],
+    right: ['ran', 'river'],
+  },
+  {
+    name: '(c) a word mostly right of midCol goes right',
+    text: 'a cat sauntered by\nbeside the river',
+    left: ['a cat', 'beside the'],
+    right: ['sauntered by', 'river'],
+  },
+  {
+    name: "(d) a tie follows the previous line's cut left",
+    text: 'a cat sauntered by\none two gold six',
+    left: ['a cat', 'one two'],
+    right: ['sauntered by', 'gold six'],
+  },
+  {
+    name: "(d) a tie follows the previous line's cut right",
+    text: 'the elephants ran\none two gold six',
+    left: ['the elephants', 'one two gold'],
+    right: ['ran', 'six'],
+  },
+  {
+    name: '(e) a tie on the first line goes left',
+    text: 'one two gold six\nbeside the river',
+    left: ['one two gold', 'beside the'],
+  },
+  {
+    name: '(e) a tie after a blank line goes left',
+    text: 'a cat sauntered by\n\none two gold six\nbeside the river',
+    left: ['a cat', '', 'one two gold', 'beside the'],
+  },
+  {
+    name: '(e) a tie after a line no longer than midCol goes left',
+    text: 'a cat sauntered by\nshort\none two gold six\nbeside the river',
+    left: ['a cat', 'short', 'one two gold', 'beside the'],
+  },
+  {
+    name: '(f) a line shorter than midCol has an empty right half',
+    text: 'short\nbeside the river',
+    left: ['short', 'beside the'],
+    right: ['', 'river'],
+  },
+  {
+    name: '(g) a single word longer than lineWidth stays whole on one side',
+    text: 'supercalifragilisticexpialidocious\nbeside the river',
+    left: ['', 'beside the'],
+    right: ['supercalifragilisticexpialidocious', 'river'],
+  },
+  {
+    name: '(h) short lines with a blank line between them are cut where they are, never joined',
+    text: 'the cat sat down\non the old mat\n\nand then it slept\nall day long',
+    left: ['the cat sat', 'on the old', '', 'and then it'],
+    right: ['down', 'mat', '', 'slept'],
+    beforeIsInput: true,
+  },
+];
+
 const quadrantWordIntegrityTestCases = [
   {
-    name: 'quadrant never splits or glues words across a spread of widths',
+    name: 'quadrant never splits or glues words and keeps every word, over seeded runs at widths 4 to 120',
     check: () => {
       const vocabSet = new Set(QUADRANT_VOCAB);
-      const widths = [10, 15, 20, 24, 31, 40, 55, 80];
-
-      for (const lineWidth of widths) {
-        for (let trial = 0; trial < 5; trial++) {
-          const input = randomQuadrantText(20 + trial * 3);
-          const result = cutUp(input, 'quadrant', { lineWidth });
-          const tokens = result.split(/\s+/).filter(t => t.length > 0);
-
-          for (const token of tokens) {
-            if (!vocabSet.has(token)) {
-              throw new Error(
-                `lineWidth ${lineWidth}: corrupted token "${token}" in output "${result}" for input "${input}"`
-              );
-            }
-          }
+      forEachQuadrantRun(({ input, result, where }) => {
+        const tokens = result.split(/\s+/).filter(t => t.length > 0);
+        const corrupted = tokens.find(token => !vocabSet.has(token));
+        if (corrupted !== undefined) {
+          throw new Error(`${where}: corrupted token "${corrupted}" in output ${JSON.stringify(result)}`);
         }
-      }
+        if (!sameWords(input, result)) {
+          throw new Error(`${where}: output words differ from input words: ${JSON.stringify(result)}`);
+        }
+      });
     },
   },
   {
-    // B-001: with an odd number N of composed lines, the bottom half used to
-    // get one more line than the top, every quadrant was padded to that
-    // length, and the output had N + 1 rows with a blank cell mid-block
-    // (and, whenever the two shorter quadrants shared a row band, a fully
-    // blank row). The extra line is now held out of the shuffle and
-    // appended as the last row, so row count must equal composed line count.
-    name: 'quadrant output has one row per composed line and no blank rows',
+    // The line-count invariant in CLAUDE.md for Quadrant: one row per line of
+    // the input as it is (owner on PR #110), or with an odd count n, n or
+    // n + 1 (the owner's second comment on PR #110): the bottom quadrants
+    // take the last line, so they are a row taller than the top ones, and a
+    // grid row holding one of each is as tall as the taller.
+    name: 'quadrant output has one row per line of the input as it is, or with an odd count n, n or n + 1 rows and sometimes n + 1, over seeded runs at widths 4 to 120',
     check: () => {
-      // Known case worked out by hand: at lineWidth 10 the half-line wrap
-      // width is 4, so each token is its own half-line: 10 half-lines,
-      // paired into 5 composed lines.
-      const fixed = [
-        { input: 'a1 b2 c3 d4 e5 f6 g7 h8 i9 j10', lineWidth: 10, composed: 5 },
-      ];
-
-      // Generated cases use unique tokens of one fixed length (TOKEN_LEN) so
-      // the composed line count has a closed form independent of
-      // cutup.js: each half-line (wrap width halfWidth - 1) holds
-      // floor(halfWidth / (TOKEN_LEN + 1)) tokens, and half-lines pair up
-      // two per composed line. Every token must be shorter than halfWidth at
-      // the smallest width: a token of length >= halfWidth becomes its own
-      // composed line with a blank left half, and two of those shuffled
-      // side by side make a fully blank row for a reason unrelated to the
-      // row-count bug.
-      const TOKEN_LEN = 4;
-      const widths = [10, 13, 20, 24, 31, 40, 55, 80];
-      const generated = [];
-      for (const lineWidth of widths) {
-        const halfWidth = Math.floor(lineWidth / 2);
-        const perHalfLine = Math.floor(halfWidth / (TOKEN_LEN + 1));
-        for (let wordCount = 2; wordCount <= 60; wordCount += 3) {
-          const tokens = [];
-          for (let i = 0; i < wordCount; i++) {
-            tokens.push('w' + String(i).padStart(TOKEN_LEN - 1, '0'));
-          }
-          const halfLines = Math.ceil(wordCount / perHalfLine);
-          generated.push({
-            input: tokens.join(' '),
-            lineWidth,
-            composed: Math.ceil(halfLines / 2),
-          });
+      let grown = 0;
+      forEachQuadrantRun(({ input, result, where }) => {
+        const n = input.split('\n').length;
+        const rows = result.split('\n').length;
+        const allowed = n % 2 === 0 || n < 2 ? [n] : [n, n + 1];
+        if (!allowed.includes(rows)) {
+          throw new Error(`${where}: ${rows} rows from ${n} lines, expected ${allowed.join(' or ')}: ${JSON.stringify(result)}`);
+        }
+        if (rows === n + 1) grown++;
+      });
+      if (grown === 0) throw new Error('no odd line count ever gave n + 1 rows, so the last line never joined the bottom quadrants');
+    },
+  },
+  {
+    name: 'quadrant takes the text as it is: before is the input, the result is its quadrants as whole blocks in a 2x2 grid with every character at its column in its block, no row ends in padding, and every input character, spaces and tabs included, is kept, over seeded runs at widths 4 to 120',
+    check: () => {
+      forEachQuadrantRun(({ input, plan, where }) => checkQuadrantAsIs(input, plan, where));
+    },
+  },
+  {
+    name: 'quadrant does not wrap lines longer than the line width: before is the text, and the rows follow its own lines',
+    check: () => {
+      const text = 'a line of words that is far longer than twenty\nanother line that runs well past the width\nand a third line, also longer than twenty';
+      const plan = withSeededRandom(5, () => cutupModule.planCutUp(text, 'quadrant', { lineWidth: 20 }));
+      if (plan.before !== text) throw new Error(`before is ${JSON.stringify(plan.before)}, not the text`);
+      const rows = plan.after.split('\n').length;
+      if (rows !== 3 && rows !== 4) throw new Error(`${rows} rows from 3 lines: ${JSON.stringify(plan.after)}`);
+      checkQuadrantAsIs(text, plan, 'width 20');
+    },
+  },
+  ...[
+    {
+      // Lines of 30 characters, a blank and a whitespace-only line, which
+      // don't count: the cut column is 15, not 10 or 40.
+      name: 'quadrant cuts at half the median length of the lines with text, whatever the line width: the same text at widths 20 and 80 is cut the same',
+      lines: ['the first line has thirty char', 'another line with thirty chars', '', '   ', 'and this one is thirty as well', 'a last line that is thirty too'],
+      midCol: 15,
+    },
+    {
+      // Four lines of 40 and one of 4: the median is 40 (cut column 20),
+      // where the mean, 32.8, would give 16.
+      name: 'quadrant cuts at half the median line length, not the mean: four long lines and one very short one, at widths 20 and 80',
+      lines: [
+        'a long line of forty characters, exactly',
+        'another line forty characters long here.',
+        'the third line, forty characters as well',
+        'and a fourth line of forty characters ok',
+        'tiny',
+      ],
+      midCol: 20,
+    },
+    {
+      // An even count of lines with text, 6, 30, 36 and 80 long: the median
+      // is the mean of the middle two, 33 (cut column 16), not 30 or 36
+      // (15 or 18), and not the mean, 38 (19). The blank line doesn't count.
+      name: 'quadrant cuts at half the median line length, with an even count of lines the mean of the middle two, at widths 20 and 80',
+      lines: [
+        'a cat.',
+        'the second line is thirty long',
+        '',
+        'a third line that is thirty-six char',
+        'and the longest line is eighty characters long, much longer than the other three',
+      ],
+      midCol: 16,
+    },
+  ].map(({ name, lines, midCol }) => ({
+    name,
+    check: () => {
+      if (quadrantMidColumnForTest(lines) !== midCol) {
+        throw new Error(`the test's cut column is ${quadrantMidColumnForTest(lines)}, expected ${midCol}`);
+      }
+      const text = lines.join('\n');
+      const cuts = quadrantCutColumnsForTest(lines);
+      const plans = [20, 80].map(lineWidth => withSeededRandom(9, () => cutupModule.planCutUp(text, 'quadrant', { lineWidth })));
+      for (const plan of plans) {
+        const lefts = quadrantFragments(plan).map(f => f.left);
+        const expected = lines.map((line, r) => line.slice(0, cuts[r]).trim());
+        if (JSON.stringify(lefts) !== JSON.stringify(expected)) {
+          throw new Error(`left fragments are ${JSON.stringify(lefts)}, expected ${JSON.stringify(expected)} (cut column ${midCol})`);
         }
       }
-
-      const cases = [...fixed, ...generated];
-      const oddCases = cases.filter(c => c.composed % 2 === 1 && c.composed >= 3);
-      if (oddCases.length < 20) {
-        throw new Error(`Expected at least 20 odd composed-line cases, got ${oddCases.length}`);
+      if (plans[0].after !== plans[1].after) {
+        throw new Error(`widths 20 and 80 give different results:\n${plans[0].after}\n---\n${plans[1].after}`);
       }
-
-      for (const { input, lineWidth, composed } of cases) {
-        if (composed < 2) continue; // single composed line: input returned unchanged
-        const inputWords = input.split(/\s+/).sort();
-
-        for (let trial = 0; trial < 10; trial++) {
-          const result = cutUp(input, 'quadrant', { lineWidth });
-          const rows = result.split('\n');
-          const where = `lineWidth ${lineWidth}, ${composed} composed lines, input "${input}"`;
-
-          if (rows.length !== composed) {
-            throw new Error(
-              `${where}: expected ${composed} rows, got ${rows.length}:\n${JSON.stringify(rows)}`
-            );
-          }
-          const blankRow = rows.findIndex(row => row.trim() === '');
-          if (blankRow !== -1) {
-            throw new Error(`${where}: row ${blankRow} is blank:\n${JSON.stringify(rows)}`);
-          }
-          const outputWords = result.split(/\s+/).filter(w => w.length > 0).sort();
-          if (JSON.stringify(outputWords) !== JSON.stringify(inputWords)) {
-            throw new Error(`${where}: output words differ from input words:\n${JSON.stringify(rows)}`);
-          }
+    },
+  })),
+  {
+    name: 'quadrant run on its own output four times keeps every character as it is, and each result is a whole-block grid of the text it cut',
+    check: () => {
+      let text = '  The cat sat on the mat and slept\nin the sun.  The dog ran in the  \n\npark until dark, then went home\n\tto sleep.';
+      withSeededRandom(11, () => {
+        for (let run = 1; run <= 4; run++) {
+          const plan = cutupModule.planCutUp(text, 'quadrant', { lineWidth: 20 });
+          checkQuadrantAsIs(text, plan, `run ${run}`);
+          text = plan.after;
+        }
+      });
+    },
+  },
+  ...QUADRANT_GRID_EXAMPLES.map(({ name, input, random, output }) => ({
+    name: `quadrant grid of whole blocks, as the owner approved on PR #110, with the text as it is: ${name}`,
+    check: () => {
+      for (const lineWidth of [20, 80]) {
+        const result = withRandomSequence(random, () => cutUp(input, 'quadrant', { lineWidth }));
+        if (result !== output) {
+          throw new Error(`at width ${lineWidth}, got\n${JSON.stringify(result)}\nexpected\n${JSON.stringify(output)}`);
         }
       }
     },
-  },
+  })),
+  ...QUADRANT_CUT_CASES.map(({ name, text: given, left, right, beforeIsInput }) => ({
+    name: `quadrant cut at column 10: ${name}`,
+    check: () => {
+      const text = withCutColumn10(given);
+      for (const seed of PLAN_SEEDS) {
+        const plan = withSeededRandom(seed, () => cutupModule.planCutUp(text, 'quadrant', { lineWidth: 20 }));
+        if (beforeIsInput && plan.before !== text) {
+          throw new Error(`before is ${JSON.stringify(plan.before)}, expected the input ${JSON.stringify(text)}`);
+        }
+        const fragments = quadrantFragments(plan).slice(0, left.length);
+        const lefts = fragments.map(f => f.left);
+        if (JSON.stringify(lefts) !== JSON.stringify(left)) {
+          throw new Error(`left fragments are ${JSON.stringify(lefts)}, expected ${JSON.stringify(left)} (before: ${JSON.stringify(plan.before)})`);
+        }
+        const rights = fragments.map(f => f.right);
+        if (right && JSON.stringify(rights) !== JSON.stringify(right)) {
+          throw new Error(`right fragments are ${JSON.stringify(rights)}, expected ${JSON.stringify(right)} (before: ${JSON.stringify(plan.before)})`);
+        }
+      }
+    },
+  })),
 ];
 
 /**
@@ -524,7 +860,8 @@ const exportTestCases = [
   {
     name: 'export payload content is the text unchanged (spacing, blank lines, unicode)',
     check: () => {
-      const quadrantOutput = cutUp('a1 b2 c3 d4 e5 f6 g7 h8 i9 j10', 'quadrant', { lineWidth: 10 });
+      // Quadrant takes its text as it is, so it is given lines to cut.
+      const quadrantOutput = cutUp('a1 b2 c3\nd4 e5 f6\ng7 h8 i9 j10', 'quadrant', { lineWidth: 10 });
       const inputs = [
         quadrantOutput,
         '  leading and trailing spaces  \n\n\nafter blank lines\n',
@@ -1320,15 +1657,52 @@ const PLAN_INPUTS = [
   { name: 'duplicate lines', text: 'same line\nother line\nsame line\nsame line\nother line\nlast line' },
   { name: 'repeated words', text: 'the the the cat the the. The cat the the! the cat cat the?' },
   { name: 'blank and space-only lines', text: 'first\n\nsecond\n   \nthird\nfourth' },
-  { name: 'an odd line count for Quadrant', text: Array.from({ length: 7 }, (_, i) => `line ${i} has a few words in it`).join('\n'), lineWidth: 20 },
+  { name: 'an odd line count for Quadrant', text: Array.from({ length: 7 }, (_, i) => `line ${i} has a few words in it`).join('\n'), lineWidth: 30 },
   { name: 'a word longer than half the width at width 15', text: 'alpha extraordinary beta gamma delta epsilon zeta eta theta iota kappa lambda', lineWidth: 15 },
   { name: 'the default text', text: DEFAULT_INPUT_TEXT },
   { name: 'the default text at width 15', text: DEFAULT_INPUT_TEXT, lineWidth: 15 },
 ];
 const QUADRANT_GROUPS = ['top-left', 'top-right', 'bottom-left', 'bottom-right'];
 const PLAN_SEEDS = [1, 2, 3, 42, 1234];
-// Quadrant's column cut, as cutup.js computes it.
-const midColumn = lineWidth => Math.floor(lineWidth / 2);
+// Quadrant's nominal cut column (owner on PR #110): half the median length
+// of the lines that aren't blank or whitespace-only (with an even count, the
+// mean of the middle two), at least 1.
+function quadrantMidColumnForTest(lines) {
+  const lengths = lines.filter(line => /\S/.test(line)).map(line => line.length).sort((a, b) => a - b);
+  const middle = Math.floor(lengths.length / 2);
+  const median = lengths.length % 2 === 1 ? lengths[middle] : (lengths[middle - 1] + lengths[middle]) / 2;
+  return Math.max(1, Math.floor(median / 2));
+}
+
+// The column Quadrant cuts each line at (#99), worked out here from the rule
+// rather than from cutup.js: midCol, unless that falls inside a word, when the
+// cut moves to whichever end of the word is closer; on a tie, to the end
+// closer to the previous line's cut, or after the word if there is none to
+// compare (first line, blank line, or a line no longer than midCol) or both
+// ends are equally close. A line no longer than midCol, or blank or only
+// whitespace, is cut at its end.
+function quadrantCutColumnsForTest(lines) {
+  const mid = quadrantMidColumnForTest(lines);
+  let previous = null;
+  return lines.map(line => {
+    if (line.length <= mid || !line.trim()) {
+      previous = null;
+      return line.length;
+    }
+    let cut = mid;
+    if (/\S/.test(line[mid - 1]) && /\S/.test(line[mid])) {
+      const start = line.slice(0, mid).search(/\S+$/);
+      const end = mid + line.slice(mid).search(/\s|$/);
+      if (mid - start !== end - mid) {
+        cut = mid - start < end - mid ? start : end;
+      } else {
+        cut = previous !== null && Math.abs(start - previous) < Math.abs(end - previous) ? start : end;
+      }
+    }
+    previous = cut;
+    return cut;
+  });
+}
 
 // A small deterministic stand-in for Math.random (a linear congruential
 // generator), so two calls can be given the same random sequence.
@@ -1381,9 +1755,8 @@ function expectedBefore(text, method, lineWidth) {
     case 'fold-in':
     case 'line-shuffle':
       return wrapLongLines(text, lineWidth);
-    case 'quadrant':
-      return cutupModule.prepareQuadrantLines(text, lineWidth).join('\n');
     default:
+      // Quadrant takes the text as it is (owner on PR #110).
       // Sentence Shuffle's sentences are highlighted where they are in the
       // text, then moved and padded (#98, owner's comment on PR #104).
       return text;
@@ -1399,10 +1772,10 @@ function checkGroups(plan, method, lineWidth) {
     if (method === 'fold-in') {
       expected = line < Math.floor(lines.length / 2) ? 'first' : 'second';
     } else if (method === 'quadrant') {
-      const gridLines = lines.length % 2 === 1 ? lines.length - 1 : lines.length;
-      if (line < gridLines) {
-        expected = `${line < gridLines / 2 ? 'top' : 'bottom'}-${column < midColumn(lineWidth) ? 'left' : 'right'}`;
-      }
+      // Every line is cut; the top quadrants take floor(n / 2) lines and the
+      // bottom ones the rest, the last line included.
+      const cut = quadrantCutColumnsForTest(lines)[line];
+      expected = `${line < Math.floor(lines.length / 2) ? 'top' : 'bottom'}-${column < cut ? 'left' : 'right'}`;
     }
     if (piece.group !== expected) {
       throw new Error(`the piece at line ${line}, column ${column} of before has group ${JSON.stringify(piece.group)}, expected ${JSON.stringify(expected)}`);
@@ -1423,7 +1796,7 @@ function checkPlan(text, method, lineWidth) {
       // Only text with fewer than 2 units to cut may have no pieces.
       const unit = METHOD_TO_UNIT[method];
       const count = unit === 'quadrant'
-        ? cutupModule.prepareQuadrantLines(text, lineWidth).length
+        ? text.split('\n').length
         : tokenize(unit === 'line' ? wrapLongLines(text, lineWidth) : text, unit).length;
       if (count >= 2) throw new Error(`${count} units to cut, but no pieces`);
     }
@@ -1633,7 +2006,9 @@ const planTestCases = [
     },
   },
   {
-    name: 'Quadrant with an odd line count: four groups of row fragments, and the held-out last line has group null',
+    // No line is held out (the owner's second comment on PR #110, which
+    // replaced PR #28's held-out last line).
+    name: 'Quadrant with an odd line count: every piece is in one of the four groups, and the last line is cut into bottom-left and bottom-right',
     check: () => {
       const { text, lineWidth } = PLAN_INPUTS.find(input => input.name === 'an odd line count for Quadrant');
       for (const seed of PLAN_SEEDS) {
@@ -1641,12 +2016,12 @@ const planTestCases = [
         const lines = plan.before.split('\n');
         if (lines.length % 2 !== 1) throw new Error(`before has ${lines.length} lines, expected an odd count`);
         const groups = new Set(plan.pieces.map(p => p.group));
-        if (QUADRANT_GROUPS.some(g => !groups.has(g)) || !groups.has(null) || groups.size !== 5) {
+        if (QUADRANT_GROUPS.some(g => !groups.has(g)) || groups.size !== 4) {
           throw new Error(`groups are ${[...groups].join(', ')}`);
         }
-        const held = plan.pieces.filter(p => p.group === null);
-        if (held.length !== 1 || lineAndColumn(plan.before, held[0].from[0]).line !== lines.length - 1) {
-          throw new Error('the ungrouped piece is not the last line of before');
+        const last = plan.pieces.filter(p => lineAndColumn(plan.before, p.from[0]).line === lines.length - 1).map(p => p.group);
+        if (last.join() !== 'bottom-left,bottom-right') {
+          throw new Error(`the last line's pieces have groups ${JSON.stringify(last)}, expected bottom-left and bottom-right`);
         }
       }
     },
@@ -1694,7 +2069,7 @@ const PLAN_NO_OP_CASES = [
   { method: 'sentence-shuffle', text: 'No terminator at all', why: 'one sentence without a terminator' },
   { method: 'word-scramble', text: 'hello', why: 'one word' },
   { method: 'word-scramble', text: '  hello\n', why: 'one word with whitespace around it' },
-  { method: 'quadrant', text: 'tiny text', why: 'text that composes to one line' },
+  { method: 'quadrant', text: 'tiny text', why: 'one line' },
 ];
 const planNoOpTestCases = PLAN_NO_OP_CASES.map(({ method, text, why }) => ({
   name: `${method} on ${why}: no pieces, and before, after and input are the text`,

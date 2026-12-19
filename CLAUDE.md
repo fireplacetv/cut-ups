@@ -95,7 +95,7 @@ fails when they differ, so bump both together.
 
 These properties must hold across ALL methods:
 - ✓ Word count preserved (shuffle methods)
-- ✓ Line count equals that of the input after lines longer than the line width are wrapped (line-based methods)
+- ✓ Line count equals that of the input after lines longer than the line width are wrapped (line-based methods). Quadrant: the input's own line count (it wraps nothing), or one more when that count is odd
 - ✓ Sentence count preserved (sentence methods)
 - ✓ Empty input returns empty output
 - ✓ Single token returns unchanged
@@ -117,18 +117,43 @@ The generator writes to the current working directory, so always run it from `te
 
 ### Quadrant method
 
-`prepareQuadrantLines()` and `quadrantCut2D()` in `src/cutup.js` have doc comments explaining
-their non-obvious choices: the reserved separator column, the trailing space on every composed
-line, and holding out the last line when the count is odd. Read them before changing either
-function. They fixed mid-word splits, glued words and an extra output row (PRs #21 and #28),
-and `test-regression.js` guards each fix.
+Quadrant cuts the text as it is (owner on PR #110): its own lines (`text.split('\n')`), every
+character kept, nothing wrapped or trimmed. It cuts them into four quadrants and lays those out
+as a 2x2 grid of whole blocks (the owner's review on PR #110). `quadrantMidColumn()`,
+`cutQuadrantLine()`, `quadrantBlock()`, `layOutQuadrantGrid()` and `quadrantCut2D()` in
+`src/cutup.js` have doc comments explaining their non-obvious choices. Read them before changing
+these functions.
 
-- **By design:** quadrant output keeps its padding spaces and ragged gaps. There is no
-  automatic whitespace cleanup; "Wrap Text" (`smartWrap()`) tidies it on request.
-- **Still open:** a single word of length `>= halfWidth` becomes a composed line with a blank
-  left half. When two of these blank halves are shuffled into the same row, that row is fully
-  blank. This only happens at narrow widths where such words exist (for example 15 or less
-  with words of 7 or more characters). No words are lost.
+- **The cut:** at the middle of the median line, `floor(median / 2)` (at least 1), the median
+  being that of the lengths of the lines that aren't blank or whitespace-only (with an even
+  count, the mean of the middle two; owner on PR #110). The line-width setting doesn't
+  affect Quadrant (it is still validated). The cut moves to the nearer end of any word it would
+  split, with ties following the previous line's cut; a line no longer than that column, or only
+  whitespace, goes left whole. The fragments are the line before and after the cut, untrimmed.
+  Every line is cut, the last one too (the owner's second comment on PR #110 replaced PR #28's
+  held-out last line): with n lines the top quadrants take floor(n / 2) and the bottom ones the
+  rest. Fewer than 2 lines means nothing to cut, so a paragraph on one line comes back unchanged;
+  Wrap Text breaks it into lines first.
+- **The blocks:** each quadrant is a block with one row per line it was cut from, every fragment
+  at its column in its line less the block's edge (column 0 for a left quadrant, its smallest
+  cut column for a right one). Lines are never interleaved: each block moves as one unit.
+- **The grid:** the blocks shuffle into the four slots. The right column starts one past the
+  widest row of the left column (spaces at the ends of its fragments included), on every row,
+  and each grid row is as tall as its taller block. So the output can be wider than the input
+  and, with an odd count, one row taller. The only characters added are padding spaces, and
+  padding goes only before a right cell's row, so no row ends in padding.
+
+`test-regression.js` guards each cut rule with fixed inputs, checks the approved layouts exactly
+(the first is the help example) and one with leading, trailing and doubled spaces, a tab and a
+whitespace-only line, and checks over seeded runs at widths 4 to 120 (against an independent
+`quadrantLayoutForTest()`) that the result is the input's quadrants as whole blocks with every
+character kept at its column, the row count is n (or n + 1 when n is odd), and no word is split
+or glued. The cut animation draws the jagged cut as one connected line (`verticalCut()` in
+`src/cutAnimation.js`) and moves each quadrant as one block.
+
+- **By design:** rows have leading spaces and gaps, so every quadrant keeps its shape. A word is
+  never split, whatever its length, so a word longer than half the line sits whole on one side.
+  "Wrap Text" (`smartWrap()`) reflows the rows on request.
 
 Planned work, large or small, lives in the open GitHub issues, not in this file.
 

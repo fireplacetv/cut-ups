@@ -17,7 +17,7 @@ import {
 } from '../../src/constants.js';
 // Read through the namespace, so constants a change has yet to add fail only the tests that use them.
 import * as CONSTANTS from '../../src/constants.js';
-import { cutUp, planCutUp, prepareQuadrantLines, smartWrap, tokenize } from '../../src/cutup.js';
+import { cutUp, planCutUp, smartWrap, tokenize, wrapLongLines } from '../../src/cutup.js';
 
 const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const MIME_TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
@@ -169,6 +169,12 @@ async function openPage(browser, baseUrl, { width = 1280, height = 900, path = '
     externalRequests.push(route.request().url());
     return route.abort();
   });
+  // Every page starts from the same random sequence, so each test sees the same
+  // cuts on every run. Quadrant's shuffle can leave all four quarters in place
+  // (1 time in 24), and on text whose lines are already clean that returns the
+  // text as it was, which plays no animation (#99); a test that seeds its own
+  // sequence (seedPageRandom()) replaces this one.
+  await page.addInitScript(([source, seed]) => { Math.random = (0, eval)(source)(seed); }, [SEEDED_RANDOM.toString(), PAGE_RANDOM_SEED]);
   await page.goto(`${baseUrl}${path}`);
   if (path === '/index.html') {
     await page.waitForFunction(() => document.getElementById('input').value.length > 0);
@@ -506,16 +512,31 @@ const DEFAULT_WIDTH = 80;
 const withoutSpace = text => text.replace(/\s+/g, '');
 // About 3,000 words, in paragraphs as the page would hold them.
 const WORDS_3000 = Array(35).fill(DEFAULT_INPUT_TEXT).join('\n\n');
-// The cut lines each technique gives on DEFAULT_INPUT_TEXT at the default width:
-// one between Fold-In's halves, Quadrant's row cut and column cut, and none
-// for techniques whose pieces have no groups.
+// Quadrant cuts the text as it is (owner on PR #110), and the default text is
+// two paragraphs on one line each, so its cut-line tests use the default text
+// as Wrap Text leaves it at the default width: nine lines to cut.
+const QUADRANT_LINES_TEXT = wrapLongLines(DEFAULT_INPUT_TEXT, DEFAULT_WIDTH);
+const cutLineTextFor = method => (method === 'quadrant' ? QUADRANT_LINES_TEXT : DEFAULT_INPUT_TEXT);
+// The cut lines each technique gives on cutLineTextFor(method) at the default width:
+// one between Fold-In's halves; Quadrant's row cut, and its jagged column cut
+// (#99) as one connected line (the owner's comment on PR #110): a vertical
+// part for each of its eight rows, since each row's cut falls at a different
+// column from the row above (the last line, no longer than the cut column,
+// has no right half and runs past the cut above it, so the line steps clear
+// of it), joined by a step at each of the seven row boundaries between them;
+// and none for techniques whose pieces have no groups.
 const EXPECTED_CUT_LINES = {
-  'fold-in': { horizontal: 1, vertical: 0 },
-  quadrant: { horizontal: 1, vertical: 1 },
-  'line-shuffle': { horizontal: 0, vertical: 0 },
-  'sentence-shuffle': { horizontal: 0, vertical: 0 },
-  'word-scramble': { horizontal: 0, vertical: 0 },
+  'fold-in': { horizontal: 1, vertical: 0, step: 0 },
+  quadrant: { horizontal: 1, vertical: 8, step: 7 },
+  'line-shuffle': { horizontal: 0, vertical: 0, step: 0 },
+  'sentence-shuffle': { horizontal: 0, vertical: 0, step: 0 },
+  'word-scramble': { horizontal: 0, vertical: 0, step: 0 },
 };
+// Quadrant's groups, in the order its rows put them back: top-left and
+// top-right side by side, then bottom-left and bottom-right.
+const QUADRANTS = ['top-left', 'top-right', 'bottom-left', 'bottom-right'];
+// Every ordering of items.
+const orderings = items => (items.length <= 1 ? [items] : items.flatMap((item, i) => orderings([...items.slice(0, i), ...items.slice(i + 1)]).map(rest => [item, ...rest])));
 // Which groups sit above, below, left of and right of the cuts between them.
 const GROUP_SIDES = {
   above: ['first', 'top-left', 'top-right'],
@@ -546,7 +567,8 @@ const CUT_STAGES_WITHOUT_LINES = [
   ['moved', 'CUT_MOVE_PAUSE_MS'],
   ['clear', 'CUT_CLEAR_MS'],
 ];
-const hasCutLines = method => EXPECTED_CUT_LINES[method].horizontal + EXPECTED_CUT_LINES[method].vertical > 0;
+const cutLineCount = method => EXPECTED_CUT_LINES[method].horizontal + EXPECTED_CUT_LINES[method].vertical + EXPECTED_CUT_LINES[method].step;
+const hasCutLines = method => cutLineCount(method) > 0;
 // The page's highlight tints, its text area's background (`paper`) and text
 // color (`ink`), as RGB. Each tint has its `name` and is `shown` as drawn
 // over the paper, or is null when its variable is not defined.
@@ -666,6 +688,8 @@ const SEEDED_RANDOM = seed => {
     return state / 2 ** 32;
   };
 };
+// The seed every page's Math.random starts from (see openPage()).
+const PAGE_RANDOM_SEED = 1;
 async function seedPageRandom(page, seed) {
   await page.evaluate(([source, s]) => { Math.random = (0, eval)(source)(s); }, [SEEDED_RANDOM.toString(), seed]);
 }
@@ -747,7 +771,8 @@ function cutState(page) {
           };
         }),
         lines: [...layer.querySelectorAll(lineSelector)].map(el => {
-          const horizontal = el.dataset.cutLine === 'horizontal';
+          // A step joining two vertical parts runs across, like a horizontal line.
+          const horizontal = el.dataset.cutLine !== 'vertical';
           const r = el.getBoundingClientRect();
           return {
             orientation: el.dataset.cutLine,
@@ -988,13 +1013,14 @@ async function resizeText(page, viewport) {
   }
 }
 
-// Text that prepareQuadrantLines() composes into exactly `count` lines at the default width.
+// Text of exactly `count` lines, each about the default width. Quadrant cuts
+// the text as it is (owner on PR #110), so the text comes in its lines.
 function quadrantTextWithLines(count) {
   const words = [];
   for (let i = 0; words.length < 2000; i++) {
     words.push(['alpha', 'beta', 'gamma', 'delta', 'epsilon'][i % 5]);
-    const text = words.join(' ');
-    if (prepareQuadrantLines(text, DEFAULT_WIDTH).length === count) {
+    const text = wrapLongLines(words.join(' '), DEFAULT_WIDTH);
+    if (text.split('\n').length === count) {
       return text;
     }
   }
@@ -1186,23 +1212,49 @@ const tests = [
     },
   },
   {
-    // The example is hand-written, so check it is what quadrantCut2D() does:
-    // the input's four quarters, each moved to a new place.
-    name: 'the Quadrant help example moves whole quarters of the input',
+    // The example is hand-written, so check it is what Quadrant does (#99):
+    // the input cut as it is, each quarter moved as a whole block to a new
+    // place in a 2x2 grid (the owner's review on PR #110). Every order of the
+    // quarters is tried, by giving cutUp() the random numbers that make it.
+    name: 'the Quadrant help says the cut jags around words, the text is cut as it is and the quarters move as whole blocks, and its example is what Quadrant gives for one order of the quarters that moves every one',
     run: async ({ page }) => {
-      const { blocks, heading } = await page.$eval('#helpDialog', dialog => {
+      const { blocks, text } = await page.$eval('#helpDialog', dialog => {
         const section = [...dialog.querySelectorAll('.method-help')].find(s => /Quadrant/.test(s.textContent));
-        return { blocks: [...section.querySelectorAll('pre')].map(pre => pre.textContent.split('\n')), heading: section.textContent };
+        return { blocks: [...section.querySelectorAll('pre')].map(pre => pre.textContent), text: section.textContent.replace(/\s+/g, ' ') };
       });
-      const midCol = Math.floor(Number(heading.match(/width (\d+)/)[1]) / 2);
-      const quarters = lines => {
-        const half = lines.length / 2;
-        const cut = rows => [rows.map(l => l.slice(0, midCol).trim()), rows.map(l => l.slice(midCol).trim())];
-        return [...cut(lines.slice(0, half)), ...cut(lines.slice(half))].map(q => q.join('|'));
+      assert(/jags around any word/i.test(text), `the Quadrant help does not say the cut jags around words: ${text}`);
+      assert(!/two columns/i.test(text), `the Quadrant help still describes two columns: ${text}`);
+      assert(/whole blocks/i.test(text), `the Quadrant help does not say the quarters move as whole blocks: ${text}`);
+      assert(/cut as it is/i.test(text) && !/longer than the line width are wrapped/i.test(text), `the Quadrant help does not say the text is cut as it is: ${text}`);
+      const [input, output] = blocks;
+      const plan = planCutUp(input, 'quadrant', { lineWidth: DEFAULT_WIDTH });
+      assert(plan.before === input, `the example input is not cut as it is: ${JSON.stringify(plan.before)}`);
+      // shuffle() swaps item i with item floor(random * (i + 1)), from the last item down.
+      const randomFor = order => {
+        const items = [0, 1, 2, 3];
+        const numbers = [];
+        for (let i = 3; i > 0; i--) {
+          const j = items.indexOf(order[i]);
+          numbers.push((j + 0.5) / (i + 1));
+          [items[i], items[j]] = [items[j], items[i]];
+        }
+        return numbers;
       };
-      const [before, after] = blocks.map(quarters);
-      assert([...before].sort().join('/') === [...after].sort().join('/'), 'output is not the input quarters rearranged');
-      assert(before.every((quarter, i) => quarter !== after[i]), 'example should move every quarter');
+      const realRandom = Math.random;
+      const matches = [];
+      try {
+        for (const order of orderings([0, 1, 2, 3])) {
+          const numbers = randomFor(order);
+          Math.random = () => numbers.shift();
+          if (cutUp(input, 'quadrant', { lineWidth: DEFAULT_WIDTH }) === output) matches.push(order);
+        }
+      } finally {
+        Math.random = realRandom;
+      }
+      assert(matches.length > 0, `the example output is not the input quarters laid out by Quadrant: ${JSON.stringify(output)}`);
+      assert(matches.some(order => order.every((q, i) => q !== i)), 'example should move every quarter');
+      const cuts = plan.pieces.filter(p => p.group?.endsWith('-right')).map(p => p.from[0] - input.lastIndexOf('\n', p.from[0] - 1) - 1);
+      assert(new Set(cuts).size > 1, `the example's cut does not jag: every right piece starts at column ${cuts[0]}`);
     },
   },
   {
@@ -2698,11 +2750,11 @@ const tests = [
   ...METHODS.filter(hasCutLines).map(method => {
     const expected = EXPECTED_CUT_LINES[method];
     return {
-      name: `${method}: ${expected.horizontal} horizontal and ${expected.vertical} vertical cut lines, along the cuts between groups, drawn growing from one end first, kept through the highlight, then cleared before the pieces move`,
+      name: `${method}: ${expected.horizontal} horizontal and ${expected.vertical} vertical cut lines${expected.step ? ` joined by ${expected.step} steps` : ''}, along the cuts between groups, drawn growing from one end first, kept through the highlight, then cleared before the pieces move`,
       clock: 'paused',
       run: async ({ page }) => {
         const { stages } = cutStages(method);
-        await page.fill('#input', DEFAULT_INPUT_TEXT);
+        await page.fill('#input', cutLineTextFor(method));
         await page.click(control(method));
         const at = animationClock(page);
         const linesAt = async ms => {
@@ -2725,16 +2777,30 @@ const tests = [
           assert(Math.abs(quarter.lines[i].start - line.start) < 0.5, `${name} does not grow from one end: it starts at ${quarter.lines[i].start}px, then ${line.start}px`);
         }
         const count = orientation => drawn.lines.filter(line => line.orientation === orientation).length;
-        assert(count('horizontal') === expected.horizontal && count('vertical') === expected.vertical,
-          `${count('horizontal')} horizontal and ${count('vertical')} vertical cut lines, expected ${expected.horizontal} and ${expected.vertical}`);
-        assert(drawn.lines.length === expected.horizontal + expected.vertical, `${drawn.lines.length} cut lines`);
+        assert(count('horizontal') === expected.horizontal && count('vertical') === expected.vertical && count('step') === expected.step,
+          `${count('horizontal')} horizontal, ${count('vertical')} vertical and ${count('step')} step cut lines, expected ${expected.horizontal}, ${expected.vertical} and ${expected.step}`);
+        assert(drawn.lines.length === cutLineCount(method), `${drawn.lines.length} cut lines`);
 
-        // Each line runs between the groups it cuts apart, where the pieces still are.
+        // Each line runs between the groups it cuts apart, where the pieces still are:
+        // a horizontal line between all the pieces above and below it, a vertical
+        // one between the left and right pieces of every row it spans, so the
+        // vertical lines follow Quadrant's jagged cut (#99). The steps between
+        // vertical parts have their own test below.
         layer = await linesAt(stages['lines-drawn'].mid);
-        const boxesOf = groups => layer.pieces.filter(p => groups.includes(p.group)).map(p => p.box);
-        for (const line of layer.lines) {
-          const [first, second] = line.orientation === 'horizontal' ? [GROUP_SIDES.above, GROUP_SIDES.below] : [GROUP_SIDES.left, GROUP_SIDES.right];
-          const [end, start] = line.orientation === 'horizontal' ? ['bottom', 'top'] : ['right', 'left'];
+        for (const line of layer.lines.filter(l => l.orientation !== 'step')) {
+          const vertical = line.orientation === 'vertical';
+          const spanned = vertical
+            ? layer.pieces.filter(p => p.box.top < line.box.bottom - 0.5 && p.box.bottom > line.box.top + 0.5)
+            : layer.pieces;
+          const boxesOf = groups => spanned.filter(p => groups.includes(p.group)).map(p => p.box);
+          const [first, second] = vertical ? [GROUP_SIDES.left, GROUP_SIDES.right] : [GROUP_SIDES.above, GROUP_SIDES.below];
+          const [end, start] = vertical ? ['right', 'left'] : ['bottom', 'top'];
+          // A vertical part through rows with no right half, such as Quadrant's
+          // short last line, has pieces on one side only (the owner's second
+          // comment on PR #110 puts that line into the cut).
+          const sidesFilled = [boxesOf(first).length > 0, boxesOf(second).length > 0];
+          assert(vertical ? sidesFilled.some(Boolean) : sidesFilled.every(Boolean),
+            `the ${line.orientation} cut line at ${line.center}px has no piece on ${vertical ? 'either side' : 'one side'} of it`);
           const reach = Math.max(...boxesOf(first).map(b => b[end]));
           const next = Math.min(...boxesOf(second).map(b => b[start]));
           assert(reach <= line.center + 0.5 && line.center <= next + 0.5,
@@ -2754,6 +2820,162 @@ const tests = [
       },
     };
   }),
+  // Quadrant's cut down the middle is one connected line (the owner's comment
+  // on PR #110): from the top of the first row it cuts to the bottom of the
+  // last, each vertical part meets the next where a step across joins them,
+  // and each vertical part sits between the left and right pieces of its rows.
+  // The second text has rows with no cut: a short line that runs past the cut
+  // above it, a blank line, a short line, and a line whose left half is blank.
+  ...[
+    { name: 'the default text after Wrap Text', text: QUADRANT_LINES_TEXT },
+    {
+      name: 'text with rows that have no cut',
+      text: [
+        'one two three four five six seven extraordinarily long words here',
+        'so this short line runs past that cut',
+        '',
+        'a line that is long enough to be cut down the middle by the cut',
+        'tiny',
+        `${' '.repeat(36)}indentedwordsthatgoright and more`,
+        'and one more line that is long enough to be cut in the middle too',
+        'the last of the lines, which is cut down the middle like the rest',
+      ].join('\n'),
+    },
+  ].map(({ name, text }) => ({
+    name: `Quadrant on ${name}: the vertical cut line is connected, one jagged path from the top row to the bottom row, each vertical part between the left and right pieces of its rows`,
+    clock: 'paused',
+    run: async ({ page }) => {
+      const { stages } = cutStages('quadrant');
+      await page.fill('#input', text);
+      await page.click(control('quadrant'));
+      await animationClock(page)(stages['lines-drawn'].mid);
+      const { layer } = await cutState(page);
+      assert(layer, 'no layer');
+      const verticals = layer.lines.filter(l => l.orientation === 'vertical').sort((a, b) => a.box.top - b.box.top);
+      const steps = layer.lines.filter(l => l.orientation === 'step');
+      assert(verticals.length > 1, `${verticals.length} vertical cut lines: nothing to connect`);
+      // From the first row of the text to its last, the last line included:
+      // no line is held out of the cut (the owner's second comment on PR #110).
+      const grouped = layer.pieces.filter(p => p.group !== null);
+      const top = Math.min(...layer.pieces.map(p => p.box.top));
+      const bottom = Math.max(...layer.pieces.map(p => p.box.bottom));
+      assert(Math.abs(verticals[0].box.top - top) <= 1.5, `the vertical cut starts at ${verticals[0].box.top}px, the first row at ${top}px`);
+      assert(Math.abs(verticals[verticals.length - 1].box.bottom - bottom) <= 1.5,
+        `the vertical cut ends at ${verticals[verticals.length - 1].box.bottom}px, the last row at ${bottom}px`);
+      const used = new Set();
+      for (let i = 1; i < verticals.length; i++) {
+        const [above, below] = [verticals[i - 1], verticals[i]];
+        assert(Math.abs(above.box.bottom - below.box.top) <= 0.5,
+          `vertical part ${i - 1} ends at ${above.box.bottom}px but part ${i} starts at ${below.box.top}px`);
+        const [from, to] = [Math.min(above.center, below.center), Math.max(above.center, below.center)];
+        const step = steps.find(s => Math.abs(s.center - above.box.bottom) <= 0.5 && s.box.left <= from + 0.5 && s.box.right >= to - 0.5);
+        assert(step, `no step joins vertical part ${i - 1} (at ${above.center}px) to part ${i} (at ${below.center}px) at ${above.box.bottom}px`);
+        used.add(step);
+      }
+      assert(used.size === steps.length, `${steps.length - used.size} of ${steps.length} steps join no vertical parts`);
+      for (const line of verticals) {
+        const spanned = grouped.filter(p => p.box.top < line.box.bottom - 0.5 && p.box.bottom > line.box.top + 0.5);
+        const lefts = spanned.filter(p => GROUP_SIDES.left.includes(p.group)).map(p => p.box.right);
+        const rights = spanned.filter(p => GROUP_SIDES.right.includes(p.group)).map(p => p.box.left);
+        assert(spanned.length > 0, `the vertical cut part at ${line.center}px runs past no piece`);
+        assert(Math.max(...lefts) <= line.center + 0.5 && line.center <= Math.min(...rights) + 0.5,
+          `the vertical cut part at ${line.center}px is not between the left pieces (to ${Math.max(...lefts)}px) and the right pieces (from ${Math.min(...rights)}px)`);
+      }
+    },
+  })),
+  // Quadrant moves each quarter as one block (the owner's review on PR #110):
+  // halfway through the move, every piece of a quarter has moved by the same
+  // distance across and down, so the quarter keeps its shape. Some lines are
+  // indented, so a quarter's pieces don't all start at one column.
+  {
+    name: 'Quadrant moves each quarter as one block: halfway through the move, every piece of a quarter has moved by the same distance',
+    clock: 'paused',
+    run: async ({ page }) => {
+      const text = [
+        'one two three four five six seven eight nine ten eleven twelve thirteen',
+        '    fourteen fifteen sixteen seventeen eighteen nineteen twenty twenty-one',
+        'twenty-two twenty-three twenty-four twenty-five twenty-six twenty-seven',
+        '  twenty-eight twenty-nine thirty thirty-one thirty-two thirty-three',
+        'thirty-four thirty-five thirty-six thirty-seven thirty-eight thirty-nine',
+        '      forty forty-one forty-two forty-three forty-four forty-five forty-six',
+      ].join('\n');
+      const { stages } = cutStages('quadrant');
+      await page.fill('#input', text);
+      await seedPageRandom(page, 3);
+      await page.click(control('quadrant'));
+      const at = animationClock(page);
+      await at(stages.highlighted.mid);
+      const still = (await cutState(page)).layer;
+      await at(stages.move.mid);
+      const moving = (await cutState(page)).layer;
+      assert(still && moving, 'no layer');
+      const shifts = new Map();
+      for (const piece of still.pieces) {
+        const now = moving.pieces.find(p => p.from.join() === piece.from.join());
+        const shift = { x: now.box.left - piece.box.left, y: now.box.top - piece.box.top };
+        shifts.set(piece.group, [...(shifts.get(piece.group) ?? []), { shift, text: piece.text }]);
+      }
+      assert(shifts.size === 4, `${shifts.size} quarters have pieces`);
+      assert([...shifts.values()].some(list => list.some(({ shift }) => Math.abs(shift.x) > 1 || Math.abs(shift.y) > 1)), 'no quarter moved');
+      for (const [group, list] of shifts) {
+        const [first] = list;
+        const off = list.find(({ shift }) => Math.abs(shift.x - first.shift.x) > 0.5 || Math.abs(shift.y - first.shift.y) > 0.5);
+        assert(!off, `${group} does not move as one block: ${JSON.stringify(first.text)} moved by (${first.shift.x.toFixed(1)}, ${first.shift.y.toFixed(1)})px, ${JSON.stringify(off?.text)} by (${off?.shift.x.toFixed(1)}, ${off?.shift.y.toFixed(1)})px`);
+      }
+    },
+  },
+  // A horizontal cut line only where every row above and every row below have
+  // no group in common, not between any two rows that share none: a grid
+  // output cut again has rows holding one side only, and a left-only row
+  // next to a right-only row in one half drew a second line (owner on the
+  // PR #110 preview).
+  {
+    name: 'Quadrant on text with a right-only row before a left-only row in the top half, and a left-only row before a right-only row in the bottom half, draws exactly one horizontal cut line',
+    clock: 'paused',
+    run: async ({ page }) => {
+      const text = [
+        'one two three four five six seven eight nine ten eleven twelve thirteen',
+        `${' '.repeat(44)}fourteen fifteen sixteen`,
+        'seventeen eighteen',
+        'nineteen twenty twenty-one twenty-two twenty-three twenty-four twenty-five',
+        'twenty-six twenty-seven',
+        `${' '.repeat(44)}twenty-eight twenty-nine`,
+      ].join('\n');
+      const groups = planCutUp(text, 'quadrant', { lineWidth: DEFAULT_WIDTH }).pieces.map(p => p.group).join();
+      assert(groups === 'top-left,top-right,top-right,top-left,bottom-left,bottom-right,bottom-left,bottom-right', `the test text is cut as ${groups}`);
+      const { stages } = cutStages('quadrant');
+      await page.fill('#input', text);
+      await page.click(control('quadrant'));
+      await animationClock(page)(stages['lines-drawn'].mid);
+      const { layer } = await cutState(page);
+      assert(layer, 'no layer');
+      const horizontal = layer.lines.filter(line => line.orientation === 'horizontal');
+      assert(horizontal.length === 1, `${horizontal.length} horizontal cut lines, at ${horizontal.map(l => l.center.toFixed(1)).join(', ')}px`);
+    },
+  },
+  // While pieces are highlighted, each one's tint covers the spaces between
+  // its words, even where the text after the cut wraps differently and the
+  // piece moves as several runs (owner on the PR #110 preview).
+  ...[{ width: 375, height: 800 }, { width: 768, height: 800 }].flatMap(viewport => METHODS.map(method => ({
+    name: `at ${viewport.width}px, ${method}: while highlighted, each piece's tint is continuous across the spaces between its words`,
+    ...viewport,
+    clock: 'paused',
+    run: async ({ page }) => {
+      const { stages } = cutStages(method);
+      await page.fill('#input', DEFAULT_INPUT_TEXT);
+      await page.click(control(method));
+      await animationClock(page)(stages.highlighted.mid);
+      const gaps = await page.$$eval('.cut-piece', pieces => pieces.flatMap(piece => {
+        const runs = [...piece.querySelectorAll('.cut-fragment')].map(run => ({ text: run.textContent, box: run.getBoundingClientRect() }));
+        return runs.slice(1).flatMap((run, i) => {
+          const previous = runs[i];
+          const sameRow = Math.abs(run.box.top - previous.box.top) < 1;
+          return sameRow && run.box.left - previous.box.right > 0.5 ? [`${JSON.stringify(previous.text)} ends at ${previous.box.right.toFixed(1)}px, ${JSON.stringify(run.text)} starts at ${run.box.left.toFixed(1)}px`] : [];
+        });
+      }));
+      assert(gaps.length === 0, `${gaps.length} untinted gaps inside pieces, e.g. ${gaps[0]}`);
+    },
+  }))),
   // A horizontal cut line spans the text, not the whole text area (PR #97).
   ...[{ width: 1280, height: 800, exact: true }, { ...PHONE, exact: false }].map(viewport => ({
     name: `at ${viewport.width}x${viewport.height}, each horizontal cut line starts at the text's left edge and ${viewport.exact ? 'ends at the right edge of the widest row of the text before the cut' : 'stays inside the text area'}`,
@@ -2763,11 +2985,11 @@ const tests = [
     run: async ({ page }) => {
       for (const method of METHODS.filter(m => EXPECTED_CUT_LINES[m].horizontal > 0)) {
         const { stages } = cutStages(method);
-        await page.fill('#input', DEFAULT_INPUT_TEXT);
+        await page.fill('#input', cutLineTextFor(method));
         await page.$eval('#input', el => { el.scrollTop = 0; });
         await seedPageRandom(page, 13);
         await page.click(control(method));
-        const plan = seededPlan(13, DEFAULT_INPUT_TEXT, method);
+        const plan = seededPlan(13, cutLineTextFor(method), method);
         await page.clock.runFor(stages['lines-drawn'].mid);
         const state = await cutState(page);
         assert(state.layer, `${method}: no layer`);
@@ -2824,12 +3046,15 @@ const tests = [
       await checkWatcherCountsACut(page);
     },
   })),
-  ...[[5, 1], [4, 0]].map(([composed, ungrouped]) => ({
-    name: `Quadrant on text of ${composed} composed lines: four groups${ungrouped ? ', and one ungrouped piece for the held-out line' : ' and no ungrouped piece'}`,
+  // No line is held out, even with an odd count (the owner's second comment
+  // on PR #110, which replaced PR #28's held-out last line).
+  ...[5, 4].map(lineCount => ({
+    name: `Quadrant on text of ${lineCount} lines: four groups, no ungrouped piece, and the last line's pieces in the bottom groups`,
     clock: 'paused',
     run: async ({ page }) => {
-      const text = quadrantTextWithLines(composed);
-      assert(planCutUp(text, 'quadrant', { lineWidth: DEFAULT_WIDTH }).pieces.filter(p => p.group === null).length === ungrouped, 'the test text is wrong');
+      const text = quadrantTextWithLines(lineCount);
+      // Where the last line starts in the text the pieces are cut from.
+      const lastLine = text.lastIndexOf('\n') + 1;
       await page.fill('#input', text);
       await page.click(control('quadrant'));
       const { layer } = await cutState(page);
@@ -2837,7 +3062,9 @@ const tests = [
       const groups = new Set(layer.pieces.map(p => p.group).filter(Boolean));
       assert([...groups].sort().join() === 'bottom-left,bottom-right,top-left,top-right', `groups are ${[...groups].join(', ')}`);
       const loose = layer.pieces.filter(p => p.group === null).length;
-      assert(loose === ungrouped, `${loose} ungrouped pieces, expected ${ungrouped}`);
+      assert(loose === 0, `${loose} ungrouped pieces`);
+      const last = layer.pieces.filter(p => p.from[0] >= lastLine).map(p => p.group);
+      assert(last.length > 0 && last.every(g => g?.startsWith('bottom-')), `the last line's pieces have groups ${JSON.stringify(last)}`);
     },
   })),
   {

@@ -15,7 +15,7 @@ to find connections in language that you would not find on purpose.
 
 | Technique | What it does |
 |-----------|--------------|
-| **Quadrant** | Wraps the text into a grid at the chosen line width, cuts the grid into four quadrants, shuffles them and puts them back together. This is the closest to cutting a page with scissors. |
+| **Quadrant** | Cuts the text down the middle and across into four quarters and shuffles them into a 2×2 grid. The text is cut as it is, line by line, with every space kept: nothing is wrapped first, so a paragraph on one line has nothing to cut (click **Wrap Text** first to break it into lines). The cut down the middle falls at the middle of the median line length and jags around any word it would split, so every word stays whole. Each quarter moves as a whole block, padded with white space so every character keeps its place within it, so the result can be wider than the text. With an odd number of lines the bottom quarters take the extra line, so the result can be one row longer. This is the closest to cutting a page with scissors. |
 | **Fold-In** | Splits the lines into a first half and a second half and interleaves them, like folding a page down the middle and reading across the fold. |
 | **Lines** | Shuffles the lines. Each line stays whole. |
 | **Sentences** | Shuffles the sentences. Each sentence stays whole. |
@@ -26,7 +26,7 @@ variations.
 
 ## Other tools
 
-- **Line width** (40–120 characters): used by Quadrant and Wrap Text.
+- **Line width** (40–120 characters): used by Wrap Text, Fold-In, Line Shuffle and Word Scramble. Quadrant cuts your lines as they are.
 - **Wrap Text**: reflows the text at the current width and tidies extra spaces and blank rows,
   but keeps paragraph breaks.
 - **Undo / Redo**: undoes or redoes the last change made by a button (one step).
@@ -114,10 +114,8 @@ method avoids splitting words.
 
 ## Known issues
 
-- **Quadrant leaves extra spacing.** The quadrant cut always lands between words, but the padding
-  it adds stays in the output. Click **Wrap Text** afterward to tidy it.
-- **Quadrant can leave a blank row at narrow widths.** At a line width of about 15 or less, with
-  words of 7 or more letters, a row can come out blank. No words are lost.
+- **Quadrant's white space is deliberate.** It keeps each quarter's shape. Click **Wrap Text**
+  afterward to reflow the result into even lines.
 - **Sentence detection knows only a few abbreviations.** Every ".", "!" or "?" followed by a
   space ends a sentence, so cut-ups can be chained without sentences running together. Only
   "Dr.", "Mr.", "Mrs.", "Ms.", "St.", "e.g.", "i.e." and "vs." are exceptions: any other
