@@ -2928,6 +2928,58 @@ const tests = [
       }
     },
   },
+  // A horizontal cut line only where every row above and every row below have
+  // no group in common, not between any two rows that share none: a grid
+  // output cut again has rows holding one side only, and a left-only row
+  // next to a right-only row in one half drew a second line (owner on the
+  // PR #110 preview).
+  {
+    name: 'Quadrant on text with a right-only row before a left-only row in the top half, and a left-only row before a right-only row in the bottom half, draws exactly one horizontal cut line',
+    clock: 'paused',
+    run: async ({ page }) => {
+      const text = [
+        'one two three four five six seven eight nine ten eleven twelve thirteen',
+        `${' '.repeat(44)}fourteen fifteen sixteen`,
+        'seventeen eighteen',
+        'nineteen twenty twenty-one twenty-two twenty-three twenty-four twenty-five',
+        'twenty-six twenty-seven',
+        `${' '.repeat(44)}twenty-eight twenty-nine`,
+      ].join('\n');
+      const groups = planCutUp(text, 'quadrant', { lineWidth: DEFAULT_WIDTH }).pieces.map(p => p.group).join();
+      assert(groups === 'top-left,top-right,top-right,top-left,bottom-left,bottom-right,bottom-left,bottom-right', `the test text is cut as ${groups}`);
+      const { stages } = cutStages('quadrant');
+      await page.fill('#input', text);
+      await page.click(control('quadrant'));
+      await animationClock(page)(stages['lines-drawn'].mid);
+      const { layer } = await cutState(page);
+      assert(layer, 'no layer');
+      const horizontal = layer.lines.filter(line => line.orientation === 'horizontal');
+      assert(horizontal.length === 1, `${horizontal.length} horizontal cut lines, at ${horizontal.map(l => l.center.toFixed(1)).join(', ')}px`);
+    },
+  },
+  // While pieces are highlighted, each one's tint covers the spaces between
+  // its words, even where the text after the cut wraps differently and the
+  // piece moves as several runs (owner on the PR #110 preview).
+  ...[{ width: 375, height: 800 }, { width: 768, height: 800 }].flatMap(viewport => METHODS.map(method => ({
+    name: `at ${viewport.width}px, ${method}: while highlighted, each piece's tint is continuous across the spaces between its words`,
+    ...viewport,
+    clock: 'paused',
+    run: async ({ page }) => {
+      const { stages } = cutStages(method);
+      await page.fill('#input', DEFAULT_INPUT_TEXT);
+      await page.click(control(method));
+      await animationClock(page)(stages.highlighted.mid);
+      const gaps = await page.$$eval('.cut-piece', pieces => pieces.flatMap(piece => {
+        const runs = [...piece.querySelectorAll('.cut-fragment')].map(run => ({ text: run.textContent, box: run.getBoundingClientRect() }));
+        return runs.slice(1).flatMap((run, i) => {
+          const previous = runs[i];
+          const sameRow = Math.abs(run.box.top - previous.box.top) < 1;
+          return sameRow && run.box.left - previous.box.right > 0.5 ? [`${JSON.stringify(previous.text)} ends at ${previous.box.right.toFixed(1)}px, ${JSON.stringify(run.text)} starts at ${run.box.left.toFixed(1)}px`] : [];
+        });
+      }));
+      assert(gaps.length === 0, `${gaps.length} untinted gaps inside pieces, e.g. ${gaps[0]}`);
+    },
+  }))),
   // A horizontal cut line spans the text, not the whole text area (PR #97).
   ...[{ width: 1280, height: 800, exact: true }, { ...PHONE, exact: false }].map(viewport => ({
     name: `at ${viewport.width}x${viewport.height}, each horizontal cut line starts at the text's left edge and ${viewport.exact ? 'ends at the right edge of the widest row of the text before the cut' : 'stays inside the text area'}`,
