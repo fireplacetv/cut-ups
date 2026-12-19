@@ -99,28 +99,44 @@ function shuffle(chunks) {
 }
 
 /**
+ * Quadrant's nominal cut column (owner on PR #110): the middle of the
+ * average line, half the mean length of the lines that aren't blank or only
+ * whitespace, at least 1. The text is cut as it is, so its own lines set the
+ * column, not the line-width setting.
+ * @param {string[]} lines - The text's lines, at least one with text.
+ * @returns {number}
+ */
+function quadrantMidColumn(lines) {
+  const counted = lines.filter(line => /\S/.test(line));
+  const mean = counted.reduce((sum, line) => sum + line.length, 0) / counted.length;
+  return Math.max(1, Math.floor(mean / 2));
+}
+
+/**
  * Where Quadrant cuts one line (#99): down the middle of the page, at
  * midCol, unless that would split a word. Then the cut jags to whichever end
  * of the word is closer to midCol, so the word goes to the side that holds
  * more of its characters, and a word is never split, whatever its length.
+ * A line no longer than midCol, or blank or only whitespace, goes left whole.
  *
  * On a tie (the word's two ends equally far from midCol) the cut goes to the
  * end closer to the previous line's cut, so the cut runs down the page as
  * straight as the words allow. With no previous cut to compare (the first
  * line, a blank line, or a line no longer than midCol), or one at midCol
  * itself (equally close to both ends), the word goes left.
- * @param {string} line - One line, no longer than lineWidth unless it is one long word.
- * @param {number} midCol - Math.floor(lineWidth / 2).
- * @param {number|null} previousCut - The previous line's cut column, or null.
- * @returns {{left: string, right: string, leftStart: number, rightStart: number, cut: number|null}}
- *   The two fragments, trimmed; the columns they start at in `line`; and
- *   this line's cut column for the next line's tie (null when this line has
- *   none to compare).
+ *
+ * Nothing is trimmed (owner on PR #110): the two fragments are the line
+ * before and after the cut, every space and tab kept.
+ * @param {string} line - One line of the text, as it is.
+ * @param {number} midCol - quadrantMidColumn() of the text's lines.
+ * @param {number|null} previousCut - The previous line's tieCut.
+ * @returns {{left: string, right: string, column: number, tieCut: number|null}}
+ *   The two fragments; the column the line is cut at; and the cut the next
+ *   line's tie compares with (null when this line has none to compare).
  */
 function cutQuadrantLine(line, midCol, previousCut) {
-  const leftStart = Math.max(line.search(/\S/), 0);
   if (line.length <= midCol || !/\S/.test(line)) {
-    return { left: line.trim(), right: '', leftStart, rightStart: line.length, cut: null };
+    return { left: line, right: '', column: line.length, tieCut: null };
   }
 
   let cut = midCol;
@@ -140,22 +156,20 @@ function cutQuadrantLine(line, midCol, previousCut) {
     }
   }
 
-  const rest = line.slice(cut);
-  const rightStart = cut + rest.length - rest.trimStart().length;
-  return { left: line.slice(0, cut).trim(), right: rest.trim(), leftStart, rightStart, cut };
+  return { left: line.slice(0, cut), right: line.slice(cut), column: cut, tieCut: cut };
 }
 
 /**
  * One quadrant as a block of text (the owner's review on PR #110): one row
  * per line it was cut from, each fragment at the column it had in its line,
- * less the block's left edge, so the characters keep their places within the
+ * less the block's left edge, so every character keeps its place within the
  * quadrant. A left quadrant's edge is column 0; a right quadrant's is its
- * leftmost fragment, so its jagged left edge stays as indentation. A line
+ * smallest cut column, so its jagged left edge stays as indentation. A line
  * whose fragment is empty is a blank row.
- * @param {{text: string, start: number}[]} fragments - Trimmed, row by row,
+ * @param {{text: string, start: number}[]} fragments - As cut, row by row,
  *   with the column each starts at in its line.
  * @param {boolean} isRight - Whether it is a right quadrant.
- * @returns {string[]} The block's rows, none with trailing space.
+ * @returns {string[]} The block's rows: padding, then the fragment as it is.
  */
 function quadrantBlock(fragments, isRight) {
   const placed = fragments.filter(fragment => fragment.text !== '');
@@ -167,8 +181,12 @@ function quadrantBlock(fragments, isRight) {
  * Lays four quadrant blocks out as a 2x2 grid of whole blocks. The right
  * column starts one column past the widest row of the left column, on every
  * row, so each block moves as one unit and the output can be wider than the
- * input. Each grid row is as tall as its taller block; a shorter block sits
- * at the top of its cell. Rows end at their last character, and a row with
+ * input. W, the widest row of the left column, counts the spaces its
+ * fragments end with, so at least one padding space always comes between the
+ * columns and no two words can glue together. Each grid row is as tall as
+ * its taller block; a shorter block sits at the top of its cell. Padding goes
+ * only before a right cell's row, so a row ends with the input's own
+ * characters (its spaces included) and never with padding; a row with
  * nothing in either cell is blank.
  * @param {string[][]} blocks - The blocks' rows (quadrantBlock()) in their
  *   slots: top-left, top-right, bottom-left, bottom-right.
@@ -179,7 +197,8 @@ function layOutQuadrantGrid([topLeft, topRight, bottomLeft, bottomRight]) {
   const rows = [];
   for (const [left, right] of [[topLeft, topRight], [bottomLeft, bottomRight]]) {
     for (let i = 0; i < Math.max(left.length, right.length); i++) {
-      rows.push(((left[i] ?? '').padEnd(column) + (right[i] ?? '')).trimEnd());
+      const [leftRow, rightRow] = [left[i] ?? '', right[i] ?? ''];
+      rows.push(rightRow === '' ? leftRow : leftRow.padEnd(column) + rightRow);
     }
   }
   return rows;
@@ -196,6 +215,9 @@ function layOutQuadrantGrid([topLeft, topRight, bottomLeft, bottomRight]) {
  * and whole words only, and at least one space separates the two columns, so
  * no two words can glue together (#99, which replaced the padded half-width
  * columns of PRs #21 and #28 with a jagged cut through the lines as they are).
+ * The lines are the text's own, taken as they are, and the cut column is
+ * quadrantMidColumn() (owner on PR #110); the only characters added are
+ * padding spaces.
  *
  * Every line is cut, the last one too (the owner's second comment on PR
  * #110, which replaced PR #28's held-out last line). With n lines the top
@@ -209,18 +231,17 @@ function layOutQuadrantGrid([topLeft, topRight, bottomLeft, bottomRight]) {
  * right fragment in order, with the order they appear in the result and the
  * quadrant each came from.
  *
- * @param {string[]} lines - The lines of wrapLongLines(text, lineWidth).
- * @param {number} lineWidth - Character width used to find the nominal cut column.
+ * @param {string[]} lines - The text's lines, as they are.
  * @returns {{rows: string[], chunks: string[], order: number[], groups: (string|null)[]}}
  *   rows: the reassembled lines with quadrants shuffled. chunks: the
  *   fragments in `lines` order; order: their indices in `rows` order;
  *   groups: each chunk's quadrant (null only when there is nothing to cut).
  */
-function quadrantCut2D(lines, lineWidth) {
+function quadrantCut2D(lines) {
   if (lines.length < 2) return { rows: lines, chunks: lines, order: lines.map((_, i) => i), groups: lines.map(() => null) };
 
   const midRow = Math.floor(lines.length / 2);
-  const midCol = Math.floor(lineWidth / 2);
+  const midCol = quadrantMidColumn(lines);
 
   // Chunk 2r is line r's left fragment and 2r + 1 its right fragment; each
   // quadrant is a list of chunk indices.
@@ -232,16 +253,16 @@ function quadrantCut2D(lines, lineWidth) {
   lines.forEach((line, r) => {
     const half = r < midRow ? 'top' : 'bottom';
     const q = r < midRow ? 0 : 2;
-    const { left, right, leftStart, rightStart, cut } = cutQuadrantLine(line, midCol, previousCut);
-    previousCut = cut;
+    const { left, right, column, tieCut } = cutQuadrantLine(line, midCol, previousCut);
+    previousCut = tieCut;
     quadrants[q].push(chunks.length);
     chunks.push(left);
     groups.push(`${half}-left`);
-    starts.push(leftStart);
+    starts.push(0);
     quadrants[q + 1].push(chunks.length);
     chunks.push(right);
     groups.push(`${half}-right`);
-    starts.push(rightStart);
+    starts.push(column);
   });
 
   const blocks = quadrants.map((quadrant, q) => quadrantBlock(quadrant.map(i => ({ text: chunks[i], start: starts[i] })), q % 2 === 1));
@@ -320,13 +341,14 @@ function reassemble(chunks, unit) {
  * @param {string} text - Source text.
  * @param {'quadrant'|'fold-in'|'line-shuffle'|'sentence-shuffle'|'word-scramble'} method
  * @param {{lineWidth?: number}} [options] - lineWidth (an integer >= 4) is
- *   used by 'quadrant' and the line methods ('fold-in', 'line-shuffle'),
+ *   used by the line methods ('fold-in', 'line-shuffle'),
  *   which first wrap lines longer than it (via wrapLongLines()) so a
- *   paragraph on one line still has lines to cut, Quadrant then cutting each
- *   line near its middle, Math.floor(lineWidth / 2); and by 'word-scramble',
+ *   paragraph on one line still has lines to cut; and by 'word-scramble',
  *   whose joined result is wrapped to it the same way.
- *   'sentence-shuffle' keeps the text's line breaks and doesn't wrap, so it
- *   doesn't change that result. It is validated for every method.
+ *   'sentence-shuffle' keeps the text's line breaks and doesn't wrap, and
+ *   'quadrant' cuts the text as it is, at the middle of its average line
+ *   (owner on PR #110), so it changes neither result. It is validated for
+ *   every method.
  * @returns {string} Transformed text. Empty/blank input and single-chunk
  *   input are returned unchanged (see "Key Invariants" in CLAUDE.md).
  * @throws {Error} If text is not a string; or, for non-blank text, if method
@@ -350,8 +372,8 @@ function cutUp(text, method, options = {}) {
  * @returns {{input: string, before: string, after: string,
  *   pieces: {from: number[], to: number[], group: string|null}[]}}
  *   input: the text passed in. before: the text the pieces start from (the
- *   text with its long lines wrapped for the line methods and Quadrant, or
- *   the text itself). For Sentence Shuffle it is the text
+ *   text with its long lines wrapped for the line methods, or the text
+ *   itself, as for Quadrant, which cuts the text as it is). For Sentence Shuffle it is the text
  *   itself, so the sentences are highlighted where they are, and they land
  *   in after already laid out with each sentence starting its own line (see
  *   layOutSentences()).
@@ -390,15 +412,17 @@ function planCutUp(text, method, options = {}) {
   let after;
   let cut;
 
-  // Quadrant cuts the lines Line Shuffle would, each down the middle with a
-  // jagged cut that never splits a word (see quadrantCut2D()).
+  // Quadrant cuts the text as it is, its own lines with every space kept, each
+  // down the middle with a jagged cut that never splits a word (see
+  // quadrantCut2D()). Nothing is wrapped first (owner on PR #110), so one long
+  // line has nothing to cut.
   if (method === 'quadrant') {
-    before = wrapLongLines(text, lineWidth);
-    const lines = before.split('\n');
+    before = text;
+    const lines = text.split('\n');
     if (lines.length < 2) {
       return noCut;
     }
-    cut = quadrantCut2D(lines, lineWidth);
+    cut = quadrantCut2D(lines);
     after = reassemble(cut.rows, unit);
   } else {
     let chunks;
