@@ -95,7 +95,7 @@ fails when they differ, so bump both together.
 
 These properties must hold across ALL methods:
 - ✓ Word count preserved (shuffle methods)
-- ✓ Line count equals that of the input after lines longer than the line width are wrapped (line-based methods)
+- ✓ Line count equals that of the input after lines longer than the line width are wrapped (line-based methods). Quadrant: same, or one more when the line count is odd
 - ✓ Sentence count preserved (sentence methods)
 - ✓ Empty input returns empty output
 - ✓ Single token returns unchanged
@@ -122,13 +122,17 @@ Quadrant cuts the lines of `wrapLongLines(text, lineWidth)`, as Line Shuffle doe
 comments explaining their non-obvious choices: the jagged cut down the middle (at
 `Math.floor(lineWidth / 2)`, moved to the nearer end of any word it would split, with ties
 following the previous line's cut), putting each half back with white space so every quadrant
-keeps its shape (the owner's comment on PR #110), and holding out the last line when the count
-is odd (PR #28). Read them before changing these functions. In each half, a left quadrant's
+keeps its shape (the owner's comment on PR #110), and cutting every line, the last one too (the
+owner's second comment on PR #110, which replaced PR #28's held-out last line). Read them before
+changing these functions. With n lines the top quadrants take floor(n / 2) and the bottom ones
+the rest, so with an odd count the bottom quadrants are a row taller. The quadrants still
+shuffle freely, and each half of the output is as tall as its taller quadrant, so an odd count
+gives n or n + 1 rows. In each half, a left quadrant's
 fragments are left-aligned; a right quadrant's keep their jagged left edge (each indented by how
 far right of the quadrant's leftmost fragment it started); and the right side starts one column
 past the longest left side. No row has trailing whitespace. `test-regression.js` guards each
 rule with fixed inputs (including the help example), and checks over seeded runs at widths 4 to
-120 that no word is split or glued, the row count is the line-method invariant, and every
+120 that no word is split or glued, the row count is n (or n + 1 when n is odd), and every
 quadrant keeps its shape. The cut animation draws the jagged cut as one connected line
 (`verticalCut()` in `src/cutAnimation.js`).
 

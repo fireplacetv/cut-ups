@@ -346,8 +346,10 @@ function runReassembleTests() {
 // Quadrant (#99) cuts the lines of wrapLongLines(text, lineWidth) down the
 // middle, moves the cut around any word it would split, and puts each half's
 // rows back with white space so every quadrant keeps its shape (the owner's
-// comment on PR #110). PRs #21 and #28 fixed split words, glued words
-// and an extra row in the old padded layout; these cases keep them fixed.
+// comment on PR #110). PRs #21 and #28 fixed split words and glued words in
+// the old padded layout; these cases keep them fixed. Every line is cut, the
+// last one too, so an odd count can give one more row (the owner's second
+// comment on PR #110 replaced #28's held-out last line).
 // The seeded runs cut random texts at every width from 4 to 120 and check
 // every whitespace-separated token of the output is one of the known
 // vocabulary words - a split or glued token won't match any of them. The
@@ -409,6 +411,20 @@ function quadrantFragments(plan) {
   return fragments;
 }
 
+// The number of rows in the top half of a Quadrant result. With n lines the
+// top quadrants have floor(n / 2) rows and the bottom ones ceil(n / 2), and a
+// half is as tall as the taller block put in it: n + 1 rows in all means each
+// half holds a bottom block; with n rows and n odd, one half holds both
+// bottom blocks, and the first piece of the result says which.
+function quadrantTopRows(plan) {
+  const n = plan.before.split('\n').length;
+  const rows = plan.after.split('\n').length;
+  if (n % 2 === 0) return n / 2;
+  if (rows === n + 1) return Math.ceil(n / 2);
+  const first = [...plan.pieces].sort((a, b) => a.to[0] - b.to[0])[0];
+  return first.group.startsWith('top') ? Math.floor(n / 2) : Math.ceil(n / 2);
+}
+
 // Checks a Quadrant plan's result keeps each quadrant's shape. In each half
 // (the rows built from two quadrants side by side), the left side's pieces are
 // the group whose pieces reach column 0, and C, the column the right side is
@@ -422,13 +438,13 @@ function checkQuadrantShape(plan, where) {
   if (trailing !== undefined) {
     throw new Error(`${where}: row ${JSON.stringify(trailing)} has trailing whitespace, in ${JSON.stringify(plan.after)}`);
   }
-  const halfRows = Math.floor(rows.length / 2);
+  const topRows = quadrantTopRows(plan);
   for (const half of [0, 1]) {
     const groups = new Map();
     for (const piece of plan.pieces) {
-      if (piece.group === null) continue;
+      if (piece.group === null) throw new Error(`${where}: a piece has no quadrant: ${JSON.stringify(plan.before.slice(...piece.from))}`);
       const to = lineAndColumn(plan.after, piece.to[0]);
-      if (Math.floor(to.line / halfRows) !== half) continue;
+      if ((to.line < topRows ? 0 : 1) !== half) continue;
       const placed = {
         row: to.line,
         start: to.column,
@@ -468,6 +484,30 @@ const QUADRANT_HELP_EXAMPLE = {
     '               in the sun. The',
     'the mat and slept park until dark,',
     ' dog ran in the   to sleep.',
+  ].join('\n'),
+};
+
+// Five lines at width 20 (the owner's second comment on PR #110): the top
+// quadrants get 2 rows and the bottom ones 3, the last line included. With
+// the same random numbers as the help example, bottom-right and top-left make
+// the top half and top-right and bottom-left the bottom half, so each half
+// is 3 rows and the 2-row blocks leave white space at the bottom of theirs.
+const QUADRANT_ODD_EXAMPLE = {
+  input: [
+    'into the dark woods',
+    'we walked at night',
+    'under a pale moon',
+    'and the owls called',
+    'all night long',
+  ].join('\n'),
+  random: [0.6, 0.5, 0.1],
+  output: [
+    '   moon   into the',
+    '   called we walked',
+    'long',
+    'dark woods under a pale',
+    ' at night  and the owls',
+    '           all night',
   ].join('\n'),
 };
 
@@ -574,23 +614,39 @@ const quadrantWordIntegrityTestCases = [
   },
   {
     // The line-method invariant in CLAUDE.md: one row per line of the input
-    // after its long lines are wrapped. The old padded layout paired half-lines
-    // into composed lines, so its row count was not this.
-    name: 'quadrant output has one row per line of wrapLongLines(text, lineWidth), over seeded runs at widths 4 to 120',
+    // after its long lines are wrapped, or for Quadrant with an odd count n,
+    // n or n + 1 (the owner's second comment on PR #110): the bottom
+    // quadrants take the last line, so they are a row taller than the top
+    // ones, and a half holding one of each is as tall as the taller.
+    name: 'quadrant output has one row per line of wrapLongLines(text, lineWidth), or with an odd count n, n or n + 1 rows and sometimes n + 1, over seeded runs at widths 4 to 120',
     check: () => {
+      let grown = 0;
       forEachQuadrantRun(({ input, lineWidth, result, where }) => {
-        const expected = wrapLongLines(input, lineWidth).split('\n').length;
+        const n = wrapLongLines(input, lineWidth).split('\n').length;
         const rows = result.split('\n').length;
-        if (rows !== expected) {
-          throw new Error(`${where}: ${rows} rows, expected ${expected}: ${JSON.stringify(result)}`);
+        const allowed = n % 2 === 0 || n < 2 ? [n] : [n, n + 1];
+        if (!allowed.includes(rows)) {
+          throw new Error(`${where}: ${rows} rows from ${n} lines, expected ${allowed.join(' or ')}: ${JSON.stringify(result)}`);
         }
+        if (rows === n + 1) grown++;
       });
+      if (grown === 0) throw new Error('no odd line count ever gave n + 1 rows, so the last line never joined the bottom quadrants');
     },
   },
   {
     name: 'quadrant rows keep each quadrant\'s shape: no trailing whitespace, left quadrants at column 0 or exactly at C_half, right quadrants keep their jagged left edge, over seeded runs at widths 4 to 120',
     check: () => {
       forEachQuadrantRun(({ plan, where }) => checkQuadrantShape(plan, where));
+    },
+  },
+  {
+    name: 'quadrant on 5 lines cuts the last line into the bottom quadrants, and a shorter block leaves white space in a taller half (width 20)',
+    check: () => {
+      const { input, random, output } = QUADRANT_ODD_EXAMPLE;
+      const result = withRandomSequence(random, () => cutUp(input, 'quadrant', { lineWidth: 20 }));
+      if (result !== output) {
+        throw new Error(`got ${JSON.stringify(result)}, expected ${JSON.stringify(output)}`);
+      }
     },
   },
   {
@@ -1581,11 +1637,10 @@ function checkGroups(plan, method, lineWidth) {
     if (method === 'fold-in') {
       expected = line < Math.floor(lines.length / 2) ? 'first' : 'second';
     } else if (method === 'quadrant') {
-      const gridLines = lines.length % 2 === 1 ? lines.length - 1 : lines.length;
-      if (line < gridLines) {
-        const cut = quadrantCutColumnsForTest(lines.slice(0, gridLines), lineWidth)[line];
-        expected = `${line < gridLines / 2 ? 'top' : 'bottom'}-${column < cut ? 'left' : 'right'}`;
-      }
+      // Every line is cut; the top quadrants take floor(n / 2) lines and the
+      // bottom ones the rest, the last line included.
+      const cut = quadrantCutColumnsForTest(lines, lineWidth)[line];
+      expected = `${line < Math.floor(lines.length / 2) ? 'top' : 'bottom'}-${column < cut ? 'left' : 'right'}`;
     }
     if (piece.group !== expected) {
       throw new Error(`the piece at line ${line}, column ${column} of before has group ${JSON.stringify(piece.group)}, expected ${JSON.stringify(expected)}`);
@@ -1816,7 +1871,9 @@ const planTestCases = [
     },
   },
   {
-    name: 'Quadrant with an odd line count: four groups of row fragments, and the held-out last line has group null',
+    // No line is held out (the owner's second comment on PR #110, which
+    // replaced PR #28's held-out last line).
+    name: 'Quadrant with an odd line count: every piece is in one of the four groups, and the last line is cut into bottom-left and bottom-right',
     check: () => {
       const { text, lineWidth } = PLAN_INPUTS.find(input => input.name === 'an odd line count for Quadrant');
       for (const seed of PLAN_SEEDS) {
@@ -1824,12 +1881,12 @@ const planTestCases = [
         const lines = plan.before.split('\n');
         if (lines.length % 2 !== 1) throw new Error(`before has ${lines.length} lines, expected an odd count`);
         const groups = new Set(plan.pieces.map(p => p.group));
-        if (QUADRANT_GROUPS.some(g => !groups.has(g)) || !groups.has(null) || groups.size !== 5) {
+        if (QUADRANT_GROUPS.some(g => !groups.has(g)) || groups.size !== 4) {
           throw new Error(`groups are ${[...groups].join(', ')}`);
         }
-        const held = plan.pieces.filter(p => p.group === null);
-        if (held.length !== 1 || lineAndColumn(plan.before, held[0].from[0]).line !== lines.length - 1) {
-          throw new Error('the ungrouped piece is not the last line of before');
+        const last = plan.pieces.filter(p => lineAndColumn(plan.before, p.from[0]).line === lines.length - 1).map(p => p.group);
+        if (last.join() !== 'bottom-left,bottom-right') {
+          throw new Error(`the last line's pieces have groups ${JSON.stringify(last)}, expected bottom-left and bottom-right`);
         }
       }
     },

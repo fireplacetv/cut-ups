@@ -515,13 +515,14 @@ const WORDS_3000 = Array(35).fill(DEFAULT_INPUT_TEXT).join('\n\n');
 // The cut lines each technique gives on DEFAULT_INPUT_TEXT at the default width:
 // one between Fold-In's halves; Quadrant's row cut, and its jagged column cut
 // (#99) as one connected line (the owner's comment on PR #110): a vertical
-// part for each of the seven rows it cuts across, since each row's cut falls
-// at a different column from the row above, joined by a step at each of the
-// six row boundaries between them; and none for techniques whose pieces have
-// no groups.
+// part for each of its eight rows, since each row's cut falls at a different
+// column from the row above (the last line, which has no right half, runs
+// past the cut above it, so the line steps clear of it), joined by a step at
+// each of the seven row boundaries between them; and none for techniques
+// whose pieces have no groups.
 const EXPECTED_CUT_LINES = {
   'fold-in': { horizontal: 1, vertical: 0, step: 0 },
-  quadrant: { horizontal: 1, vertical: 7, step: 6 },
+  quadrant: { horizontal: 1, vertical: 8, step: 7 },
   'line-shuffle': { horizontal: 0, vertical: 0, step: 0 },
   'sentence-shuffle': { horizontal: 0, vertical: 0, step: 0 },
   'word-scramble': { horizontal: 0, vertical: 0, step: 0 },
@@ -1223,13 +1224,16 @@ const tests = [
       const plan = planCutUp(input, 'quadrant', { lineWidth });
       assert(plan.before === input, `the example input is not laid out as Quadrant cuts it: ${JSON.stringify(plan.before)}`);
       const lines = input.split('\n');
-      const grid = lines.length - (lines.length % 2);
-      const quarters = Object.fromEntries(QUADRANTS.map(q => [q, Array(grid / 2).fill('')]));
-      const columns = Object.fromEntries(QUADRANTS.map(q => [q, Array(grid / 2).fill(null)]));
-      for (const piece of plan.pieces.filter(p => p.group !== null)) {
-        const row = input.slice(0, piece.from[0]).split('\n').length - 1;
-        quarters[piece.group][row % (grid / 2)] = input.slice(...piece.from);
-        columns[piece.group][row % (grid / 2)] = piece.from[0] - input.lastIndexOf('\n', piece.from[0] - 1) - 1;
+      // The top quarters take floor(n / 2) lines and the bottom ones the rest.
+      const topRows = Math.floor(lines.length / 2);
+      const height = q => (q.startsWith('top') ? topRows : lines.length - topRows);
+      const quarters = Object.fromEntries(QUADRANTS.map(q => [q, Array(height(q)).fill('')]));
+      const columns = Object.fromEntries(QUADRANTS.map(q => [q, Array(height(q)).fill(null)]));
+      for (const piece of plan.pieces) {
+        const line = input.slice(0, piece.from[0]).split('\n').length - 1;
+        const row = line < topRows ? line : line - topRows;
+        quarters[piece.group][row] = input.slice(...piece.from);
+        columns[piece.group][row] = piece.from[0] - input.lastIndexOf('\n', piece.from[0] - 1) - 1;
       }
       // Each quarter's pieces as placed: a left quarter's at its left edge, a
       // right quarter's indented as far as it was right of its leftmost piece.
@@ -1240,11 +1244,14 @@ const tests = [
       const arrangements = orderings(QUADRANTS).filter(order => {
         const rows = [];
         for (const [first, second] of [order.slice(0, 2), order.slice(2)]) {
-          // The right side starts one column past the longest left side.
-          const column = 1 + Math.max(...placed[first].map(side => side.length));
-          placed[first].forEach((side, i) => rows.push(placed[second][i] ? side.padEnd(column) + placed[second][i] : side));
+          // A half is as tall as its taller quarter. The right side starts one
+          // column past the longest left side.
+          const rowCount = Math.max(placed[first].length, placed[second].length);
+          const lefts = Array.from({ length: rowCount }, (_, i) => placed[first][i] ?? '');
+          const column = 1 + Math.max(...lefts.map(side => side.length));
+          lefts.forEach((side, i) => rows.push(placed[second][i] ? side.padEnd(column) + placed[second][i] : side));
         }
-        return [...rows, ...lines.slice(grid)].join('\n') === output;
+        return rows.join('\n') === output;
       });
       assert(arrangements.length > 0, `the example output is not the input quarters rearranged: ${JSON.stringify(output)}`);
       assert(arrangements.some(order => order.every((q, i) => q !== QUADRANTS[i])), 'example should move every quarter');
@@ -2790,8 +2797,12 @@ const tests = [
           const boxesOf = groups => spanned.filter(p => groups.includes(p.group)).map(p => p.box);
           const [first, second] = vertical ? [GROUP_SIDES.left, GROUP_SIDES.right] : [GROUP_SIDES.above, GROUP_SIDES.below];
           const [end, start] = vertical ? ['right', 'left'] : ['bottom', 'top'];
-          assert(boxesOf(first).length > 0 && boxesOf(second).length > 0,
-            `the ${line.orientation} cut line at ${line.center}px has no piece on one side of it`);
+          // A vertical part through rows with no right half, such as Quadrant's
+          // short last line, has pieces on one side only (the owner's second
+          // comment on PR #110 puts that line into the cut).
+          const sidesFilled = [boxesOf(first).length > 0, boxesOf(second).length > 0];
+          assert(vertical ? sidesFilled.some(Boolean) : sidesFilled.every(Boolean),
+            `the ${line.orientation} cut line at ${line.center}px has no piece on ${vertical ? 'either side' : 'one side'} of it`);
           const reach = Math.max(...boxesOf(first).map(b => b[end]));
           const next = Math.min(...boxesOf(second).map(b => b[start]));
           assert(reach <= line.center + 0.5 && line.center <= next + 0.5,
@@ -2845,9 +2856,11 @@ const tests = [
       const verticals = layer.lines.filter(l => l.orientation === 'vertical').sort((a, b) => a.box.top - b.box.top);
       const steps = layer.lines.filter(l => l.orientation === 'step');
       assert(verticals.length > 1, `${verticals.length} vertical cut lines: nothing to connect`);
+      // From the first row of the text to its last, the last line included:
+      // no line is held out of the cut (the owner's second comment on PR #110).
       const grouped = layer.pieces.filter(p => p.group !== null);
-      const top = Math.min(...grouped.map(p => p.box.top));
-      const bottom = Math.max(...grouped.map(p => p.box.bottom));
+      const top = Math.min(...layer.pieces.map(p => p.box.top));
+      const bottom = Math.max(...layer.pieces.map(p => p.box.bottom));
       assert(Math.abs(verticals[0].box.top - top) <= 1.5, `the vertical cut starts at ${verticals[0].box.top}px, the first row at ${top}px`);
       assert(Math.abs(verticals[verticals.length - 1].box.bottom - bottom) <= 1.5,
         `the vertical cut ends at ${verticals[verticals.length - 1].box.bottom}px, the last row at ${bottom}px`);
@@ -2942,12 +2955,15 @@ const tests = [
       await checkWatcherCountsACut(page);
     },
   })),
-  ...[[5, 1], [4, 0]].map(([lineCount, ungrouped]) => ({
-    name: `Quadrant on text of ${lineCount} lines: four groups${ungrouped ? ', and one ungrouped piece for the held-out line' : ' and no ungrouped piece'}`,
+  // No line is held out, even with an odd count (the owner's second comment
+  // on PR #110, which replaced PR #28's held-out last line).
+  ...[5, 4].map(lineCount => ({
+    name: `Quadrant on text of ${lineCount} lines: four groups, no ungrouped piece, and the last line's pieces in the bottom groups`,
     clock: 'paused',
     run: async ({ page }) => {
       const text = quadrantTextWithLines(lineCount);
-      assert(planCutUp(text, 'quadrant', { lineWidth: DEFAULT_WIDTH }).pieces.filter(p => p.group === null).length === ungrouped, 'the test text is wrong');
+      // Where the last line starts in the text the pieces are cut from.
+      const lastLine = wrapLongLines(text, DEFAULT_WIDTH).lastIndexOf('\n') + 1;
       await page.fill('#input', text);
       await page.click(control('quadrant'));
       const { layer } = await cutState(page);
@@ -2955,7 +2971,9 @@ const tests = [
       const groups = new Set(layer.pieces.map(p => p.group).filter(Boolean));
       assert([...groups].sort().join() === 'bottom-left,bottom-right,top-left,top-right', `groups are ${[...groups].join(', ')}`);
       const loose = layer.pieces.filter(p => p.group === null).length;
-      assert(loose === ungrouped, `${loose} ungrouped pieces, expected ${ungrouped}`);
+      assert(loose === 0, `${loose} ungrouped pieces`);
+      const last = layer.pieces.filter(p => p.from[0] >= lastLine).map(p => p.group);
+      assert(last.length > 0 && last.every(g => g?.startsWith('bottom-')), `the last line's pieces have groups ${JSON.stringify(last)}`);
     },
   })),
   {

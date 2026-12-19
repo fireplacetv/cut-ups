@@ -177,40 +177,41 @@ function joinQuadrantHalf(lefts, rights) {
  * which replaced the padded half-width columns of PRs #21 and #28 with a
  * jagged cut through the lines as they are).
  *
- * With an odd number of lines, the last line is held out of the shuffle and
- * appended unchanged as the last row (B-001, PR #28). Splitting all N lines
- * would give the bottom half one more line than the top, and the shorter
- * quadrants a missing cell. Holding the line out keeps all four quadrants
- * the same height, so the output has exactly N rows.
+ * Every line is cut, the last one too (the owner's second comment on PR
+ * #110, which replaced PR #28's held-out last line). With n lines the top
+ * quadrants take floor(n / 2) of them and the bottom ones the rest, so with
+ * an odd count the bottom quadrants are a row taller. The quadrants still
+ * shuffle freely, and each half of the output is as tall as the taller of
+ * its two quadrants: a shorter one leaves empty fragments at the bottom of
+ * its place, which joinQuadrantHalf() fills with white space. So the output
+ * has n rows, or n + 1 when n is odd and each half holds one top and one
+ * bottom quadrant.
  *
- * For planCutUp() it also reports the cut as chunks: each grid line's left
- * and right fragment in order, then the held-out line, with the order they
- * appear in the result and the quadrant each came from.
+ * For planCutUp() it also reports the cut as chunks: each line's left and
+ * right fragment in order, with the order they appear in the result and the
+ * quadrant each came from.
  *
  * @param {string[]} lines - The lines of wrapLongLines(text, lineWidth).
  * @param {number} lineWidth - Character width used to find the nominal cut column.
  * @returns {{rows: string[], chunks: string[], order: number[], groups: (string|null)[]}}
  *   rows: the reassembled lines with quadrants shuffled. chunks: the
  *   fragments in `lines` order; order: their indices in `rows` order;
- *   groups: each chunk's quadrant, or null for the held-out line.
+ *   groups: each chunk's quadrant (null only when there is nothing to cut).
  */
 function quadrantCut2D(lines, lineWidth) {
   if (lines.length < 2) return { rows: lines, chunks: lines, order: lines.map((_, i) => i), groups: lines.map(() => null) };
 
-  const heldOut = lines.length % 2 === 1 ? lines[lines.length - 1] : null;
-  const gridLines = heldOut === null ? lines : lines.slice(0, -1);
-
-  const midRow = gridLines.length / 2;
+  const midRow = Math.floor(lines.length / 2);
   const midCol = Math.floor(lineWidth / 2);
 
-  // Chunk 2r is grid line r's left fragment and 2r + 1 its right fragment;
-  // each quadrant is a list of chunk indices.
+  // Chunk 2r is line r's left fragment and 2r + 1 its right fragment; each
+  // quadrant is a list of chunk indices.
   const chunks = [];
   const groups = [];
   const starts = [];
   const quadrants = [[], [], [], []];
   let previousCut = null;
-  gridLines.forEach((line, r) => {
+  lines.forEach((line, r) => {
     const half = r < midRow ? 'top' : 'bottom';
     const q = r < midRow ? 0 : 2;
     const { left, right, rightStart, cut } = cutQuadrantLine(line, midCol, previousCut);
@@ -233,22 +234,17 @@ function quadrantCut2D(lines, lineWidth) {
     const leftmost = Math.min(...placed.map(i => starts[i]));
     for (const i of placed) indents[i] = starts[i] - leftmost;
   }
-  const piece = i => ({ text: chunks[i], indent: indents[i] });
+  // Past the end of a shorter quadrant, its place in the half is empty.
+  const piece = i => (i === undefined ? { text: '', indent: 0 } : { text: chunks[i], indent: indents[i] });
 
   const shuffled = shuffle(quadrants);
 
   const rows = [];
   const order = [];
   for (const [first, second] of [[shuffled[0], shuffled[1]], [shuffled[2], shuffled[3]]]) {
-    first.forEach((i, row) => order.push(i, second[row]));
-    rows.push(...joinQuadrantHalf(first.map(piece), second.map(piece)));
-  }
-
-  if (heldOut !== null) {
-    order.push(chunks.length);
-    chunks.push(heldOut);
-    groups.push(null);
-    rows.push(heldOut);
+    const places = Array.from({ length: Math.max(first.length, second.length) }, (_, row) => row);
+    for (const row of places) order.push(...[first[row], second[row]].filter(i => i !== undefined));
+    rows.push(...joinQuadrantHalf(places.map(row => piece(first[row])), places.map(row => piece(second[row]))));
   }
 
   return { rows, chunks, order, groups };
