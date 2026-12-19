@@ -330,9 +330,13 @@ const lastText = (text, end) => {
 
 // The lines along the cuts between groups in `before`, in stage coordinates.
 // Only pieces with a group count, each in the row (line of `before`) its
-// text starts on. Two rows in a row whose pieces share no group have a
-// horizontal line between them, from the text's left edge to the right edge
-// of its widest row, rowsRight(). Two pieces side by side in a row with
+// text starts on. Where no group of the rows above is in the rows below, a
+// horizontal line runs between them, from the text's left edge to the right
+// edge of its widest row, rowsRight(). All the rows above and below count,
+// not just the two either side: a Quadrant result cut again has rows that
+// hold one side only, and a left-only row next to a right-only row is not a
+// cut (owner on the PR #110 preview). Fold-In's halves and Quadrant's top and
+// bottom each meet at one such place, as they did under the old rule. Two pieces side by side in a row with
 // different groups (Quadrant's cut down the middle) are cut apart by one
 // connected line, from the top of the first row to the bottom of the last
 // (the owner's comment on PR #110): see verticalCut(). Only the rows on
@@ -351,6 +355,21 @@ function cutLines(before, byFrom, at, view, rowsRight) {
       rows.push([]);
     }
     rows[rows.length - 1].push(piece);
+  }
+  // The rows with a horizontal cut above them, from the groups alone, so
+  // nothing is measured off screen.
+  const cutAbove = new Set();
+  const below = new Map();
+  for (let i = rows.length - 1; i > 0; i--) {
+    for (const piece of rows[i]) below.set(piece.group, (below.get(piece.group) ?? 0) + 1);
+  }
+  const above = new Set();
+  for (let i = 1; i < rows.length; i++) {
+    for (const piece of rows[i - 1]) above.add(piece.group);
+    if (![...above].some(group => below.get(group) > 0)) {
+      cutAbove.add(rows[i]);
+    }
+    for (const piece of rows[i]) below.set(piece.group, below.get(piece.group) - 1);
   }
   const rowTop = row => at(firstText(before, row[0].from[0])).y;
   const rowBottom = row => at(lastText(before, row[row.length - 1].from[1])).bottom;
@@ -372,8 +391,7 @@ function cutLines(before, byFrom, at, view, rowsRight) {
   const lines = [];
   let width = null;
   for (let i = 1; i < rows.length; i++) {
-    const above = new Set(rows[i - 1].map(piece => piece.group));
-    if (rows[i].some(piece => above.has(piece.group))) {
+    if (!cutAbove.has(rows[i])) {
       continue;
     }
     const lastAbove = at(lastText(before, rows[i - 1][rows[i - 1].length - 1].from[1]));
@@ -507,7 +525,19 @@ function fragmentsOf(plan, piece, beforeAt, afterAt) {
       fragments.push({ ...run });
     }
   }
-  return fragments.map(({ first, last }) => ({ text: before.slice(first.b, last.b + 1), before: first.before, after: first.after }));
+  // A fragment runs on over the spaces to the next one of the piece when that
+  // starts later on the same line of `before`, so the highlight covers the
+  // spaces between a piece's words even where the text after the cut wraps
+  // it differently and it moves as several fragments (owner on the PR #110
+  // preview). The spaces move with the words before them.
+  return fragments.map(({ first, last }, k) => {
+    const next = fragments[k + 1];
+    const runsOn = next !== undefined
+      && Math.round(next.first.before.y) === Math.round(first.before.y)
+      && !before.slice(last.b + 1, next.first.b).includes('\n');
+    const end = runsOn ? next.first.b : last.b + 1;
+    return { text: before.slice(first.b, end), before: first.before, after: first.after };
+  });
 }
 
 function pieceElement(piece, tint) {
