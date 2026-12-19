@@ -124,8 +124,9 @@ as a 2x2 grid of whole blocks (the owner's review on PR #110). `quadrantMidColum
 `src/cutup.js` have doc comments explaining their non-obvious choices. Read them before changing
 these functions.
 
-- **The cut:** at the middle of the average line, `floor(mean / 2)` (at least 1), the mean being
-  the length of the lines that aren't blank or whitespace-only. The line-width setting doesn't
+- **The cut:** at the middle of the median line, `floor(median / 2)` (at least 1), the median
+  being that of the lengths of the lines that aren't blank or whitespace-only (with an even
+  count, the mean of the middle two; owner on PR #110). The line-width setting doesn't
   affect Quadrant (it is still validated). The cut moves to the nearer end of any word it would
   split, with ties following the previous line's cut; a line no longer than that column, or only
   whitespace, goes left whole. The fragments are the line before and after the cut, untrimmed.

@@ -519,14 +519,15 @@ const QUADRANT_LINES_TEXT = wrapLongLines(DEFAULT_INPUT_TEXT, DEFAULT_WIDTH);
 const cutLineTextFor = method => (method === 'quadrant' ? QUADRANT_LINES_TEXT : DEFAULT_INPUT_TEXT);
 // The cut lines each technique gives on cutLineTextFor(method) at the default width:
 // one between Fold-In's halves; Quadrant's row cut, and its jagged column cut
-// (#99) as one connected line (the owner's comment on PR #110): seven
-// vertical parts down its eight rows, since the cut changes column at six of
-// the row boundaries (at the seventh, across the blank line, it doesn't),
-// joined by a step at each of those six; and none for techniques whose pieces
-// have no groups.
+// (#99) as one connected line (the owner's comment on PR #110): a vertical
+// part for each of its eight rows, since each row's cut falls at a different
+// column from the row above (the last line, no longer than the cut column,
+// has no right half and runs past the cut above it, so the line steps clear
+// of it), joined by a step at each of the seven row boundaries between them;
+// and none for techniques whose pieces have no groups.
 const EXPECTED_CUT_LINES = {
   'fold-in': { horizontal: 1, vertical: 0, step: 0 },
-  quadrant: { horizontal: 1, vertical: 7, step: 6 },
+  quadrant: { horizontal: 1, vertical: 8, step: 7 },
   'line-shuffle': { horizontal: 0, vertical: 0, step: 0 },
   'sentence-shuffle': { horizontal: 0, vertical: 0, step: 0 },
   'word-scramble': { horizontal: 0, vertical: 0, step: 0 },

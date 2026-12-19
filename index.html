@@ -157,7 +157,7 @@
       <p>
         Cuts your text down the middle and across, and shuffles the four quarters.
         Your text is cut as it is, line by line, with every space kept: nothing is wrapped first, so a paragraph on one line has nothing to cut (use Wrap Text to break it into lines first).
-        The cut down the middle falls at the middle of your average line and jags around any word it would split, so every word stays whole.
+        The cut down the middle falls at the middle of your median line length and jags around any word it would split, so every word stays whole.
         The four quarters move as whole blocks into a 2&times;2 grid, padded with white space so each keeps its shape, so the result can be wider than your text.
       </p>
       <div class="example">
@@ -168,10 +168,10 @@ park until dark, then went home
 to sleep.</pre>
         </div>
         <div><strong>Output:</strong>
-          <pre>dark, then went home The cat sat 
-                     in the sun. 
-on the mat and slept park until 
-The dog ran in the   to sleep.</pre>
+          <pre> then went home   The cat sat on 
+                  in the sun. The
+the mat and slept park until dark,
+ dog ran in the   to sleep.</pre>
         </div>
       </div>
     </div>

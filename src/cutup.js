@@ -99,17 +99,20 @@ function shuffle(chunks) {
 }
 
 /**
- * Quadrant's nominal cut column (owner on PR #110): the middle of the
- * average line, half the mean length of the lines that aren't blank or only
- * whitespace, at least 1. The text is cut as it is, so its own lines set the
- * column, not the line-width setting.
+ * Quadrant's nominal cut column (owner on PR #110): the middle of the median
+ * line, half the median length of the lines that aren't blank or only
+ * whitespace (with an even count, the mean of the middle two), at least 1.
+ * The median, not the mean, so one very short or very long line doesn't pull
+ * the cut away from the middle of the others. The text is cut as it is, so
+ * its own lines set the column, not the line-width setting.
  * @param {string[]} lines - The text's lines, at least one with text.
  * @returns {number}
  */
 function quadrantMidColumn(lines) {
-  const counted = lines.filter(line => /\S/.test(line));
-  const mean = counted.reduce((sum, line) => sum + line.length, 0) / counted.length;
-  return Math.max(1, Math.floor(mean / 2));
+  const lengths = lines.filter(line => /\S/.test(line)).map(line => line.length).sort((a, b) => a - b);
+  const middle = Math.floor(lengths.length / 2);
+  const median = lengths.length % 2 === 1 ? lengths[middle] : (lengths[middle - 1] + lengths[middle]) / 2;
+  return Math.max(1, Math.floor(median / 2));
 }
 
 /**
@@ -346,7 +349,7 @@ function reassemble(chunks, unit) {
  *   paragraph on one line still has lines to cut; and by 'word-scramble',
  *   whose joined result is wrapped to it the same way.
  *   'sentence-shuffle' keeps the text's line breaks and doesn't wrap, and
- *   'quadrant' cuts the text as it is, at the middle of its average line
+ *   'quadrant' cuts the text as it is, at the middle of its median line
  *   (owner on PR #110), so it changes neither result. It is validated for
  *   every method.
  * @returns {string} Transformed text. Empty/blank input and single-chunk
