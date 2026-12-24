@@ -584,10 +584,49 @@ async function checkSourceMenuClosed(page, when) {
 
 const sourceControlsEnabled = () => !document.getElementById('sourceButton').disabled && !document.getElementById('sourceMenuButton').disabled;
 
-// Chooses a source from the menu and waits for its insert to finish.
+// Call before choosing from the source menu (#118) with the mouse or the
+// keyboard. The returned check(name, how) asserts that choosing `name` only
+// selected it: the menu closed, focus is on #sourceButton, which reads
+// "Random <name>" as its label and aria-label, and nothing was inserted (the
+// text and Undo are as they were, no request went out, #sourceStatus is
+// empty and the source controls are enabled).
+async function watchSourceChoice(page) {
+  const text = await page.inputValue('#input');
+  const undoDisabled = await page.isDisabled('#undoButton');
+  const requests = [];
+  const onRequest = request => {
+    if (hostOf(request.url()) !== '127.0.0.1') {
+      requests.push(request.url());
+    }
+  };
+  page.on('request', onRequest);
+  return async (name, how) => {
+    const when = `after choosing ${name} ${how}`;
+    const state = await checkSourceMenuClosed(page, when);
+    assert(await sourceStatusText(page) === '', `${when} the status reads "${await sourceStatusText(page)}", but choosing inserts nothing`);
+    assert(await page.evaluate(sourceControlsEnabled), `${when} a source control is disabled, as if a fetch had started`);
+    assert(await page.inputValue('#input') === text, `${when} the text changed, but choosing inserts nothing`);
+    assert(await page.isDisabled('#undoButton') === undoDisabled, `${when} Undo went from ${undoDisabled ? 'disabled' : 'enabled'} to ${undoDisabled ? 'enabled' : 'disabled'}`);
+    page.off('request', onRequest);
+    assert(requests.length === 0, `${when} requested ${requests.join(', ')}, but choosing inserts nothing`);
+    const label = await page.$eval('#sourceButton', el => ({ text: el.querySelector('.btn-label')?.innerText.trim(), aria: el.getAttribute('aria-label') }));
+    const expected = `Random ${name}`;
+    assert(label.text === expected && label.aria === expected, `${when} #sourceButton shows "${label.text}" and is named "${label.aria}"`);
+    assert(state.focus === 'sourceButton', `${when} focus is on "${state.focus || 'the page'}", not #sourceButton`);
+  };
+}
+
+// Chooses a source from the menu with the mouse and checks that only selected it.
 async function chooseSource(page, name) {
+  const checkChoice = await watchSourceChoice(page);
   await openSourceMenu(page);
   await page.getByRole('menuitemradio', { name, exact: true }).click();
+  await checkChoice(name, 'from the menu');
+}
+
+// Clicks #sourceButton and waits for its insert to finish.
+async function insertFromSource(page) {
+  await page.click('#sourceButton');
   await page.waitForFunction(sourceControlsEnabled);
 }
 
@@ -659,12 +698,14 @@ async function mockFederalRegister(page) {
   }));
 }
 
-// Chooses `name` from the menu and checks the insert went after the text
-// already there, wrapped to the line width, and that one Undo removes it.
-// Returns the text the insert added.
-async function checkInsertFromMenu(page, name) {
+// Chooses `name` from the menu, which inserts nothing, then clicks
+// #sourceButton and checks the insert went after the text already there,
+// wrapped to the line width, and that one Undo removes it. Returns the text
+// the insert added.
+async function checkInsertFromChosenSource(page, name) {
   const original = await page.inputValue('#input');
   await chooseSource(page, name);
+  await insertFromSource(page);
   const text = await page.inputValue('#input');
   const prefix = `${original.trimEnd()}\n\n`;
   assert(text.startsWith(prefix), `the ${name} insert did not append after the text: ${JSON.stringify(text.slice(0, 200))}`);
@@ -676,11 +717,13 @@ async function checkInsertFromMenu(page, name) {
   return added;
 }
 
-// With the request aborted, the status shows the source's error, still up
+// With `name` chosen from the menu (which inserts nothing) and the request
+// aborted, #sourceButton shows the source's error in the status, still up
 // just before SOURCE_STATUS_CLEAR_MS and gone at it. Needs clock: true.
 async function checkSourceErrorClears(page, name) {
   const { error } = sourceNamed(name);
   await chooseSource(page, name);
+  await insertFromSource(page);
   assert(await sourceStatusText(page) === error, `after a failed ${name} fetch the status reads "${await sourceStatusText(page)}", not "${error}"`);
   await page.clock.runFor(SOURCE_STATUS_CLEAR_MS - 100);
   assert(await sourceStatusText(page) === error, `the ${name} error cleared before it could be read (status: "${await sourceStatusText(page)}")`);
@@ -2454,20 +2497,14 @@ const tests = [
     },
   },
   {
-    name: 'source menu: choosing an item selects it (aria-checked), closes the menu, relabels #sourceButton "Random <name>" (label, aria-label, tooltip) and inserts from it; #sourceButton then inserts from it too',
+    name: 'source menu: choosing an item selects it (aria-checked), closes the menu, returns focus to #sourceButton, relabels it "Random <name>" (label, aria-label, tooltip) and inserts nothing; the next #sourceButton click inserts from it',
     clock: true,
     run: async ({ page }) => {
       const requests = recordExternalRequests(page);
       // Every request is aborted, so each insert ends in its source's own error.
       for (const source of [...SOURCES.slice(1), SOURCES[0]]) {
-        requests.length = 0;
         await chooseSource(page, source.name);
-        await checkSourceMenuClosed(page, `after choosing ${source.name}`);
-        assert(requests.length > 0 && requests.every(url => hostOf(url).endsWith(source.host)), `choosing ${source.name} requested ${requests.join(', ') || 'nothing'}`);
-        assert(await sourceStatusText(page) === source.error, `after choosing ${source.name} the status reads "${await sourceStatusText(page)}"`);
-        const label = await page.$eval('#sourceButton', el => ({ text: el.querySelector('.btn-label')?.innerText.trim(), aria: el.getAttribute('aria-label') }));
         const expected = `Random ${source.name}`;
-        assert(label.text === expected && label.aria === expected, `after choosing ${source.name} #sourceButton shows "${label.text}" and is named "${label.aria}"`);
         await page.hover('#sourceButton');
         await page.clock.runFor(TOOLTIP_HOVER_DELAY_MS);
         const tip = await visibleTooltip(page);
@@ -2475,10 +2512,11 @@ const tests = [
         await page.mouse.move(0, 0);
 
         requests.length = 0;
-        await page.click('#sourceButton');
-        await page.waitForFunction(sourceControlsEnabled);
+        await insertFromSource(page);
         assert(requests.length > 0 && requests.every(url => hostOf(url).endsWith(source.host)), `#sourceButton with ${source.name} selected requested ${requests.join(', ') || 'nothing'}`);
         assert(await sourceStatusText(page) === source.error, `#sourceButton with ${source.name} selected left the status "${await sourceStatusText(page)}"`);
+        // Clear the error, so the next choice can show it put nothing in the status.
+        await page.clock.runFor(SOURCE_STATUS_CLEAR_MS);
 
         const state = await openSourceMenu(page);
         assert(state.items.map(i => i.checked).join() === SOURCES.map(s => String(s === source)).join(), `with ${source.name} chosen aria-checked is ${state.items.map(i => i.checked).join(', ')}`);
@@ -2489,7 +2527,8 @@ const tests = [
     },
   },
   {
-    name: 'source menu from the keyboard: ArrowDown on the chevron opens it on the checked item; arrow keys, Home and End move through the items, wrapping; Tab closes it and moves on from the chevron; Enter chooses, and focus is back on the chevron once the insert ends',
+    name: 'source menu from the keyboard: ArrowDown on the chevron opens it on the checked item; arrow keys, Home and End move through the items, wrapping; Tab closes it and moves on from the chevron; Enter and Space choose, insert nothing and put focus on #sourceButton, where Enter inserts from the chosen source',
+    clock: true,
     run: async ({ page }) => {
       const focus = async () => (await sourceMenuState(page)).focus;
       await page.focus('#sourceMenuButton');
@@ -2506,59 +2545,72 @@ const tests = [
       assert(await focus() === next, `Tab from the menu moved focus to "${await focus()}", not #${next} after the chevron`);
       await page.keyboard.press('Shift+Tab');
       assert(await focus() === 'sourceMenuButton', `Shift+Tab went to "${await focus()}"`);
+      const requests = recordExternalRequests(page);
+      const checkEnter = await watchSourceChoice(page);
       await page.keyboard.press('Enter');
       await page.keyboard.press('ArrowDown');
       await page.keyboard.press('Enter');
+      await checkEnter('Wikisource', 'with Enter');
+      await page.keyboard.press('Enter');
       await page.waitForFunction(sourceControlsEnabled);
-      assert(await sourceStatusText(page) === sourceNamed('Wikisource').error, `Enter on Wikisource left the status "${await sourceStatusText(page)}"`);
-      await page.waitForFunction(() => document.activeElement?.id === 'sourceMenuButton', null, { timeout: 2000 }).catch(() => {});
-      assert(await focus() === 'sourceMenuButton', `once the insert ended focus was on "${await focus() || 'the page'}", not the chevron`);
+      assert(requests.length > 0 && requests.every(url => hostOf(url).endsWith('wikisource.org')), `Enter on #sourceButton with Wikisource chosen requested ${requests.join(', ') || 'nothing'}`);
+      assert(await sourceStatusText(page) === sourceNamed('Wikisource').error, `Enter on #sourceButton with Wikisource chosen left the status "${await sourceStatusText(page)}"`);
+
+      await page.focus('#sourceMenuButton');
+      await page.keyboard.press('ArrowDown');
+      assert(await focus() === 'item:Wikisource', `ArrowDown on the chevron with Wikisource chosen left focus on ${await focus()}`);
+      await page.keyboard.press('ArrowDown');
+      // Clear the error, so the next choice can show it put nothing in the status.
+      await page.clock.runFor(SOURCE_STATUS_CLEAR_MS);
+      const checkSpace = await watchSourceChoice(page);
+      await page.keyboard.press('Space');
+      await checkSpace('Federal Register', 'with Space');
     },
   },
   {
-    name: 'source menu: #sourceButton and #sourceMenuButton are both disabled while a fetch is in flight, whether it started from the button or the menu',
+    name: 'source menu: #sourceButton and #sourceMenuButton are both disabled while a fetch is in flight, for the default source and for one chosen from the menu, which itself fetches nothing',
+    clock: true,
     run: async ({ page }) => {
       const disabled = () => page.evaluate(() => ['sourceButton', 'sourceMenuButton'].map(id => document.getElementById(id).disabled).join());
-      for (const start of ['the button', 'the menu']) {
-        const release = await holdWikipedia(page);
-        if (start === 'the button') {
-          await page.click('#sourceButton');
-        } else {
-          await openSourceMenu(page);
-          await page.getByRole('menuitemradio', { name: 'Wikipedia', exact: true }).click();
+      for (const source of [sourceNamed('Wikipedia'), sourceNamed('Wikisource')]) {
+        if (source.name !== 'Wikipedia') {
+          await chooseSource(page, source.name);
         }
-        assert(await sourceStatusText(page) === WIKIPEDIA_LOADING, `from ${start} the status reads "${await sourceStatusText(page)}" while the request is held`);
-        assert(await disabled() === 'true,true', `from ${start}, while the request is held, disabled is ${await disabled()}`);
+        const release = await holdHost(page, source.host);
+        await page.click('#sourceButton');
+        assert(await sourceStatusText(page) === source.loading, `with ${source.name} the status reads "${await sourceStatusText(page)}" while the request is held`);
+        assert(await disabled() === 'true,true', `with ${source.name}, while the request is held, disabled is ${await disabled()}`);
         release();
-        // The next holdWikipedia() route is added later, so it takes precedence over this one.
         await page.waitForFunction(sourceControlsEnabled);
+        // Clear the error, so the next choice can show it put nothing in the status.
+        await page.clock.runFor(SOURCE_STATUS_CLEAR_MS);
       }
     },
   },
   {
-    name: 'source menu: choosing Wikipedia from the menu appends the article after the text, and one Undo restores the text from before the insert',
+    name: 'source menu: choosing Wikipedia from the menu inserts nothing; #sourceButton then appends the article after the text, and one Undo restores the text from before the insert',
     run: async ({ page }) => {
       await mockWikipedia(page);
-      const added = await checkInsertFromMenu(page, 'Wikipedia');
+      const added = await checkInsertFromChosenSource(page, 'Wikipedia');
       assert(wordsOf(added) === wordsOf(`${MOCK_ARTICLE_TITLE} ${MOCK_ARTICLE_LEAD}`), `the appended text is ${JSON.stringify(added)}`);
     },
   },
   // Wikisource (#119) and the Federal Register (#120).
   {
-    name: 'Random Wikisource: choosing Wikisource from the menu appends the heading line, a blank line and the text after the existing text, and one Undo restores the text from before the insert',
+    name: 'Random Wikisource: choosing Wikisource from the menu inserts nothing; #sourceButton then appends the heading line, a blank line and the text after the existing text, and one Undo restores the text from before the insert',
     run: async ({ page }) => {
       await mockWikisource(page);
-      const added = await checkInsertFromMenu(page, 'Wikisource');
+      const added = await checkInsertFromChosenSource(page, 'Wikisource');
       const [heading, blank] = added.split('\n');
       assert(heading === MOCK_WIKISOURCE_HEADING && blank === '', `the insert starts ${JSON.stringify(added.slice(0, 80))}, not the heading "${MOCK_WIKISOURCE_HEADING}" and a blank line`);
       assert(wordsOf(added) === wordsOf(`${MOCK_WIKISOURCE_HEADING} ${MOCK_WIKISOURCE_PARAGRAPH}`), `the appended text is ${JSON.stringify(added)}`);
     },
   },
   {
-    name: 'Random Federal Register: choosing Federal Register from the menu appends each document\'s heading line and abstract after the existing text, and one Undo restores the text from before the insert',
+    name: 'Random Federal Register: choosing Federal Register from the menu inserts nothing; #sourceButton then appends each document\'s heading line and abstract after the existing text, and one Undo restores the text from before the insert',
     run: async ({ page }) => {
       await mockFederalRegister(page);
-      const added = await checkInsertFromMenu(page, 'Federal Register');
+      const added = await checkInsertFromChosenSource(page, 'Federal Register');
       const orders = [MOCK_FEDERAL_REGISTER_BLOCKS, [...MOCK_FEDERAL_REGISTER_BLOCKS].reverse()].map(blocks => wordsOf(blocks.join(' ')));
       assert(orders.includes(wordsOf(added)), `the appended text is ${JSON.stringify(added)}`);
       const headings = added.split('\n').filter(line => / \((Mock|Other) Agency, (Rule|Notice), 2026-12-0\d\)$/.test(line));
@@ -2566,7 +2618,7 @@ const tests = [
     },
   },
   ...['Wikisource', 'Federal Register'].map(name => ({
-    name: `Random ${name} at ${PHONE.width}x${PHONE.height}: with the request aborted, #sourceStatus shows the ${name} error, which clears itself after ${SOURCE_STATUS_CLEAR_MS}ms`,
+    name: `Random ${name} at ${PHONE.width}x${PHONE.height}: choosing ${name} from the menu inserts nothing; with the request aborted, #sourceButton then shows the ${name} error in #sourceStatus, which clears itself after ${SOURCE_STATUS_CLEAR_MS}ms`,
     ...PHONE,
     clock: true,
     run: async ({ page }) => {
@@ -2574,16 +2626,19 @@ const tests = [
     },
   })),
   {
-    name: 'Random Wikisource and Random Federal Register: "Loading" shows each source\'s own text while its request is held',
+    name: 'Random Wikisource and Random Federal Register: choosing each from the menu inserts nothing; #sourceButton then shows its own "Loading" text while its request is held',
+    clock: true,
     run: async ({ page }) => {
       for (const source of SOURCES.slice(1)) {
         const release = await holdHost(page, source.host);
-        await openSourceMenu(page);
-        await page.getByRole('menuitemradio', { name: source.name, exact: true }).click();
+        await chooseSource(page, source.name);
+        await page.click('#sourceButton');
         assert(await sourceStatusText(page) === source.loading, `while the ${source.name} request is held the status reads "${await sourceStatusText(page)}", not "${source.loading}"`);
         release();
         await page.waitForFunction(sourceControlsEnabled);
         assert(await sourceStatusText(page) === source.error, `after the held ${source.name} request failed the status reads "${await sourceStatusText(page)}"`);
+        // Clear the error, so the next choice can show it put nothing in the status.
+        await page.clock.runFor(SOURCE_STATUS_CLEAR_MS);
       }
     },
   },
