@@ -31,7 +31,8 @@ variations.
   but keeps paragraph breaks.
 - **Undo / Redo**: undoes or redoes the last change made by a button (one step).
 - **Random**: adds a passage from the selected source to the end of the text. The arrow
-  beside it chooses the source, and choosing one adds a passage from it at once:
+  beside it chooses the source, which only selects it and renames the button; click Random
+  to add a passage from it:
   - **Wikipedia**: a random article.
   - **Wikisource**: a random page of public-domain literature (novels, poems, speeches, letters).
   - **Federal Register**: abstracts of US government rules and notices from the last 30 days.

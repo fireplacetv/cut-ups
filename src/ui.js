@@ -311,22 +311,16 @@ export function initializeUI() {
 
   const bar = initializeBar(controlBar, barTooltip);
 
-  // Choosing a source selects it and inserts from it at once (epic #117).
+  // Choosing a source only selects it; #sourceButton then inserts from it.
   const sourceMenu = initializeSourceMenu({
     menu: document.getElementById('sourceMenu'),
     chevron: sourceMenuButton,
     anchor: sourceButton,
     bar: controlBar,
     onOpen: bar.hideTooltip,
-    onChoose: async id => {
+    onChoose: id => {
       setSelectedSource(id);
       showSelectedSource();
-      await performInsertFromSource();
-      // The menu returns focus to the chevron, which loses it while disabled
-      // for the fetch, so give it back unless something else has taken it.
-      if (document.activeElement === document.body) {
-        sourceMenuButton.focus();
-      }
     },
   });
   showSelectedSource();
@@ -373,9 +367,11 @@ const CHECK_ICON = '<svg viewBox="0 0 16 16" class="source-check" fill="none" st
  * The Random button's source menu (#118), a menu button pattern: the
  * chevron opens a menu of every source in SOURCES, one menuitemradio each,
  * with focus on the selected one. Arrow keys, Home and End move between
- * them. Choosing one closes the menu and calls onChoose(id). Escape and Tab
- * close it and return focus to the chevron (Tab then moves on from there),
- * and a press outside it or a second click on the chevron just closes it.
+ * them. Choosing one closes the menu, moves focus to `anchor`, the button
+ * that inserts from the chosen source, and calls onChoose(id). Escape and
+ * Tab close it and return focus to the chevron (Tab then moves on from
+ * there), and a press outside it or a second click on the chevron just
+ * closes it.
  *
  * The menu sits outside the bar, fixed above it over `anchor`, because the
  * bar scrolls sideways and would clip anything inside it.
@@ -393,7 +389,8 @@ function initializeSourceMenu({ menu, chevron, anchor, bar, onOpen, onChoose }) 
     item.innerHTML = CHECK_ICON;
     item.append(source.name);
     item.addEventListener('click', () => {
-      close({ focusChevron: true });
+      close();
+      anchor.focus();
       onChoose(source.id);
     });
     menu.append(item);
