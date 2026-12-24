@@ -49,6 +49,15 @@ priority. Don't reorder, rank or add issues to a project board unless asked.
   - `needs-triage`: a raw idea in the user's own words, usually filed with the "Raw idea" form
     (`.github/ISSUE_TEMPLATE/raw-idea.yml`). See Triage.
   - `needs-info`: triage asked questions in a comment and is waiting for the user's answer.
+  - `size: S`, `size: M`, `size: L`: your estimate of what one `/implement` run on the issue
+    costs, from the code you read while shaping it. Every issue you file or shape gets exactly
+    one (an epic gets none: its sub-issues carry the sizes). It is a guess to check against
+    the actual tokens and time each PR records (see `/implement`), not a commitment, and it
+    says nothing about priority.
+    - `S`: one function or one file, an existing test pattern to copy, no golden-master diff.
+    - `M`: a few files, or a new kind of test, or golden masters that change for some inputs.
+    - `L`: touches several modules or the page and the pure functions together, or needs new
+      test helpers. Anything bigger than `L` is too big for one issue: split it (Big features).
 - **Relationships:**
   - **Blocked by** (`gh issue edit <N> --add-blocked-by <M>`): `<M>` must merge first.
     `/implement` refuses an issue while anything it is blocked by is still open.
@@ -81,8 +90,8 @@ each. If anything is ambiguous, ask first.
 
 | Operation | How |
 |---|---|
-| **add** | Draft a full issue (see below). File with `gh issue create --title "<title>" --body-file <file>`, adding `--label needs-ui-check` and `--parent <E>` when they apply, then add any blocked-by links. |
-| **edit** | Change only what the user named, with `gh issue edit <N> --title` or `--body-file`. If the acceptance check changes, show the old and new versions in the report. |
+| **add** | Draft a full issue (see below). File with `gh issue create --title "<title>" --body-file <file>`, adding `--label "size: <S|M|L>"`, `--label needs-ui-check` and `--parent <E>` when they apply, then add any blocked-by links. |
+| **edit** | Change only what the user named, with `gh issue edit <N> --title` or `--body-file`. If the acceptance check changes, show the old and new versions in the report, and re-size the issue if the change moves it (`--remove-label` the old size, `--add-label` the new one). |
 | **block** | `gh issue edit <N> --add-label blocked`, then `gh issue comment <N> --body "Blocked: <why, and what unblocks it>"`. |
 | **unblock** | `gh issue edit <N> --remove-label blocked`, then a one-line comment saying what changed. |
 | **depend** | `gh issue edit <N> --add-blocked-by <M>` or `--remove-blocked-by <M>`. Refuse a link that would make a cycle. |
@@ -161,8 +170,8 @@ gh issue view <N> --json number,title,author,body,labels,comments
      ```
      If the body already has an `### Original idea` section, keep it as it is, and add the
      user's answers from the comments to `Problem` or the acceptance check, not to it;
-   - remove `needs-triage` and `needs-info`, add `needs-ui-check` if it applies, and leave any
-     other label (`bug`, `enhancement`, ...) as it is;
+   - remove `needs-triage` and `needs-info`, add a size label, add `needs-ui-check` if it
+     applies, and leave any other label (`bug`, `enhancement`, ...) as it is;
    - add blocked-by links when the code shows another open issue must merge first.
 2. **Ask.** When a real open question remains (Shape, then file says which questions are real),
    or the idea looks like a duplicate of another issue, or not worth doing, post one comment
@@ -256,6 +265,8 @@ Then report:
 - `blocked` issues whose reason looks resolved;
 - epics whose sub-issues are all closed (ready for **close epic**);
 - issues too big for one PR that should be split;
+- open issues (not epics) with no size label, or more than one. Don't size them in the review:
+  offer to, since sizing means reading each one's code;
 - `needs-triage` issues waiting for triage, and `needs-info` issues the user has answered
   (ready for `/backlog triage`).
 

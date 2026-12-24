@@ -183,6 +183,11 @@ Feature and fix work is done by a repeatable loop of Claude Code agents:
   shaped. Big features are an `epic` issue whose body is the plan,
   with sub-issues, and "blocked by" links say what must merge first. Ids are issue numbers;
   older items and PRs refer to `B-NNN` ids, and each migrated issue says which one it was.
+- **Sizes and effort:** every issue `/backlog` files or shapes gets one `size: S`, `size: M` or
+  `size: L` label, an estimate of what one `/implement` run on it costs. `/implement` writes
+  what the run actually cost (subagent tokens, tool uses, minutes, rounds) into an `Effort:`
+  line in the PR body, and `.claude/scripts/effort-report.sh` sets the sizes against those
+  numbers across merged PRs. Sizes say nothing about priority.
 - **Priority:** the user's call, made outside the repo (for example on a project board). No
   command picks the next item.
 - **Intake:** `/backlog <idea or changes in plain words>` shapes issues and files them,

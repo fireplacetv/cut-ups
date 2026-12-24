@@ -5,8 +5,9 @@ body:
     attributes:
       value: |
         `/backlog` can shape an item with you in conversation and file it for you. This form
-        produces the same three sections, so `/implement` can read items filed either way.
-        Use a short imperative title with no id prefix.
+        produces the same four sections, so `/implement` can read items filed either way.
+        Use a short imperative title with no id prefix. Add a `size: S`, `size: M` or `size: L`
+        label if you have a guess; otherwise `/backlog` points out the missing size.
   - type: textarea
     id: where
     attributes:
