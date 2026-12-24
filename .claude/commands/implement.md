@@ -76,15 +76,44 @@ all of them.
        test removed and why, and any "needs manual UI check" item still open. Leave out
        all-PASS tables and anything that repeats on every PR.
 
+     - **Effort:** what the run cost, so the issues' size labels can be checked against it
+       (see **Recording effort**).
+
      It ends with exactly:
      `🤖 Generated with [Claude Code](https://claude.com/claude-code)`
    - `FAIL`, or the implementer stopped: do NOT push or open a PR. Leave the local branch for
-     inspection and report the blocker with the failing output. Stop here; there is no PR to watch.
+     inspection and report the blocker with the failing output, and the effort so far in the
+     same form as the PR's `Effort:` line. Stop here; there is no PR to watch.
 6. **Report.** Give the user: the issue numbers, the branch, the PR URL or the blocker, the test
    results, the reviewer's verdict, the tester's verdict (if run), and any UI checks still not
    tested. Also send a `PushNotification` (one line, for example
    `#42 PR #57 ready for review: reviewer PASS, tester PASS`), since the user may have walked away.
 7. **Watch the PR** until it is merged or closed (see **Watching the PR**).
+
+## Recording effort
+
+Each subagent's Agent tool result reports its usage: total tokens, tool uses and duration.
+Note them for every implementer, reviewer and tester run, including reruns. If a result
+doesn't report one of them, write `?` for it; never guess a number.
+
+The PR body's **Effort** section is one line per agent run, then one summary line in exactly
+this form, which `.claude/scripts/effort-report.sh` reads:
+
+```
+Effort: sizes=42:M,43:S tokens=184000 tool_uses=96 minutes=14 rounds=1
+```
+
+- `sizes`: each issue's `size:` label when the run started, `?` if it had none.
+- `tokens`, `tool_uses`: the sums over all the subagent runs. Your own tokens as the
+  orchestrator aren't reported to you and aren't counted.
+- `minutes`: the sum of the subagents' durations, rounded to whole minutes.
+- `rounds`: how many times the implementer ran: 1, plus 1 for each **Fixing after the PR
+  opens** round.
+
+After each **Fixing after the PR opens** round, add that round's agent runs to the section and
+update the summary line, by editing the PR body with
+`gh api -X PATCH repos/fireplacetv/cut-ups/pulls/<n> -F body=@<file>`. That is the one
+change you make to the PR besides pushing; still never comment on it.
 
 ## Check-ins
 
