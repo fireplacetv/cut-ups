@@ -16,9 +16,9 @@
      as well as hue, so they stay apart from each other and from the paper in
      grayscale (#105). Light enough that --ink on each keeps well above WCAG
      AA contrast. The cut lines use --accent. */
-  --cut-tint-1: #d7a5a0;
-  --cut-tint-2: #7da0bf;
-  --cut-tint-3: #eddeb2;
+  --cut-tint-1: #7da0bf;
+  --cut-tint-2: #eddeb2;
+  --cut-tint-3: #d7a5a0;
   --cut-tint-4: #b1cfaa;
 
   --font-mono: ui-monospace, 'SFMono-Regular', Menlo, Monaco, Consolas, 'Liberation Mono', 'Ubuntu Mono', monospace;
