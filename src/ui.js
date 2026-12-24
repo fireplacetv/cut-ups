@@ -1,7 +1,8 @@
 import { planCutUp, reversePlan, smartWrap, wrapLongLines } from './cutup.js';
-import { DEFAULT_LINE_WIDTH, WIDTH_SLIDER_MIN, WIDTH_SLIDER_MAX, WIDTH_SLIDER_STEP, WIDTH_BUTTON_STEP, DEFAULT_INPUT_TEXT, COPY_STATUS_CLEAR_MS, WIKIPEDIA_STATUS_CLEAR_MS, TOOLTIP_HOVER_DELAY_MS, TOOLTIP_LONG_PRESS_MS, TOOLTIP_GAP_PX, TOOLTIP_EDGE_PX } from './constants.js';
-import { getSelectedMethod, setSelectedMethod, getSelectedWidth, setSelectedWidth } from './state.js';
-import { fetchRandomWikipediaText, appendSourceText } from './wikipedia.js';
+import { DEFAULT_LINE_WIDTH, WIDTH_SLIDER_MIN, WIDTH_SLIDER_MAX, WIDTH_SLIDER_STEP, WIDTH_BUTTON_STEP, DEFAULT_INPUT_TEXT, COPY_STATUS_CLEAR_MS, SOURCE_STATUS_CLEAR_MS, TOOLTIP_HOVER_DELAY_MS, TOOLTIP_LONG_PRESS_MS, TOOLTIP_GAP_PX, TOOLTIP_EDGE_PX, SOURCE_MENU_GAP_PX, SOURCE_MENU_EDGE_PX } from './constants.js';
+import { getSelectedMethod, setSelectedMethod, getSelectedWidth, setSelectedWidth, getSelectedSource, setSelectedSource } from './state.js';
+import { appendSourceText } from './wikipedia.js';
+import { SOURCES, findSource } from './sources.js';
 import { buildExportPayload } from './export.js';
 import { createHistory, record, undo, redo } from './history.js';
 import { playCutAnimation } from './cutAnimation.js';
@@ -27,8 +28,9 @@ export function initializeUI() {
   const clearButton = document.getElementById('clearButton');
   const copyStatus = createStatus(document.getElementById('copyStatus'), COPY_STATUS_CLEAR_MS);
   const downloadButton = document.getElementById('downloadButton');
-  const wikipediaButton = document.getElementById('wikipediaButton');
-  const wikipediaStatus = createStatus(document.getElementById('wikipediaStatus'), WIKIPEDIA_STATUS_CLEAR_MS);
+  const sourceButton = document.getElementById('sourceButton');
+  const sourceMenuButton = document.getElementById('sourceMenuButton');
+  const sourceStatus = createStatus(document.getElementById('sourceStatus'), SOURCE_STATUS_CLEAR_MS);
   const helpToggle = document.getElementById('helpToggle');
   const barHelpButton = document.getElementById('barHelpButton');
   const helpDialog = document.getElementById('helpDialog');
@@ -197,28 +199,44 @@ export function initializeUI() {
     setTimeout(() => URL.revokeObjectURL(url), 0);
   }
 
-  // Fetches a random Wikipedia article, takes whole sections from a random
-  // starting point until there are at least WIKIPEDIA_MIN_WORDS words, and
-  // appends them to the input textarea so several sources can be
-  // built up and cut together. Entirely client-side via Wikipedia's public API.
-  // Only the error clears itself: "Loading" stays up however slow the request.
-  async function performInsertWikipedia() {
+  // Fetches text from the selected source (src/sources.js) and appends it to
+  // the input textarea so several sources can be built up and cut together.
+  // Entirely client-side via each source's public API. Both source controls
+  // are disabled meanwhile. Only the error clears itself: "Loading" stays up
+  // however slow the request.
+  async function performInsertFromSource() {
+    const source = findSource(getSelectedSource());
     skipCutAnimation();
-    wikipediaButton.disabled = true;
-    wikipediaStatus.show('Loading random article…');
+    setSourceControlsDisabled(true);
+    sourceStatus.show(source.loadingText);
 
     try {
-      const { text } = await fetchRandomWikipediaText();
+      const { text } = await source.fetchText();
       // Wrapped before the one setInputText(), so a single Undo removes the insert.
       setInputText(appendSourceText(inputEl.value, wrapLongLines(text, getSelectedWidth())));
       inputEl.scrollTop = inputEl.scrollHeight;
-      wikipediaStatus.clear();
+      sourceStatus.clear();
     } catch (error) {
-      console.error('Wikipedia fetch error:', error.message);
-      wikipediaStatus.show('Could not load a Wikipedia article. Try again.', { autoClear: true });
+      console.error(`${source.name} fetch error:`, error.message);
+      sourceStatus.show(source.errorText, { autoClear: true });
     } finally {
-      wikipediaButton.disabled = false;
+      setSourceControlsDisabled(false);
     }
+  }
+
+  function setSourceControlsDisabled(disabled) {
+    sourceButton.disabled = disabled;
+    sourceMenuButton.disabled = disabled;
+  }
+
+  // The Random button reads "Random <name>" for the selected source, as its
+  // label and its aria-label, which its tooltip shows.
+  function showSelectedSource() {
+    const source = findSource(getSelectedSource());
+    const label = `Random ${source.name}`;
+    sourceButton.querySelector('.btn-label').textContent = label;
+    sourceButton.setAttribute('aria-label', label);
+    sourceMenu.showSelected(source.id);
   }
 
   methodButtons.forEach(btn => {
@@ -289,9 +307,29 @@ export function initializeUI() {
   // already-empty text so no history is recorded.
   clearButton.addEventListener('click', () => setInputText(''));
   downloadButton.addEventListener('click', performDownload);
-  wikipediaButton.addEventListener('click', performInsertWikipedia);
+  sourceButton.addEventListener('click', performInsertFromSource);
 
-  initializeBar(controlBar, barTooltip);
+  const bar = initializeBar(controlBar, barTooltip);
+
+  // Choosing a source selects it and inserts from it at once (epic #117).
+  const sourceMenu = initializeSourceMenu({
+    menu: document.getElementById('sourceMenu'),
+    chevron: sourceMenuButton,
+    anchor: sourceButton,
+    bar: controlBar,
+    onOpen: bar.hideTooltip,
+    onChoose: async id => {
+      setSelectedSource(id);
+      showSelectedSource();
+      await performInsertFromSource();
+      // The menu returns focus to the chevron, which loses it while disabled
+      // for the fetch, so give it back unless something else has taken it.
+      if (document.activeElement === document.body) {
+        sourceMenuButton.focus();
+      }
+    },
+  });
+  showSelectedSource();
 
   // Help is in the header, or on short screens in the bar (#91); only one
   // of them shows at a time.
@@ -324,6 +362,119 @@ function createStatus(el, clearMs) {
     clear() {
       clearTimeout(timer);
       el.textContent = '';
+    },
+  };
+}
+
+// The check mark beside the selected source in the menu.
+const CHECK_ICON = '<svg viewBox="0 0 16 16" class="source-check" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" focusable="false"><path d="m3 8.5 3 3 7-7"/></svg>';
+
+/**
+ * The Random button's source menu (#118), a menu button pattern: the
+ * chevron opens a menu of every source in SOURCES, one menuitemradio each,
+ * with focus on the selected one. Arrow keys, Home and End move between
+ * them. Choosing one closes the menu and calls onChoose(id). Escape and Tab
+ * close it and return focus to the chevron (Tab then moves on from there),
+ * and a press outside it or a second click on the chevron just closes it.
+ *
+ * The menu sits outside the bar, fixed above it over `anchor`, because the
+ * bar scrolls sideways and would clip anything inside it.
+ * @returns {{showSelected: (id: string) => void}}
+ */
+function initializeSourceMenu({ menu, chevron, anchor, bar, onOpen, onChoose }) {
+  const scroller = bar.querySelector('.controls-panel');
+  const items = SOURCES.map(source => {
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.className = 'source-menu-item';
+    item.setAttribute('role', 'menuitemradio');
+    item.tabIndex = -1;
+    item.dataset.source = source.id;
+    item.innerHTML = CHECK_ICON;
+    item.append(source.name);
+    item.addEventListener('click', () => {
+      close({ focusChevron: true });
+      onChoose(source.id);
+    });
+    menu.append(item);
+    return item;
+  });
+
+  const isOpen = () => !menu.hidden;
+
+  // Above the bar, its left edge at the anchor's, kept inside the screen.
+  function place() {
+    const screenWidth = document.documentElement.clientWidth;
+    const { width, height } = menu.getBoundingClientRect();
+    const left = Math.min(Math.max(anchor.getBoundingClientRect().left, SOURCE_MENU_EDGE_PX), screenWidth - SOURCE_MENU_EDGE_PX - width);
+    menu.style.left = `${Math.max(left, 0)}px`;
+    menu.style.top = `${Math.max(bar.getBoundingClientRect().top - SOURCE_MENU_GAP_PX - height, 0)}px`;
+  }
+
+  function open() {
+    onOpen();
+    menu.hidden = false;
+    chevron.setAttribute('aria-expanded', 'true');
+    place();
+    (items.find(item => item.getAttribute('aria-checked') === 'true') ?? items[0]).focus();
+  }
+
+  function close({ focusChevron = false } = {}) {
+    if (!isOpen()) {
+      return;
+    }
+    menu.hidden = true;
+    chevron.setAttribute('aria-expanded', 'false');
+    if (focusChevron) {
+      chevron.focus();
+    }
+  }
+
+  chevron.addEventListener('click', () => (isOpen() ? close() : open()));
+  chevron.addEventListener('keydown', event => {
+    if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && !isOpen()) {
+      event.preventDefault();
+      open();
+    }
+  });
+
+  menu.addEventListener('keydown', event => {
+    const index = items.indexOf(document.activeElement);
+    const moveTo = {
+      ArrowDown: (index + 1) % items.length,
+      ArrowUp: (index - 1 + items.length) % items.length,
+      Home: 0,
+      End: items.length - 1,
+    }[event.key];
+    if (moveTo !== undefined) {
+      event.preventDefault();
+      items[moveTo].focus();
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      close({ focusChevron: true });
+    } else if (event.key === 'Tab') {
+      // Not prevented: Tab goes on from the chevron, as if the menu weren't there.
+      close({ focusChevron: true });
+    }
+  });
+
+  // A press anywhere but the menu and the chevron (whose own click toggles it).
+  document.addEventListener('pointerdown', event => {
+    if (isOpen() && !menu.contains(event.target) && !chevron.contains(event.target)) {
+      close();
+    }
+  }, true);
+  menu.addEventListener('focusout', event => {
+    if (isOpen() && !menu.contains(event.relatedTarget) && event.relatedTarget !== chevron) {
+      close();
+    }
+  });
+  scroller.addEventListener('scroll', () => isOpen() && place(), { passive: true });
+  window.addEventListener('resize', () => close());
+
+  return {
+    showSelected(id) {
+      items.forEach(item => item.setAttribute('aria-checked', String(item.dataset.source === id)));
     },
   };
 }
@@ -501,4 +652,6 @@ function initializeBar(bar, tooltip) {
   scroller.addEventListener('scroll', onScrollOrResize, { passive: true });
   window.addEventListener('resize', onScrollOrResize);
   updateFades();
+
+  return { hideTooltip: hide };
 }

@@ -61,6 +61,16 @@ echo "🧪 Running Wikipedia parsing tests..."
 run_suite node test-wikipedia.js
 echo ""
 
+# Run Random Wikisource tests (#119)
+echo "🧪 Running Wikisource tests..."
+run_suite node test-wikisource.js
+echo ""
+
+# Run Random Federal Register tests (#120)
+echo "🧪 Running Federal Register tests..."
+run_suite node test-federal-register.js
+echo ""
+
 # Check the Docker image matches the Playwright pin
 echo "🧪 Running Docker image tests..."
 run_suite node test-docker-image.js

@@ -48,10 +48,10 @@ export const EXPORT_MIME_TYPE = 'text/plain;charset=utf-8';
 // How long the Copy button's "Copied" / "Could not copy" message stays up.
 export const COPY_STATUS_CLEAR_MS = 2000;
 
-// How long the Random Wikipedia error stays up: long enough to read its
+// How long a Random source's error stays up: long enough to read its
 // sentence, after which the strip above the bar collapses and the text gets
 // its room back (#74).
-export const WIKIPEDIA_STATUS_CLEAR_MS = 4000;
+export const SOURCE_STATUS_CLEAR_MS = 4000;
 
 // The bar's tooltips (#74). Hovering waits a moment, so sweeping the mouse
 // across the bar doesn't flash a tooltip per control. A touch held this long
@@ -62,6 +62,9 @@ export const TOOLTIP_LONG_PRESS_MS = 500;
 // keeps from the sides of the screen.
 export const TOOLTIP_GAP_PX = 6;
 export const TOOLTIP_EDGE_PX = 8;
+// The same for the Random button's source menu (#118), which opens above the bar.
+export const SOURCE_MENU_GAP_PX = 4;
+export const SOURCE_MENU_EDGE_PX = 8;
 
 // "Random Wikipedia Article" insert: each click inserts at least this many
 // words (not counting the title line) from a single article, trying up to
@@ -70,6 +73,19 @@ export const TOOLTIP_EDGE_PX = 8;
 export const WIKIPEDIA_MIN_WORDS = 150;
 export const WIKIPEDIA_MAX_ARTICLES = 3;
 export const WIKIPEDIA_MIN_SECTION_CHARS = 40;
+
+// "Random Wikisource" (#119): each click inserts at least this many words
+// (not counting the heading line) of consecutive paragraphs from one page,
+// trying up to WIKISOURCE_MAX_PAGES pages.
+export const WIKISOURCE_MIN_WORDS = 150;
+export const WIKISOURCE_MAX_PAGES = 3;
+
+// "Random Federal Register" (#120): documents published in the last
+// FEDERAL_REGISTER_DAYS days, asked for FEDERAL_REGISTER_PAGE_SIZE at a time;
+// each click inserts abstracts until it has at least FEDERAL_REGISTER_MIN_WORDS words.
+export const FEDERAL_REGISTER_MIN_WORDS = 150;
+export const FEDERAL_REGISTER_DAYS = 30;
+export const FEDERAL_REGISTER_PAGE_SIZE = 20;
 
 // Undo/redo: most entries each of the undo and redo stacks keeps. The
 // oldest entry is dropped first. Nothing else assumes this value.
