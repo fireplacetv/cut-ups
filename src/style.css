@@ -424,6 +424,22 @@ textarea {
   height: 16px;
 }
 
+/* The Random button and its source chevron, joined as one split button (#118). */
+.controls-panel > .source-group {
+  gap: 0;
+}
+
+.controls-panel #sourceButton {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.controls-panel #sourceMenuButton {
+  border-left: 0;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
 /* Narrow bars only: the techniques' short names and the line-width -/+ buttons. */
 .method-short,
 .width-step {
@@ -520,6 +536,64 @@ textarea {
   /* Keeps the line break in data-tooltip (#85). */
   white-space: pre-line;
   pointer-events: none;
+}
+
+/* The Random button's source menu (#118). Fixed above the bar and outside
+   it, so the bar's sideways scroller can't clip it; ui.js places it over the
+   Random button. Above the tooltip, which it replaces while open. */
+.source-menu {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  min-width: 12rem;
+  padding: 4px 0;
+  border: 1px solid var(--ink);
+  border-radius: var(--radius);
+  background: var(--paper-raised);
+}
+
+.source-menu[hidden] {
+  display: none;
+}
+
+.source-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 4px 12px;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.source-menu-item:focus-visible {
+  outline-offset: -2px;
+}
+
+@media (hover: hover) {
+  .source-menu-item:hover {
+    background: var(--ink);
+    color: var(--paper-raised);
+  }
+}
+
+.source-check {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+}
+
+.source-menu-item[aria-checked="false"] .source-check {
+  visibility: hidden;
 }
 
 /* Help dialog. Centered by the browser's default modal styles; it scrolls
@@ -677,14 +751,15 @@ textarea {
    richer one no longer fits without scrolling, with about 5% to spare for
    wider monospace fonts, so the slider only shows in a bar that doesn't
    scroll (a slider in a bar you swipe would fight the swipe). With every
-   name the bar is about 1080px wide, with only the techniques' names about
-   900px, and with short names and - / + about 840px on phones and 750px
-   from 601px up (#84's sixth section and the space before Clear added
-   about 25px to each). */
+   name the bar is about 1175px wide with the longest source name, "Random
+   Federal Register" (#120), with only the techniques' names about 925px,
+   and with short names and - / + about 810px on phones and 760px from 601px
+   up (#84's sixth section and the space before Clear added about 25px to
+   each, and #118's source chevron 44px, less the narrower bars' gaps). */
 
-/* Below 1136px (at the default 16px font size; em lets the steps follow the
+/* Below 1236px (at the default 16px font size; em lets the steps follow the
    user's font size): the techniques keep their names; the other buttons are icons. */
-@media (max-width: 70.99em) {
+@media (max-width: 77.24em) {
   .controls-panel .btn-label {
     display: none;
   }
@@ -692,8 +767,13 @@ textarea {
 
 /* Below 948px: the techniques' short names, and - / + for the line width.
    The bar is about 750px wide from 601px up, so it fits from 768px, and
-   about 840px on phones, where it always scrolls. */
+   about 810px on phones, where it always scrolls. The source chevron (#118)
+   took the room of the wider gaps these bars had. */
 @media (max-width: 59.24em) {
+  :root {
+    --bar-gap: 2px;
+  }
+
   .controls-panel .btn-method {
     /* At 375px History, Source and Format, with their dividers, leave the
        first of these, Quadrant, cut off at the right edge. */
@@ -756,6 +836,22 @@ textarea {
 
 /* Phones (epic #72): a one-row header. Their text layout follows. */
 @media (max-width: 600px) {
+  /* At 375px Undo, Redo, both source controls (#118), line width and Wrap
+     Text must fit with the next control cut off at the edge, which leaves
+     no room for the bar's padding or the dividers' margins. The width reads
+     smaller, still 5ch wide for "120ch". */
+  :root {
+    --bar-pad: 2px;
+  }
+
+  .bar-divider {
+    margin-inline: 0;
+  }
+
+  .width-group label {
+    font-size: 0.6rem;
+  }
+
   .app-header {
     padding: 4px 12px;
   }

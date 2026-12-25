@@ -35,7 +35,7 @@
 
     <!-- Shown just above the bar while they have something to say. -->
     <div class="status-lines">
-      <span id="wikipediaStatus" class="control-status" role="status" aria-live="polite"></span>
+      <span id="sourceStatus" class="control-status" role="status" aria-live="polite"></span>
       <span id="copyStatus" class="control-status" role="status" aria-live="polite"></span>
     </div>
 
@@ -66,10 +66,16 @@
           </button>
         </div>
         <div class="bar-divider" aria-hidden="true"></div>
-        <div class="control-group" role="group" aria-label="Source">
-          <button id="wikipediaButton" class="btn" type="button" aria-label="Random Wikipedia">
+        <!-- A split button (#118): Random inserts from the selected source, and
+             the chevron opens the menu of sources (#sourceMenu, below the bar).
+             ui.js sets Random's label and aria-label from the selected source. -->
+        <div class="control-group source-group" role="group" aria-label="Source">
+          <button id="sourceButton" class="btn" type="button" aria-label="Random Wikipedia">
             <svg viewBox="0 0 16 16" class="action-icon" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" focusable="false"><rect x="2" y="2" width="12" height="12" rx="2"/><circle cx="5.5" cy="5.5" r="0.75" fill="currentColor"/><circle cx="8" cy="8" r="0.75" fill="currentColor"/><circle cx="10.5" cy="10.5" r="0.75" fill="currentColor"/></svg>
             <span class="btn-label">Random Wikipedia</span>
+          </button>
+          <button id="sourceMenuButton" class="btn" type="button" aria-label="Choose source" aria-haspopup="menu" aria-expanded="false" aria-controls="sourceMenu">
+            <svg viewBox="0 0 16 16" class="action-icon" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" focusable="false"><path d="m4 10 4-4 4 4"/></svg>
           </button>
         </div>
         <div class="bar-divider" aria-hidden="true"></div>
@@ -137,6 +143,11 @@
        control's data-tooltip, where &#10; breaks the line (#85), or else its
        name. Screen readers have the aria-label, so it is hidden from them. -->
   <div id="barTooltip" class="bar-tooltip" role="tooltip" aria-hidden="true" hidden></div>
+
+  <!-- The Random button's source menu (#118). It is outside the bar so the
+       bar's sideways scroller can't clip it. ui.js fills it from
+       src/sources.js and places it above the bar, over the Random button. -->
+  <div id="sourceMenu" class="source-menu" role="menu" aria-labelledby="sourceMenuButton" hidden></div>
 
   <dialog id="helpDialog" class="help-dialog" aria-labelledby="helpDialogTitle">
     <div class="help-dialog-header">

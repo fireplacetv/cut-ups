@@ -12,12 +12,15 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { launchOptions } from './launch-options.js';
 import {
-  METHODS, DEFAULT_INPUT_TEXT, WIKIPEDIA_STATUS_CLEAR_MS, COPY_STATUS_CLEAR_MS,
+  METHODS, DEFAULT_INPUT_TEXT, COPY_STATUS_CLEAR_MS,
   WIDTH_SLIDER_MIN, WIDTH_SLIDER_MAX, WIDTH_BUTTON_STEP, TOOLTIP_LONG_PRESS_MS, TOOLTIP_HOVER_DELAY_MS,
 } from '../../src/constants.js';
 // Read through the namespace, so constants a change has yet to add fail only the tests that use them.
 import * as CONSTANTS from '../../src/constants.js';
 import { cutUp, planCutUp, smartWrap, tokenize, wrapLongLines } from '../../src/cutup.js';
+
+// How long a Random source's error stays up (#118 renamed it from WIKIPEDIA_STATUS_CLEAR_MS).
+const { SOURCE_STATUS_CLEAR_MS } = CONSTANTS;
 
 const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const MIME_TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
@@ -65,7 +68,7 @@ const BAR_SCROLLER = '.controls-panel';
 const barSections = (slider, { help = false } = {}) => [
   ...(help ? [['barHelpButton']] : []),
   ['undoButton', 'redoButton'],
-  ['wikipediaButton'],
+  ['sourceButton', 'sourceMenuButton'],
   [...(slider ? ['widthSlider'] : ['widthNarrower', 'widthWider']), 'wrapButton'],
   METHODS,
   ['copyButton', 'downloadButton'],
@@ -78,7 +81,7 @@ const barSectionNames = viewport => (isShort(viewport) ? ['Help', ...BAR_SECTION
 const COUNT_WORDS = { 5: 'five', 6: 'six', 7: 'seven' };
 // What each button shows beside its icon at 1280px and up, in the bar's order.
 const FULL_LABELS = {
-  undoButton: 'Undo', redoButton: 'Redo', wikipediaButton: 'Random Wikipedia', wrapButton: 'Wrap Text',
+  undoButton: 'Undo', redoButton: 'Redo', sourceButton: 'Random Wikipedia', sourceMenuButton: '', wrapButton: 'Wrap Text',
   quadrant: 'Quadrant', 'fold-in': 'Fold-In', 'line-shuffle': 'Lines', 'sentence-shuffle': 'Sentences', 'word-scramble': 'Words',
   copyButton: 'Copy', downloadButton: 'Download', clearButton: 'Clear',
 };
@@ -86,7 +89,7 @@ const FULL_LABELS = {
 const SHORT_LABELS = { quadrant: 'Quad', 'fold-in': 'Fold', 'line-shuffle': 'Lines', 'sentence-shuffle': 'Sent.', 'word-scramble': 'Words' };
 // Each control's full name, which its tooltip shows (#74).
 const FULL_NAMES = {
-  undoButton: 'Undo', redoButton: 'Redo', wikipediaButton: 'Random Wikipedia',
+  undoButton: 'Undo', redoButton: 'Redo', sourceButton: 'Random Wikipedia', sourceMenuButton: 'Choose source',
   quadrant: 'Quadrant', 'fold-in': 'Fold-In', 'line-shuffle': 'Line Shuffle', 'sentence-shuffle': 'Sentence Shuffle', 'word-scramble': 'Word Scramble',
   widthSlider: 'Line width', widthNarrower: 'Narrower lines', widthWider: 'Wider lines', wrapButton: 'Wrap Text',
   copyButton: 'Copy', clearButton: 'Clear', downloadButton: 'Download .txt',
@@ -105,7 +108,7 @@ const TOOLTIP_TEXT = {
 // Every bar control's aria-label, which #85's tooltips leave as they were.
 // The slider has none: its <label> names it.
 const ARIA_LABELS = {
-  undoButton: 'Undo', redoButton: 'Redo', wikipediaButton: 'Random Wikipedia',
+  undoButton: 'Undo', redoButton: 'Redo', sourceButton: 'Random Wikipedia', sourceMenuButton: 'Choose source',
   widthNarrower: 'Narrower lines', widthWider: 'Wider lines', wrapButton: 'Wrap Text',
   quadrant: 'Quadrant: wraps text into a 2D grid and shuffles the 4 quadrants',
   'fold-in': 'Fold-In: splits text by lines and interleaves them together',
@@ -114,7 +117,7 @@ const ARIA_LABELS = {
   'word-scramble': 'Word Scramble: cuts text into words and randomly shuffles them',
   copyButton: 'Copy', downloadButton: 'Download .txt', clearButton: 'Clear',
 };
-const STATUSES = ['wikipediaStatus', 'copyStatus'];
+const STATUSES = ['sourceStatus', 'copyStatus'];
 const LONG_TEXT = Array(10).fill(DEFAULT_INPUT_TEXT).join('\n\n');
 // The textarea's share of the screen on phones (#75), and how close it sits to the header and the bar.
 const MIN_PHONE_TEXT_SHARE = 0.7;
@@ -141,8 +144,8 @@ function startServer() {
   return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(server)));
 }
 
-// Opens a page with every non-local request aborted, so Random Wikipedia
-// always shows its error status and no test depends on the network.
+// Opens a page with every non-local request aborted, so every Random source
+// shows its error status and no test depends on the network.
 // clock: run the page's timers on Playwright's fake clock, which only moves when the test moves it.
 // clock: 'paused' also stops it following real time, which an installed clock otherwise does, so a
 // test can look at an animation at exactly the moment it chooses (#82).
@@ -156,8 +159,8 @@ async function openPage(browser, baseUrl, { width = 1280, height = 900, path = '
   const externalRequests = [];
   page.on('pageerror', err => errors.push(err.message));
   page.on('console', msg => {
-    // The aborted Wikipedia fetch logs errors on purpose; a failed local file does not.
-    const expected = /^Wikipedia fetch error/.test(msg.text()) || !msg.location().url.startsWith(baseUrl);
+    // An aborted source fetch logs errors on purpose; a failed local file does not.
+    const expected = /^(Wikipedia|Wikisource|Federal Register) fetch error/.test(msg.text()) || !msg.location().url.startsWith(baseUrl);
     if (msg.type() === 'error' && !expected) {
       errors.push(msg.text());
     }
@@ -189,13 +192,13 @@ async function openPage(browser, baseUrl, { width = 1280, height = 900, path = '
 }
 
 // The button is disabled while the fetch runs, then shows the error status.
-// The error clears itself after WIKIPEDIA_STATUS_CLEAR_MS, so the test must
+// The error clears itself after SOURCE_STATUS_CLEAR_MS, so the test must
 // set clock: true: on a slow runner the real timer could clear it before the
 // test has looked at it.
 async function showWikipediaStatus(page) {
-  await page.click('#wikipediaButton');
-  await page.waitForFunction(() => !document.getElementById('wikipediaButton').disabled);
-  assert(await wikipediaStatusText(page) === WIKIPEDIA_ERROR, `the status reads "${await wikipediaStatusText(page)}" after a failed fetch`);
+  await page.click('#sourceButton');
+  await page.waitForFunction(() => !document.getElementById('sourceButton').disabled);
+  assert(await sourceStatusText(page) === WIKIPEDIA_ERROR, `the status reads "${await sourceStatusText(page)}" after a failed fetch`);
 }
 
 // Holds every Wikipedia request from now on until release() is called, then
@@ -213,14 +216,14 @@ async function holdWikipedia(page) {
 const WIKIPEDIA_ERROR = 'Could not load a Wikipedia article. Try again.';
 const WIKIPEDIA_LOADING = 'Loading random article…';
 const statusText = (page, id) => page.textContent(`#${id}`);
-const wikipediaStatusText = page => statusText(page, 'wikipediaStatus');
+const sourceStatusText = page => statusText(page, 'sourceStatus');
 
-// The Wikipedia error is still up just before WIKIPEDIA_STATUS_CLEAR_MS, and gone at it.
+// The Wikipedia error is still up just before SOURCE_STATUS_CLEAR_MS, and gone at it.
 async function checkErrorClears(page, when) {
-  await page.clock.runFor(WIKIPEDIA_STATUS_CLEAR_MS - 100);
-  assert(await wikipediaStatusText(page) === WIKIPEDIA_ERROR, `${when}: the error cleared before it could be read (status: "${await wikipediaStatusText(page)}")`);
+  await page.clock.runFor(SOURCE_STATUS_CLEAR_MS - 100);
+  assert(await sourceStatusText(page) === WIKIPEDIA_ERROR, `${when}: the error cleared before it could be read (status: "${await sourceStatusText(page)}")`);
   await page.clock.runFor(100);
-  assert(await wikipediaStatusText(page) === '', `${when}: the status still reads "${await wikipediaStatusText(page)}" ${WIKIPEDIA_STATUS_CLEAR_MS}ms after the error`);
+  assert(await sourceStatusText(page) === '', `${when}: the status still reads "${await sourceStatusText(page)}" ${SOURCE_STATUS_CLEAR_MS}ms after the error`);
 }
 
 async function checkLayout(page, when) {
@@ -258,7 +261,7 @@ async function checkLayout(page, when) {
         return true;
       })
       .map(el => el.id || el.className || el.tagName),
-    statusHeight: document.getElementById('wikipediaStatus').getBoundingClientRect().height,
+    statusHeight: document.getElementById('sourceStatus').getBoundingClientRect().height,
   }), CUT_LAYER);
   assert(scrollWidth <= innerWidth, `${when}: page is ${scrollWidth}px wide in a ${innerWidth}px viewport`);
   assert(offscreen.length === 0, `${when}: past the right edge: ${offscreen.join(', ')}`);
@@ -530,6 +533,202 @@ async function mockWikipedia(page) {
     headers: { 'Access-Control-Allow-Origin': '*' },
     body: JSON.stringify({ query: { pages: { 1: { title: MOCK_ARTICLE_TITLE, extract: MOCK_ARTICLE_LEAD } } } }),
   }));
+}
+
+// The Random button's sources, in the order its menu lists them (#118, #119,
+// #120), each with the host its requests go to and its status texts.
+const SOURCES = [
+  { name: 'Wikipedia', host: 'wikipedia.org', loading: WIKIPEDIA_LOADING, error: WIKIPEDIA_ERROR },
+  { name: 'Wikisource', host: 'wikisource.org', loading: 'Loading random text…', error: 'Could not load a Wikisource text. Try again.' },
+  { name: 'Federal Register', host: 'federalregister.gov', loading: 'Loading Federal Register…', error: 'Could not load from the Federal Register. Try again.' },
+];
+const sourceNamed = name => SOURCES.find(s => s.name === name);
+const hostOf = url => new URL(url).hostname;
+
+// The source menu as the page shows it (#118): how many menus are displayed,
+// the chevron's aria-expanded, the open menu's box, and each item's name,
+// aria-checked, box and whether it is the topmost element at its center.
+function sourceMenuState(page) {
+  return page.evaluate(() => {
+    const rect = el => { const { top, bottom, left, right, width, height } = el.getBoundingClientRect(); return { top, bottom, left, right, width, height }; };
+    const menus = [...document.querySelectorAll('[role="menu"]')].filter(m => m.checkVisibility());
+    const menu = menus[0];
+    const active = document.activeElement;
+    return {
+      count: menus.length,
+      expanded: document.getElementById('sourceMenuButton').getAttribute('aria-expanded'),
+      box: menu ? rect(menu) : null,
+      items: menu ? [...menu.querySelectorAll('[role="menuitemradio"]')].map(item => {
+        const r = rect(item);
+        const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        return { name: item.textContent.trim(), checked: item.getAttribute('aria-checked'), ...r, topmost: !!hit && item.contains(hit) };
+      }) : [],
+      focus: active?.getAttribute('role') === 'menuitemradio' ? `item:${active.textContent.trim()}` : active?.id ?? '',
+    };
+  });
+}
+
+async function openSourceMenu(page) {
+  await page.click('#sourceMenuButton');
+  const state = await sourceMenuState(page);
+  assert(state.count === 1 && state.expanded === 'true', `after a click on the chevron ${state.count} menus show and aria-expanded is "${state.expanded}"`);
+  return state;
+}
+
+async function checkSourceMenuClosed(page, when) {
+  const state = await sourceMenuState(page);
+  assert(state.count === 0, `${when}: the source menu still shows`);
+  assert(state.expanded === 'false', `${when}: the chevron's aria-expanded is "${state.expanded}"`);
+  return state;
+}
+
+const sourceControlsEnabled = () => !document.getElementById('sourceButton').disabled && !document.getElementById('sourceMenuButton').disabled;
+
+// Call before choosing from the source menu (#118) with the mouse or the
+// keyboard. The returned check(name, how) asserts that choosing `name` only
+// selected it: the menu closed, focus is on #sourceButton, which reads
+// "Random <name>" as its label and aria-label, and nothing was inserted (the
+// text and Undo are as they were, no request went out, #sourceStatus is
+// empty and the source controls are enabled).
+async function watchSourceChoice(page) {
+  const text = await page.inputValue('#input');
+  const undoDisabled = await page.isDisabled('#undoButton');
+  const requests = [];
+  const onRequest = request => {
+    if (hostOf(request.url()) !== '127.0.0.1') {
+      requests.push(request.url());
+    }
+  };
+  page.on('request', onRequest);
+  return async (name, how) => {
+    const when = `after choosing ${name} ${how}`;
+    const state = await checkSourceMenuClosed(page, when);
+    assert(await sourceStatusText(page) === '', `${when} the status reads "${await sourceStatusText(page)}", but choosing inserts nothing`);
+    assert(await page.evaluate(sourceControlsEnabled), `${when} a source control is disabled, as if a fetch had started`);
+    assert(await page.inputValue('#input') === text, `${when} the text changed, but choosing inserts nothing`);
+    assert(await page.isDisabled('#undoButton') === undoDisabled, `${when} Undo went from ${undoDisabled ? 'disabled' : 'enabled'} to ${undoDisabled ? 'enabled' : 'disabled'}`);
+    page.off('request', onRequest);
+    assert(requests.length === 0, `${when} requested ${requests.join(', ')}, but choosing inserts nothing`);
+    const label = await page.$eval('#sourceButton', el => ({ text: el.querySelector('.btn-label')?.innerText.trim(), aria: el.getAttribute('aria-label') }));
+    const expected = `Random ${name}`;
+    assert(label.text === expected && label.aria === expected, `${when} #sourceButton shows "${label.text}" and is named "${label.aria}"`);
+    assert(state.focus === 'sourceButton', `${when} focus is on "${state.focus || 'the page'}", not #sourceButton`);
+  };
+}
+
+// Chooses a source from the menu with the mouse and checks that only selected it.
+async function chooseSource(page, name) {
+  const checkChoice = await watchSourceChoice(page);
+  await openSourceMenu(page);
+  await page.getByRole('menuitemradio', { name, exact: true }).click();
+  await checkChoice(name, 'from the menu');
+}
+
+// Clicks #sourceButton and waits for its insert to finish.
+async function insertFromSource(page) {
+  await page.click('#sourceButton');
+  await page.waitForFunction(sourceControlsEnabled);
+}
+
+// Records every request to another site, aborted or not. startServer() listens on 127.0.0.1.
+function recordExternalRequests(page) {
+  const urls = [];
+  page.on('request', request => {
+    if (hostOf(request.url()) !== '127.0.0.1') {
+      urls.push(request.url());
+    }
+  });
+  return urls;
+}
+
+// Holds every request to `host` from now on until release() is called, then
+// aborts it, as holdWikipedia() does.
+async function holdHost(page, host) {
+  let release;
+  const released = new Promise(resolve => { release = resolve; });
+  await page.route(url => url.hostname.endsWith(host), async route => {
+    await released;
+    await route.abort();
+  });
+  return release;
+}
+
+const fulfillJson = (route, body) => route.fulfill({
+  status: 200,
+  contentType: 'application/json',
+  headers: { 'Access-Control-Allow-Origin': '*' },
+  body: JSON.stringify(body),
+});
+
+// A Wikisource page (#119) whose one paragraph is a single long line of more
+// than WIKISOURCE_MIN_WORDS words, under a header the cleanup removes.
+const MOCK_WIKISOURCE_TITLE = 'Mock Work/Chapter One';
+const MOCK_WIKISOURCE_HEADING = 'Mock Work — Chapter One';
+const MOCK_WIKISOURCE_PARAGRAPH = Array(17).fill('The mock chapter is one long line, as Wikisource paragraphs are.').join(' ');
+async function mockWikisource(page) {
+  await page.route(url => url.hostname.endsWith('wikisource.org'), route => {
+    const params = new URL(route.request().url()).searchParams;
+    if (params.get('list') === 'random') {
+      return fulfillJson(route, { query: { random: [{ id: 7, ns: 0, title: MOCK_WIKISOURCE_TITLE }] } });
+    }
+    return fulfillJson(route, {
+      parse: {
+        title: MOCK_WIKISOURCE_TITLE,
+        pageid: 7,
+        text: `<div class="mw-parser-output"><div class="ws-header ws-noexport">Mock Work by Nobody</div><p>${MOCK_WIKISOURCE_PARAGRAPH}\n</p></div>`,
+      },
+    });
+  });
+}
+
+// Two Federal Register documents (#120) whose abstracts are each under
+// FEDERAL_REGISTER_MIN_WORDS words, so an insert takes both.
+const MOCK_ABSTRACT = Array(9).fill('The mock abstract is plain prose, as Federal Register abstracts are.').join(' ');
+const MOCK_FEDERAL_REGISTER_DOCUMENTS = [
+  { title: 'Mock Rule', type: 'Rule', publication_date: '2026-12-01', agencies: [{ name: 'Mock Agency' }], abstract: MOCK_ABSTRACT },
+  { title: 'Mock Notice', type: 'Notice', publication_date: '2026-12-02', agencies: [{ name: 'Other Agency' }], abstract: MOCK_ABSTRACT },
+];
+const MOCK_FEDERAL_REGISTER_BLOCKS = [
+  `Mock Rule (Mock Agency, Rule, 2026-12-01) ${MOCK_ABSTRACT}`,
+  `Mock Notice (Other Agency, Notice, 2026-12-02) ${MOCK_ABSTRACT}`,
+];
+async function mockFederalRegister(page) {
+  await page.route(url => url.hostname.endsWith('federalregister.gov'), route => fulfillJson(route, {
+    count: MOCK_FEDERAL_REGISTER_DOCUMENTS.length, total_pages: 1, results: MOCK_FEDERAL_REGISTER_DOCUMENTS,
+  }));
+}
+
+// Chooses `name` from the menu, which inserts nothing, then clicks
+// #sourceButton and checks the insert went after the text already there,
+// wrapped to the line width, and that one Undo removes it. Returns the text
+// the insert added.
+async function checkInsertFromChosenSource(page, name) {
+  const original = await page.inputValue('#input');
+  await chooseSource(page, name);
+  await insertFromSource(page);
+  const text = await page.inputValue('#input');
+  const prefix = `${original.trimEnd()}\n\n`;
+  assert(text.startsWith(prefix), `the ${name} insert did not append after the text: ${JSON.stringify(text.slice(0, 200))}`);
+  const added = text.slice(prefix.length);
+  assert(longestLine(added) <= DEFAULT_WIDTH, `an appended line is ${longestLine(added)} characters, over the ${DEFAULT_WIDTH} line width`);
+  await page.click('#undoButton');
+  assert(await page.inputValue('#input') === original, `one Undo did not restore the text from before the ${name} insert`);
+  assert(await page.isDisabled('#undoButton'), `Undo is still enabled after undoing the ${name} insert`);
+  return added;
+}
+
+// With `name` chosen from the menu (which inserts nothing) and the request
+// aborted, #sourceButton shows the source's error in the status, still up
+// just before SOURCE_STATUS_CLEAR_MS and gone at it. Needs clock: true.
+async function checkSourceErrorClears(page, name) {
+  const { error } = sourceNamed(name);
+  await chooseSource(page, name);
+  await insertFromSource(page);
+  assert(await sourceStatusText(page) === error, `after a failed ${name} fetch the status reads "${await sourceStatusText(page)}", not "${error}"`);
+  await page.clock.runFor(SOURCE_STATUS_CLEAR_MS - 100);
+  assert(await sourceStatusText(page) === error, `the ${name} error cleared before it could be read (status: "${await sourceStatusText(page)}")`);
+  await page.clock.runFor(100);
+  assert(await sourceStatusText(page) === '', `the status still reads "${await sourceStatusText(page)}" ${SOURCE_STATUS_CLEAR_MS}ms after the ${name} error`);
 }
 
 // Each cut plays over the text (#82): a display-only layer over #input, with
@@ -1085,7 +1284,7 @@ const SKIP_ACTIONS = [
     name: 'Random Wikipedia, loading a text',
     act: async page => {
       await mockWikipedia(page);
-      await page.click('#wikipediaButton');
+      await page.click('#sourceButton');
     },
     expected: first => first,
   },
@@ -1483,7 +1682,7 @@ const tests = [
   // sit beside (#84). The gaps don't depend on how far the bar is scrolled,
   // but each is measured with both of its controls on screen.
   ...[...BAR_VIEWPORTS, ...SHORT_VIEWPORTS].map(viewport => ({
-    name: `bar at ${viewport.width}x${viewport.height}: Clear is set apart, at least twice as far from Download as Random Wikipedia is from Redo`,
+    name: `bar at ${viewport.width}x${viewport.height}: Clear is set apart, at least twice as far from Download as the Random source button is from Redo`,
     ...viewport,
     run: async ({ page }) => {
       const onScreen = async (ids, scrollTo) => {
@@ -1498,11 +1697,11 @@ const tests = [
         }
         return boxes;
       };
-      const [redo, wikipedia] = await onScreen(['redoButton', 'wikipediaButton'], 'start');
+      const [redo, source] = await onScreen(['redoButton', 'sourceButton'], 'start');
       const [download, clear] = await onScreen(['downloadButton', 'clearButton'], 'end');
-      const [sectionGap, clearGap] = [wikipedia.left - redo.right, clear.left - download.right];
+      const [sectionGap, clearGap] = [source.left - redo.right, clear.left - download.right];
       assert(sectionGap > 0 && clearGap >= 2 * sectionGap,
-        `Clear is ${clearGap}px from Download, less than twice the ${sectionGap}px between Redo and Random Wikipedia`);
+        `Clear is ${clearGap}px from Download, less than twice the ${sectionGap}px between Redo and the Random source button`);
     },
   })),
   ...[PHONE, DESKTOP, ...SHORT_VIEWPORTS].map(viewport => ({
@@ -1603,8 +1802,9 @@ const tests = [
   },
   {
     // Was "Undo, Redo, Random Wikipedia and at least three techniques": #84
-    // puts line width and Wrap Text before the techniques.
-    name: `bar at ${PHONE.width}x${PHONE.height}: on load Undo, Redo, Random Wikipedia, line width and Wrap Text are fully on screen, and the next control is cut off at the right edge`,
+    // puts line width and Wrap Text before the techniques, and #118 splits
+    // Random Wikipedia into the Random button and its source menu chevron.
+    name: `bar at ${PHONE.width}x${PHONE.height}: on load Undo, Redo, both source controls, line width and Wrap Text are fully on screen, and the next control is cut off at the right edge`,
     ...PHONE,
     run: async ({ page }) => {
       const controls = await barControls(page);
@@ -1726,7 +1926,7 @@ const tests = [
       const downloadAtLoad = await box(page, '#downloadButton');
       const innerWidth = await page.evaluate(() => window.innerWidth);
       assert(downloadAtLoad && downloadAtLoad.left >= innerWidth, `Download is not displayed off-screen on load (${downloadAtLoad?.left}px)`);
-      const reached = await tabThroughBar(page, '#wikipediaButton');
+      const reached = await tabThroughBar(page, '#sourceButton');
       assert(reached.some(c => c.id === 'downloadButton'), `Tab reached only ${reached.map(c => c.id).join(', ')}`);
       for (const focused of reached) {
         assert(focused.left >= 0 && focused.right <= innerWidth, `#${focused.id} has focus at ${focused.left}-${focused.right}px in a ${innerWidth}px viewport`);
@@ -1759,7 +1959,7 @@ const tests = [
     run: async ({ page }) => {
       await page.focus('#input');
       await page.keyboard.press('Tab'); // Undo and Redo are disabled on load
-      await checkTooltipFor(page, 'wikipediaButton', 'Tab to Random Wikipedia');
+      await checkTooltipFor(page, 'sourceButton', 'Tab to Random Wikipedia');
       await tabTo(page, 'quadrant'); // past line width and Wrap Text (#84)
       await page.keyboard.press('Escape');
       await checkNoTooltip(page, 'Esc on Quadrant');
@@ -1911,11 +2111,11 @@ const tests = [
         assert(await box(page, `#${id}`) === null, `#${id} takes up space while empty`);
       }
       await showWikipediaStatus(page);
-      await checkAboveBar('wikipediaStatus');
-      // The app clears it when an article loads, or WIKIPEDIA_STATUS_CLEAR_MS
+      await checkAboveBar('sourceStatus');
+      // The app clears it when an article loads, or SOURCE_STATUS_CLEAR_MS
       // (4000ms) after an error. No test reaches Wikipedia, so this is the error's clear.
-      await page.clock.runFor(WIKIPEDIA_STATUS_CLEAR_MS);
-      assert(await box(page, '#wikipediaStatus') === null, '#wikipediaStatus is still displayed after it cleared');
+      await page.clock.runFor(SOURCE_STATUS_CLEAR_MS);
+      assert(await box(page, '#sourceStatus') === null, '#sourceStatus is still displayed after it cleared');
       await page.click('#copyButton');
       await page.waitForFunction(() => document.getElementById('copyStatus').textContent === 'Copied');
       await checkAboveBar('copyStatus');
@@ -1925,28 +2125,28 @@ const tests = [
     },
   })),
   {
-    name: `Random Wikipedia at ${PHONE.width}x${PHONE.height}: the error clears itself after ${WIKIPEDIA_STATUS_CLEAR_MS}ms and then takes no space`,
+    name: `Random Wikipedia at ${PHONE.width}x${PHONE.height}: the error clears itself after ${SOURCE_STATUS_CLEAR_MS}ms and then takes no space`,
     ...PHONE,
     clock: true,
     run: async ({ page }) => {
       await showWikipediaStatus(page);
-      assert(await box(page, '#wikipediaStatus') !== null, '#wikipediaStatus is not displayed after a failed fetch');
+      assert(await box(page, '#sourceStatus') !== null, '#sourceStatus is not displayed after a failed fetch');
       await checkErrorClears(page, 'after a failed fetch');
-      assert(await box(page, '#wikipediaStatus') === null, '#wikipediaStatus still takes up space after it cleared');
+      assert(await box(page, '#sourceStatus') === null, '#sourceStatus still takes up space after it cleared');
     },
   },
   {
-    name: `Random Wikipedia: "Loading" stays up for a request slower than ${WIKIPEDIA_STATUS_CLEAR_MS}ms, and the error's delay starts when it shows`,
+    name: `Random Wikipedia: "Loading" stays up for a request slower than ${SOURCE_STATUS_CLEAR_MS}ms, and the error's delay starts when it shows`,
     clock: true,
     run: async ({ page }) => {
       const release = await holdWikipedia(page);
-      await page.click('#wikipediaButton');
-      await page.clock.runFor(WIKIPEDIA_STATUS_CLEAR_MS * 2);
-      assert(await wikipediaStatusText(page) === WIKIPEDIA_LOADING, `the status reads "${await wikipediaStatusText(page)}" while the request is pending`);
-      assert(await page.isDisabled('#wikipediaButton'), 'the button is enabled while the request is pending');
+      await page.click('#sourceButton');
+      await page.clock.runFor(SOURCE_STATUS_CLEAR_MS * 2);
+      assert(await sourceStatusText(page) === WIKIPEDIA_LOADING, `the status reads "${await sourceStatusText(page)}" while the request is pending`);
+      assert(await page.isDisabled('#sourceButton'), 'the button is enabled while the request is pending');
       release();
-      await page.waitForFunction(() => !document.getElementById('wikipediaButton').disabled);
-      assert(await wikipediaStatusText(page) === WIKIPEDIA_ERROR, `the status reads "${await wikipediaStatusText(page)}" after the slow request failed`);
+      await page.waitForFunction(() => !document.getElementById('sourceButton').disabled);
+      assert(await sourceStatusText(page) === WIKIPEDIA_ERROR, `the status reads "${await sourceStatusText(page)}" after the slow request failed`);
       await checkErrorClears(page, 'after a slow request');
     },
   },
@@ -1955,13 +2155,13 @@ const tests = [
     clock: true,
     run: async ({ page }) => {
       await showWikipediaStatus(page);
-      await page.clock.runFor(WIKIPEDIA_STATUS_CLEAR_MS - 100);
+      await page.clock.runFor(SOURCE_STATUS_CLEAR_MS - 100);
       const release = await holdWikipedia(page);
-      await page.click('#wikipediaButton');
+      await page.click('#sourceButton');
       await page.clock.runFor(200);
-      assert(await wikipediaStatusText(page) === WIKIPEDIA_LOADING, `the first error's timer left "${await wikipediaStatusText(page)}" during the second request`);
+      assert(await sourceStatusText(page) === WIKIPEDIA_LOADING, `the first error's timer left "${await sourceStatusText(page)}" during the second request`);
       release();
-      await page.waitForFunction(() => !document.getElementById('wikipediaButton').disabled);
+      await page.waitForFunction(() => !document.getElementById('sourceButton').disabled);
       await checkErrorClears(page, 'the second error');
     },
   },
@@ -2194,8 +2394,8 @@ const tests = [
       await mockWikipedia(page);
       await setWidth(page, 40);
       const original = await page.inputValue('#input');
-      await page.click('#wikipediaButton');
-      await page.waitForFunction(() => !document.getElementById('wikipediaButton').disabled);
+      await page.click('#sourceButton');
+      await page.waitForFunction(() => !document.getElementById('sourceButton').disabled);
       const text = await page.inputValue('#input');
       const prefix = `${original.trimEnd()}\n\n`;
       assert(text.startsWith(prefix), `the insert did not append after the text: ${JSON.stringify(text.slice(0, 200))}`);
@@ -2207,6 +2407,276 @@ const tests = [
       assert(await page.isDisabled('#undoButton'), 'Undo is still enabled after undoing the insert');
     },
   },
+  // The Random button and its source menu (#118).
+  ...BAR_VIEWPORTS.map(viewport => ({
+    name: `source menu at ${viewport.width}x${viewport.height}: with the bar scrolled to the start, the open menu is fully inside the viewport and each item is the topmost element at its center, so the bar's scroller does not clip it`,
+    ...viewport,
+    run: async ({ page }) => {
+      await page.$eval(BAR_SCROLLER, el => { el.scrollLeft = 0; });
+      await nextFrame(page);
+      const state = await openSourceMenu(page);
+      const screen = { innerWidth: viewport.width, innerHeight: viewport.height };
+      checkInViewport(state.box, screen, 'the source menu', 'with the menu open');
+      assert(state.items.length === SOURCES.length, `the menu has ${state.items.length} items, not ${SOURCES.length}`);
+      for (const item of state.items) {
+        checkInViewport(item, screen, `the "${item.name}" item`, 'with the menu open');
+        assert(item.width > 0 && item.height > 0 && item.topmost, `the "${item.name}" item is not the topmost element at its center, so something covers or clips it`);
+      }
+    },
+  })),
+  {
+    name: 'source controls on load: #sourceButton reads "Random Wikipedia" as its label, aria-label and tooltip; #sourceMenuButton is a chevron named "Choose source" with aria-haspopup="menu" and aria-expanded="false"',
+    clock: true,
+    run: async ({ page }) => {
+      const read = () => page.evaluate(() => {
+        const [button, chevron] = ['sourceButton', 'sourceMenuButton'].map(id => document.getElementById(id));
+        return {
+          label: button.querySelector('.btn-label')?.innerText.trim(),
+          aria: button.getAttribute('aria-label'),
+          chevron: { aria: chevron.getAttribute('aria-label'), popup: chevron.getAttribute('aria-haspopup'), expanded: chevron.getAttribute('aria-expanded'), icon: !!chevron.querySelector('svg') },
+          group: button.closest('[role="group"]')?.getAttribute('aria-label') === 'Source' && chevron.closest('[role="group"]')?.getAttribute('aria-label') === 'Source',
+          oldButton: !!document.getElementById('wikipediaButton'),
+          oldStatus: !!document.getElementById('wikipediaStatus'),
+          status: document.getElementById('sourceStatus')?.getAttribute('role'),
+        };
+      });
+      const state = await read();
+      assert(state.label === 'Random Wikipedia' && state.aria === 'Random Wikipedia', `#sourceButton shows "${state.label}" and is named "${state.aria}"`);
+      assert(state.chevron.aria === 'Choose source' && state.chevron.popup === 'menu' && state.chevron.expanded === 'false' && state.chevron.icon,
+        `#sourceMenuButton is ${JSON.stringify(state.chevron)}`);
+      assert(state.group, 'the two source controls are not both in the Source group');
+      assert(!state.oldButton && !state.oldStatus, '#wikipediaButton or #wikipediaStatus is still on the page');
+      assert(state.status === 'status', `#sourceStatus has role "${state.status}"`);
+      await page.hover('#sourceButton');
+      await page.clock.runFor(TOOLTIP_HOVER_DELAY_MS);
+      const tip = await visibleTooltip(page);
+      assert(tip?.text === 'Random Wikipedia', `the tooltip on #sourceButton reads "${tip?.text}"`);
+    },
+  },
+  {
+    name: 'source menu: the chevron opens a menu listing every source as a menuitemradio, with Wikipedia checked and focused; Escape closes it, returns focus to the chevron and inserts nothing',
+    run: async ({ page }) => {
+      const requests = recordExternalRequests(page);
+      const original = await page.inputValue('#input');
+      const state = await openSourceMenu(page);
+      assert(state.items.map(i => i.name).join() === SOURCES.map(s => s.name).join(), `the menu lists ${state.items.map(i => i.name).join(', ')}`);
+      assert(state.items.map(i => i.checked).join() === SOURCES.map(s => String(s.name === 'Wikipedia')).join(), `aria-checked is ${state.items.map(i => i.checked).join(', ')}`);
+      assert(state.focus === 'item:Wikipedia', `focus is on ${state.focus}, not the checked item`);
+      await page.keyboard.press('Escape');
+      const closed = await checkSourceMenuClosed(page, 'after Escape');
+      assert(closed.focus === 'sourceMenuButton', `after Escape focus is on "${closed.focus}", not the chevron`);
+      assert(await page.inputValue('#input') === original, 'Escape changed the text');
+      assert(requests.length === 0, `Escape fetched ${requests.join(', ')}`);
+      assert(await sourceStatusText(page) === '', `after Escape the status reads "${await sourceStatusText(page)}"`);
+    },
+  },
+  {
+    name: 'source menu: a click outside the menu closes it and inserts nothing',
+    run: async ({ page }) => {
+      const requests = recordExternalRequests(page);
+      const original = await page.inputValue('#input');
+      await openSourceMenu(page);
+      const text = await box(page, '#input');
+      await page.mouse.click(text.left + text.width / 2, text.top + 20);
+      await checkSourceMenuClosed(page, 'after a click on the text');
+      assert(await page.inputValue('#input') === original, 'the click outside changed the text');
+      assert(requests.length === 0, `the click outside fetched ${requests.join(', ')}`);
+    },
+  },
+  {
+    name: 'source menu: a second click on the chevron closes it and inserts nothing',
+    run: async ({ page }) => {
+      const requests = recordExternalRequests(page);
+      const original = await page.inputValue('#input');
+      await openSourceMenu(page);
+      await page.click('#sourceMenuButton');
+      await checkSourceMenuClosed(page, 'after a second click on the chevron');
+      assert(await page.inputValue('#input') === original, 'the second click changed the text');
+      assert(requests.length === 0, `the second click fetched ${requests.join(', ')}`);
+      await openSourceMenu(page);
+    },
+  },
+  {
+    name: 'source menu: choosing an item selects it (aria-checked), closes the menu, returns focus to #sourceButton, relabels it "Random <name>" (label, aria-label, tooltip) and inserts nothing; the next #sourceButton click inserts from it',
+    clock: true,
+    run: async ({ page }) => {
+      const requests = recordExternalRequests(page);
+      // Every request is aborted, so each insert ends in its source's own error.
+      for (const source of [...SOURCES.slice(1), SOURCES[0]]) {
+        await chooseSource(page, source.name);
+        const expected = `Random ${source.name}`;
+        await page.hover('#sourceButton');
+        await page.clock.runFor(TOOLTIP_HOVER_DELAY_MS);
+        const tip = await visibleTooltip(page);
+        assert(tip?.text === expected, `after choosing ${source.name} the tooltip on #sourceButton reads "${tip?.text}"`);
+        await page.mouse.move(0, 0);
+
+        requests.length = 0;
+        await insertFromSource(page);
+        assert(requests.length > 0 && requests.every(url => hostOf(url).endsWith(source.host)), `#sourceButton with ${source.name} selected requested ${requests.join(', ') || 'nothing'}`);
+        assert(await sourceStatusText(page) === source.error, `#sourceButton with ${source.name} selected left the status "${await sourceStatusText(page)}"`);
+        // Clear the error, so the next choice can show it put nothing in the status.
+        await page.clock.runFor(SOURCE_STATUS_CLEAR_MS);
+
+        const state = await openSourceMenu(page);
+        assert(state.items.map(i => i.checked).join() === SOURCES.map(s => String(s === source)).join(), `with ${source.name} chosen aria-checked is ${state.items.map(i => i.checked).join(', ')}`);
+        assert(state.focus === `item:${source.name}`, `with ${source.name} chosen the menu opened with focus on ${state.focus}`);
+        await page.keyboard.press('Escape');
+        await checkSourceMenuClosed(page, `Escape with ${source.name} chosen`);
+      }
+    },
+  },
+  {
+    name: 'source menu from the keyboard: ArrowDown on the chevron opens it on the checked item; arrow keys, Home and End move through the items, wrapping; Tab closes it and moves on from the chevron; Enter and Space choose, insert nothing and put focus on #sourceButton, where Enter inserts from the chosen source',
+    clock: true,
+    run: async ({ page }) => {
+      const focus = async () => (await sourceMenuState(page)).focus;
+      await page.focus('#sourceMenuButton');
+      await page.keyboard.press('ArrowDown');
+      assert((await sourceMenuState(page)).count === 1 && await focus() === 'item:Wikipedia', `ArrowDown on the chevron left focus on ${await focus()}`);
+      const steps = [['ArrowDown', 'Wikisource'], ['ArrowDown', 'Federal Register'], ['ArrowDown', 'Wikipedia'], ['ArrowUp', 'Federal Register'], ['Home', 'Wikipedia'], ['End', 'Federal Register']];
+      for (const [key, name] of steps) {
+        await page.keyboard.press(key);
+        assert(await focus() === `item:${name}`, `${key} moved focus to ${await focus()}, not ${name}`);
+      }
+      await page.keyboard.press('Tab');
+      await checkSourceMenuClosed(page, 'after Tab');
+      const next = barSections(true)[2][0];
+      assert(await focus() === next, `Tab from the menu moved focus to "${await focus()}", not #${next} after the chevron`);
+      await page.keyboard.press('Shift+Tab');
+      assert(await focus() === 'sourceMenuButton', `Shift+Tab went to "${await focus()}"`);
+      const requests = recordExternalRequests(page);
+      const checkEnter = await watchSourceChoice(page);
+      await page.keyboard.press('Enter');
+      await page.keyboard.press('ArrowDown');
+      await page.keyboard.press('Enter');
+      await checkEnter('Wikisource', 'with Enter');
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(sourceControlsEnabled);
+      assert(requests.length > 0 && requests.every(url => hostOf(url).endsWith('wikisource.org')), `Enter on #sourceButton with Wikisource chosen requested ${requests.join(', ') || 'nothing'}`);
+      assert(await sourceStatusText(page) === sourceNamed('Wikisource').error, `Enter on #sourceButton with Wikisource chosen left the status "${await sourceStatusText(page)}"`);
+
+      await page.focus('#sourceMenuButton');
+      await page.keyboard.press('ArrowDown');
+      assert(await focus() === 'item:Wikisource', `ArrowDown on the chevron with Wikisource chosen left focus on ${await focus()}`);
+      await page.keyboard.press('ArrowDown');
+      // Clear the error, so the next choice can show it put nothing in the status.
+      await page.clock.runFor(SOURCE_STATUS_CLEAR_MS);
+      const checkSpace = await watchSourceChoice(page);
+      await page.keyboard.press('Space');
+      await checkSpace('Federal Register', 'with Space');
+    },
+  },
+  {
+    name: 'source menu: #sourceButton and #sourceMenuButton are both disabled while a fetch is in flight, for the default source and for one chosen from the menu, which itself fetches nothing',
+    clock: true,
+    run: async ({ page }) => {
+      const disabled = () => page.evaluate(() => ['sourceButton', 'sourceMenuButton'].map(id => document.getElementById(id).disabled).join());
+      for (const source of [sourceNamed('Wikipedia'), sourceNamed('Wikisource')]) {
+        if (source.name !== 'Wikipedia') {
+          await chooseSource(page, source.name);
+        }
+        const release = await holdHost(page, source.host);
+        await page.click('#sourceButton');
+        assert(await sourceStatusText(page) === source.loading, `with ${source.name} the status reads "${await sourceStatusText(page)}" while the request is held`);
+        assert(await disabled() === 'true,true', `with ${source.name}, while the request is held, disabled is ${await disabled()}`);
+        release();
+        await page.waitForFunction(sourceControlsEnabled);
+        // Clear the error, so the next choice can show it put nothing in the status.
+        await page.clock.runFor(SOURCE_STATUS_CLEAR_MS);
+      }
+    },
+  },
+  {
+    name: 'source menu: choosing Wikipedia from the menu inserts nothing; #sourceButton then appends the article after the text, and one Undo restores the text from before the insert',
+    run: async ({ page }) => {
+      await mockWikipedia(page);
+      const added = await checkInsertFromChosenSource(page, 'Wikipedia');
+      assert(wordsOf(added) === wordsOf(`${MOCK_ARTICLE_TITLE} ${MOCK_ARTICLE_LEAD}`), `the appended text is ${JSON.stringify(added)}`);
+    },
+  },
+  // Wikisource (#119) and the Federal Register (#120).
+  {
+    name: 'Random Wikisource: choosing Wikisource from the menu inserts nothing; #sourceButton then appends the heading line, a blank line and the text after the existing text, and one Undo restores the text from before the insert',
+    run: async ({ page }) => {
+      await mockWikisource(page);
+      const added = await checkInsertFromChosenSource(page, 'Wikisource');
+      const [heading, blank] = added.split('\n');
+      assert(heading === MOCK_WIKISOURCE_HEADING && blank === '', `the insert starts ${JSON.stringify(added.slice(0, 80))}, not the heading "${MOCK_WIKISOURCE_HEADING}" and a blank line`);
+      assert(wordsOf(added) === wordsOf(`${MOCK_WIKISOURCE_HEADING} ${MOCK_WIKISOURCE_PARAGRAPH}`), `the appended text is ${JSON.stringify(added)}`);
+    },
+  },
+  {
+    name: 'Random Federal Register: choosing Federal Register from the menu inserts nothing; #sourceButton then appends each document\'s heading line and abstract after the existing text, and one Undo restores the text from before the insert',
+    run: async ({ page }) => {
+      await mockFederalRegister(page);
+      const added = await checkInsertFromChosenSource(page, 'Federal Register');
+      const orders = [MOCK_FEDERAL_REGISTER_BLOCKS, [...MOCK_FEDERAL_REGISTER_BLOCKS].reverse()].map(blocks => wordsOf(blocks.join(' ')));
+      assert(orders.includes(wordsOf(added)), `the appended text is ${JSON.stringify(added)}`);
+      const headings = added.split('\n').filter(line => / \((Mock|Other) Agency, (Rule|Notice), 2026-12-0\d\)$/.test(line));
+      assert(headings.length === 2, `the insert has ${headings.length} heading lines: ${JSON.stringify(added.slice(0, 200))}`);
+    },
+  },
+  ...['Wikisource', 'Federal Register'].map(name => ({
+    name: `Random ${name} at ${PHONE.width}x${PHONE.height}: choosing ${name} from the menu inserts nothing; with the request aborted, #sourceButton then shows the ${name} error in #sourceStatus, which clears itself after ${SOURCE_STATUS_CLEAR_MS}ms`,
+    ...PHONE,
+    clock: true,
+    run: async ({ page }) => {
+      await checkSourceErrorClears(page, name);
+    },
+  })),
+  {
+    name: 'Random Wikisource and Random Federal Register: choosing each from the menu inserts nothing; #sourceButton then shows its own "Loading" text while its request is held',
+    clock: true,
+    run: async ({ page }) => {
+      for (const source of SOURCES.slice(1)) {
+        const release = await holdHost(page, source.host);
+        await chooseSource(page, source.name);
+        await page.click('#sourceButton');
+        assert(await sourceStatusText(page) === source.loading, `while the ${source.name} request is held the status reads "${await sourceStatusText(page)}", not "${source.loading}"`);
+        release();
+        await page.waitForFunction(sourceControlsEnabled);
+        assert(await sourceStatusText(page) === source.error, `after the held ${source.name} request failed the status reads "${await sourceStatusText(page)}"`);
+        // Clear the error, so the next choice can show it put nothing in the status.
+        await page.clock.runFor(SOURCE_STATUS_CLEAR_MS);
+      }
+    },
+  },
+  {
+    // The sweep of "bar from 601px to 1600px" above, with the longest label (#120).
+    name: 'with Random Federal Register selected, bar from 601px to 1600px: wherever line width is the slider, the bar does not scroll',
+    run: async ({ page }) => {
+      await chooseSource(page, 'Federal Register');
+      for (const width of [601, 768, 947, 948, 1024, 1135, 1136, 1175, 1200, 1235, 1236, 1280, 1600]) {
+        await page.setViewportSize({ width, height: 900 });
+        const state = await page.$eval(BAR_SCROLLER, el => ({
+          slider: document.getElementById('widthSlider').checkVisibility(),
+          scrolls: el.scrollWidth > el.clientWidth,
+          widths: `${el.scrollWidth}px in ${el.clientWidth}px`,
+        }));
+        assert(!(state.slider && state.scrolls), `at ${width}px the bar shows the slider and scrolls sideways (${state.widths})`);
+      }
+    },
+  },
+  // The longest label, Random Federal Register, still fits (#119, #120).
+  ...['Wikisource', 'Federal Register'].flatMap(name => BAR_VIEWPORTS.filter(v => v.width >= MIN_UNSCROLLED_BAR_WIDTH).map(viewport => ({
+    name: `with Random ${name} selected, bar at ${viewport.width}x${viewport.height}: the bar does not scroll${viewport.width >= 1280 ? ', and every button shows its icon and full name' : ''}`,
+    ...viewport,
+    run: async ({ page }) => {
+      await chooseSource(page, name);
+      const bar = await page.$eval(BAR_SCROLLER, el => ({ scrollWidth: el.scrollWidth, clientWidth: el.clientWidth }));
+      assert(bar.scrollWidth <= bar.clientWidth, `the bar scrolls (${bar.scrollWidth}px in ${bar.clientWidth}px)`);
+      if (viewport.width >= 1280) {
+        const labels = { ...FULL_LABELS, sourceButton: `Random ${name}` };
+        const buttons = (await barControls(page)).filter(c => c.id !== 'widthSlider');
+        assert(buttons.map(b => b.id).join() === Object.keys(labels).join(), `the bar shows the buttons ${buttons.map(b => b.id).join(', ')}`);
+        for (const b of buttons) {
+          assert(b.icon, `#${b.id} shows no icon`);
+          assert(b.text === labels[b.id], `#${b.id} shows "${b.text}", not "${labels[b.id]}"`);
+        }
+      }
+    },
+  }))),
   {
     name: 'at width 40 Word Scramble on the loaded text leaves more than one line, none over 40',
     run: async ({ page }) => {
@@ -2540,7 +3010,7 @@ const tests = [
     clock: true,
     run: async ({ page }) => {
       await showWikipediaStatus(page);
-      assert(await box(page, '#wikipediaStatus') !== null, 'no status line shows before the text has focus');
+      assert(await box(page, '#sourceStatus') !== null, 'no status line shows before the text has focus');
       await page.tap('#input');
       assert(await page.evaluate(() => document.activeElement.id) === 'input', 'tapping the text did not focus it');
       assert(await box(page, BAR) === null, 'the bar is displayed while the text has focus');
