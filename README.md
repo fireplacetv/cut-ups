@@ -30,8 +30,14 @@ variations.
 - **Wrap Text**: reflows the text at the current width and tidies extra spaces and blank rows,
   but keeps paragraph breaks.
 - **Undo / Redo**: undoes or redoes the last change made by a button (one step).
-- **Random Wikipedia**: adds a passage from a random Wikipedia article to the end of the text.
-  It is fetched from your browser through Wikipedia's public API.
+- **Random**: adds a passage from the selected source to the end of the text. The arrow
+  beside it chooses the source, which only selects it and renames the button; click Random
+  to add a passage from it:
+  - **Wikipedia**: a random article.
+  - **Wikisource**: a random page of public-domain literature (novels, poems, speeches, letters).
+  - **Federal Register**: abstracts of US government rules and notices from the last 30 days.
+
+  Each is fetched from your browser through the source's public API.
 - **Download .txt**: saves the current text as a file named with the date and time.
 - **Help (?)**: explains each technique inside the app.
 
@@ -54,10 +60,14 @@ index.html          Entry point; loads initializeUI() from src/ui.js
 src/
 ├── cutup.js        Pure text transformations (tokenize, shuffle, foldIn, cutUp, smartWrap)
 ├── ui.js           Event handlers and DOM updates
-├── state.js        Selected method and width
+├── state.js        Selected method, width and Random source
 ├── history.js      Undo/redo stacks
 ├── export.js       Download filename and content
+├── sources.js      The Random button's sources, in menu order
 ├── wikipedia.js    Random Wikipedia fetch and parsing
+├── wikisource.js   Random Wikisource fetch and HTML cleanup
+├── federalregister.js  Random Federal Register fetch
+├── html.js         HTML entity decoding for the sources
 ├── constants.js    Shared constants
 └── style.css
 tests/
@@ -65,7 +75,7 @@ tests/
 ├── run-tests.sh    Runs every suite; docker-tests.sh runs it inside the image
 ├── quiet.sh        Runs one suite, printing only failures and summaries
 ├── Dockerfile      The test image: Node and Playwright's Chromium
-├── regression/     Regression and Wikipedia tests, golden masters
+├── regression/     Regression and source tests (Wikipedia, Wikisource, Federal Register), golden masters
 ├── browser/        Tests of the real page in headless Chromium (Playwright)
 ├── legacy/         Original tests, kept for reference only
 └── TESTING.md      Testing guide

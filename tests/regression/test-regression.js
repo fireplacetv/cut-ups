@@ -4,6 +4,9 @@ import { createHistory, record, undo, redo } from '../../src/history.js';
 import { HISTORY_LIMIT, METHODS, METHOD_TO_UNIT, DEFAULT_INPUT_TEXT, SENTENCE_ABBREVIATIONS } from '../../src/constants.js';
 import { readFileSync } from 'node:fs';
 import * as constants from '../../src/constants.js';
+import { SOURCES } from '../../src/sources.js';
+import { getSelectedSource, setSelectedSource } from '../../src/state.js';
+import { fetchRandomWikipediaText } from '../../src/wikipedia.js';
 
 // Loaded here rather than imported at the top, so a missing module fails only
 // its own tests. Importing it in Node, where there is no DOM, must not throw.
@@ -1717,6 +1720,60 @@ const longLineWrapTestCases = [
   })),
 ];
 
+// The Random button's sources (#118): one list, each entry complete, so a
+// later source is added by appending one entry. Wikisource (#119) and the
+// Federal Register (#120) follow Wikipedia.
+const sourceTestCases = [
+  {
+    name: 'every source has an id, a display name, a fetch function, its loading text and its error text; ids are unique',
+    check: () => {
+      for (const source of SOURCES) {
+        for (const key of ['id', 'name', 'loadingText', 'errorText']) {
+          if (typeof source[key] !== 'string' || !source[key]) throw new Error(`${JSON.stringify(source.id)} has no ${key}`);
+        }
+        if (typeof source.fetchText !== 'function') throw new Error(`${source.id} has no fetch function`);
+      }
+      const ids = SOURCES.map(s => s.id);
+      if (new Set(ids).size !== ids.length) throw new Error(`duplicate source ids: ${ids.join(', ')}`);
+    },
+  },
+  {
+    name: 'the sources are Wikipedia, Wikisource and Federal Register, in that order, with their status texts',
+    check: () => {
+      const expected = [
+        ['wikipedia', 'Wikipedia', 'Loading random article…', 'Could not load a Wikipedia article. Try again.'],
+        ['wikisource', 'Wikisource', 'Loading random text…', 'Could not load a Wikisource text. Try again.'],
+        ['federal-register', 'Federal Register', 'Loading Federal Register…', 'Could not load from the Federal Register. Try again.'],
+      ];
+      const actual = SOURCES.map(s => [s.id, s.name, s.loadingText, s.errorText]);
+      if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error(`the sources are ${JSON.stringify(actual)}`);
+      if (SOURCES[0].fetchText !== fetchRandomWikipediaText) throw new Error('Wikipedia does not fetch with fetchRandomWikipediaText');
+    },
+  },
+  {
+    name: 'the selected source defaults to wikipedia; setSelectedSource() takes every listed id and rejects any other',
+    check: () => {
+      if (getSelectedSource() !== 'wikipedia') throw new Error(`the default source is ${getSelectedSource()}`);
+      try {
+        for (const { id } of SOURCES) {
+          if (setSelectedSource(id) !== id || getSelectedSource() !== id) throw new Error(`setSelectedSource('${id}') did not select it`);
+        }
+        for (const bad of ['guardian', '', undefined, 'Wikipedia']) {
+          let threw = false;
+          try { setSelectedSource(bad); } catch { threw = true; }
+          if (!threw) throw new Error(`setSelectedSource(${JSON.stringify(bad)}) did not throw`);
+        }
+      } finally {
+        setSelectedSource('wikipedia');
+      }
+    },
+  },
+];
+
+function runSourceTests() {
+  return runCheckCases('RANDOM SOURCE LIST TESTS', sourceTestCases);
+}
+
 function runLongLineWrapTests() {
   return runCheckCases('LONG LINE WRAP TESTS', longLineWrapTestCases);
 }
@@ -2337,6 +2394,7 @@ export {
   runLongLineWrapTests,
   runPlanTests,
   runCutAnimationTests,
+  runSourceTests,
 };
 
 // Only auto-run when this file is executed directly (e.g. `node
@@ -2354,10 +2412,11 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const longLineWrapSuccess = runLongLineWrapTests();
   const planSuccess = runPlanTests();
   const cutAnimationSuccess = runCutAnimationTests();
+  const sourceSuccess = runSourceTests();
   process.exit(
     regressionSuccess && smartWrapSuccess && reassembleSuccess && quadrantWordIntegritySuccess &&
       exportSuccess && historySuccess && styleSuccess && inputValidationSuccess && sentenceDetectionSuccess &&
-      longLineWrapSuccess && planSuccess && cutAnimationSuccess
+      longLineWrapSuccess && planSuccess && cutAnimationSuccess && sourceSuccess
       ? 0
       : 1
   );
