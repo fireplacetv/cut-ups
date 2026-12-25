@@ -26,7 +26,7 @@ variations.
 
 ## Other tools
 
-- **Line width** (40–120 characters): used by Wrap Text, Fold-In, Line Shuffle and Word Scramble. Quadrant cuts your lines as they are.
+- **Line width** (40–120 characters): used by Wrap Text and Word Scramble. Quadrant, Fold-In and Lines cut your lines as they are, so click **Wrap Text** first to break a long paragraph into lines.
 - **Wrap Text**: reflows the text at the current width and tidies extra spaces and blank rows,
   but keeps paragraph breaks.
 - **Undo / Redo**: undoes or redoes the last change made by a button (one step).

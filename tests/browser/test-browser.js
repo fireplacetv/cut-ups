@@ -752,11 +752,13 @@ const DEFAULT_WIDTH = 80;
 const withoutSpace = text => text.replace(/\s+/g, '');
 // About 3,000 words, in paragraphs as the page would hold them.
 const WORDS_3000 = Array(35).fill(DEFAULT_INPUT_TEXT).join('\n\n');
-// Quadrant cuts the text as it is (owner on PR #110), and the default text is
-// two paragraphs on one line each, so its cut-line tests use the default text
-// as Wrap Text leaves it at the default width: nine lines to cut.
-const QUADRANT_LINES_TEXT = wrapLongLines(DEFAULT_INPUT_TEXT, DEFAULT_WIDTH);
-const cutLineTextFor = method => (method === 'quadrant' ? QUADRANT_LINES_TEXT : DEFAULT_INPUT_TEXT);
+// Quadrant, Fold-In and Line Shuffle cut the text as it is (owner on PR #110,
+// #111), and the default text is two paragraphs on one line each, so their
+// cut tests use the default text as the page loads it and Wrap Text leaves it
+// at the default width: nine lines to cut.
+const LINES_TEXT = wrapLongLines(DEFAULT_INPUT_TEXT, DEFAULT_WIDTH);
+const CUTS_LINES = ['quadrant', 'fold-in', 'line-shuffle'];
+const cutLineTextFor = method => (CUTS_LINES.includes(method) ? LINES_TEXT : DEFAULT_INPUT_TEXT);
 // The cut lines each technique gives on cutLineTextFor(method) at the default width:
 // one between Fold-In's halves; Quadrant's row cut, and its jagged column cut
 // (#99) as one connected line (the owner's comment on PR #110): a vertical
@@ -2344,7 +2346,7 @@ const tests = [
     },
   },
   {
-    name: 'Fold-In on the loaded text gives more than 3 lines, none over 80; at width 40 a typed long line is not wrapped until Line Shuffle, which leaves no line over 40',
+    name: 'Fold-In on the loaded text gives more than 3 lines, none over 80; at width 40 a typed long line is not wrapped, and Line Shuffle and Fold-In leave it as it is (#111)',
     run: async ({ page }) => {
       await page.click(control('fold-in'));
       const folded = await page.inputValue('#input');
@@ -2355,10 +2357,11 @@ const tests = [
       await page.focus('#input');
       await page.keyboard.type(LONG_PARAGRAPH);
       assert(await page.inputValue('#input') === LONG_PARAGRAPH, 'typing changed the typed text');
-      await page.click(control('line-shuffle'));
-      const shuffled = await page.inputValue('#input');
-      assert(longestLine(shuffled) <= 40, `after Line Shuffle a line is ${longestLine(shuffled)} characters: ${JSON.stringify(shuffled)}`);
-      assert(shuffled.split('\n').length > 3, `Line Shuffle gave ${shuffled.split('\n').length} lines`);
+      for (const method of ['line-shuffle', 'fold-in']) {
+        await page.click(control(method));
+        const result = await page.inputValue('#input');
+        assert(result === LONG_PARAGRAPH, `${method} changed the typed long line: ${JSON.stringify(result)}`);
+      }
     },
   },
   {
@@ -2833,7 +2836,7 @@ const tests = [
     },
   },
   {
-    name: 'the help for Fold-In and Line Shuffle says long lines are wrapped first, for Word Scramble that the result is wrapped to the line width, and for Sentence Shuffle that the line breaks are kept, a sentence starting partway along a line moves to its own line, indented, and the sentences are shuffled as blocks; its example is a Sentence Shuffle result',
+    name: 'the help for Fold-In and Line Shuffle no longer says long lines are wrapped first (#111), for Word Scramble that the result is wrapped to the line width, and for Sentence Shuffle that the line breaks are kept, a sentence starting partway along a line moves to its own line, indented, and the sentences are shuffled as blocks; its example is a Sentence Shuffle result',
     run: async ({ page }) => {
       const texts = await page.$$eval('#helpDialog .method-help', sections => sections.map(s => s.textContent.replace(/\s+/g, ' ')));
       const sectionFor = heading => {
@@ -2843,7 +2846,8 @@ const tests = [
       };
       for (const heading of ['Fold-In', 'Line Shuffle']) {
         const section = sectionFor(heading);
-        assert(/lines longer than the line width are wrapped first/i.test(section), `the ${heading} help does not say long lines are wrapped first: ${section}`);
+        assert(!/lines longer than the line width are wrapped/i.test(section), `the ${heading} help still says long lines are wrapped first: ${section}`);
+        assert(/nothing is wrapped first/i.test(section), `the ${heading} help does not say nothing is wrapped first: ${section}`);
       }
       const words = sectionFor('Word Scramble');
       assert(/the result is wrapped to the line width/i.test(words), `the Word Scramble help does not say the result is wrapped to the line width: ${words}`);
@@ -3254,7 +3258,7 @@ const tests = [
     clock: 'paused',
     run: async ({ page }) => {
       for (const method of METHODS) {
-        await page.fill('#input', DEFAULT_INPUT_TEXT);
+        await page.fill('#input', cutLineTextFor(method));
         await page.click(control(method));
         await page.clock.runFor(cutStages(method).stages.highlighted.mid);
         const { layer } = await cutState(page);
@@ -3395,7 +3399,7 @@ const tests = [
   // The second text has rows with no cut: a short line that runs past the cut
   // above it, a blank line, a short line, and a line whose left half is blank.
   ...[
-    { name: 'the default text after Wrap Text', text: QUADRANT_LINES_TEXT },
+    { name: 'the default text after Wrap Text', text: LINES_TEXT },
     {
       name: 'text with rows that have no cut',
       text: [
@@ -3749,7 +3753,7 @@ const tests = [
     run: async ({ page }) => {
       const moments = ['quadrant', 'line-shuffle'].flatMap(method => Object.entries(cutStages(method).stages).map(([name, { mid }]) => ({ method, name, mid })));
       for (const { method, name, mid } of moments) {
-        await page.fill('#input', DEFAULT_INPUT_TEXT);
+        await page.fill('#input', cutLineTextFor(method));
         const before = await page.inputValue('#input');
         await page.click(control(method));
         const cut = await page.inputValue('#input');
