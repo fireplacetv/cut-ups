@@ -1510,8 +1510,9 @@ const sentenceDetectionTestCases = [
   },
 ];
 
-// Wrapping long lines (#89). Fold-In and Line Shuffle cut on line breaks, so
-// text with one long line per paragraph is wrapped to the line width first.
+// Wrapping long lines (#89). wrapLongLines() wraps text as it enters the text
+// area and Word Scramble's result. Fold-In and Line Shuffle cut the text as it
+// is, its own lines, with nothing wrapped first (#111).
 
 // Greedy word wrap of one line, written here independently of src/cutup.js so
 // the line-count checks below don't test wrapLongLines() against itself.
@@ -1543,6 +1544,11 @@ function sortedWords(text) {
 
 function sameWords(a, b) {
   return JSON.stringify(sortedWords(a)) === JSON.stringify(sortedWords(b));
+}
+
+// The lines of a and b are the same multiset: each line character for character.
+function sameLines(a, b) {
+  return JSON.stringify(a.split('\n').sort()) === JSON.stringify(b.split('\n').sort());
 }
 
 function longestLine(text) {
@@ -1602,19 +1608,21 @@ const longLineWrapTestCases = [
       if (input !== copy) throw new Error('input changed');
     },
   },
-  {
-    name: "cutUp('aaa bbb ccc ddd eee fff ggg hhh', 'fold-in', { lineWidth: 7 }) wraps then folds",
+  ...LINE_METHODS.map(method => ({
+    name: `${method}: one line longer than lineWidth ('aaa bbb ccc ddd eee fff ggg hhh' at width 7) is returned unchanged, not wrapped first (#111)`,
     check: () => {
-      const result = cutUp('aaa bbb ccc ddd eee fff ggg hhh', 'fold-in', { lineWidth: 7 });
-      const expected = 'aaa bbb\neee fff\nccc ddd\nggg hhh';
-      if (result !== expected) throw new Error(`expected ${JSON.stringify(expected)}, got ${JSON.stringify(result)}`);
+      const line = 'aaa bbb ccc ddd eee fff ggg hhh';
+      const plan = cutupModule.planCutUp(line, method, { lineWidth: 7 });
+      if (plan.before !== line) throw new Error(`before is ${JSON.stringify(plan.before)}`);
+      if (plan.after !== line) throw new Error(`expected unchanged, got ${JSON.stringify(plan.after)}`);
     },
-  },
+  })),
   {
-    name: 'Fold-In on DEFAULT_INPUT_TEXT at width 80 changes it into more than 3 lines, none over 80',
+    name: 'Fold-In on DEFAULT_INPUT_TEXT as the page loads it (wrapped to 80) changes it into more than 3 lines, none over 80',
     check: () => {
-      const result = cutUp(DEFAULT_INPUT_TEXT, 'fold-in', { lineWidth: 80 });
-      if (result === DEFAULT_INPUT_TEXT) throw new Error('Fold-In returned the input unchanged');
+      const loaded = wrapTextForTest(DEFAULT_INPUT_TEXT, 80);
+      const result = cutUp(loaded, 'fold-in', { lineWidth: 80 });
+      if (result === loaded) throw new Error('Fold-In returned the input unchanged');
       const lines = result.split('\n').length;
       if (lines <= 3) throw new Error(`only ${lines} lines: ${JSON.stringify(result)}`);
       if (longestLine(result) > 80) throw new Error(`a line is ${longestLine(result)} characters`);
@@ -1635,18 +1643,70 @@ const longLineWrapTestCases = [
     },
   },
   ...LINE_METHODS.flatMap(method => [40, 80].map(width => ({
-    name: `${method} at width ${width} on DEFAULT_INPUT_TEXT keeps every word, and its line count is the input's after long lines are wrapped`,
+    name: `${method} at width ${width} on DEFAULT_INPUT_TEXT keeps every word, and its lines are the input's own lines, none wrapped (#111)`,
     check: () => {
-      const expectedLines = wrapTextForTest(DEFAULT_INPUT_TEXT, width).split('\n').length;
       for (let run = 0; run < LINE_METHOD_RUNS; run++) {
         const result = cutUp(DEFAULT_INPUT_TEXT, method, { lineWidth: width });
         if (!sameWords(result, DEFAULT_INPUT_TEXT)) throw new Error(`words changed: ${JSON.stringify(result)}`);
-        const lines = result.split('\n').length;
-        if (lines !== expectedLines) throw new Error(`expected ${expectedLines} lines, got ${lines}`);
-        if (longestLine(result) > width) throw new Error(`a line is ${longestLine(result)} characters`);
+        if (!sameLines(result, DEFAULT_INPUT_TEXT)) throw new Error(`the lines changed: ${JSON.stringify(result)}`);
       }
     },
   }))),
+  // Fold-In and Line Shuffle cut the text as it is (#111, the owner's rule on
+  // PR #110: never edit the text before performing a method).
+  ...LINE_METHODS.map(method => ({
+    name: `${method}: a 120-character line at width 40 gives before === text, comes through whole and unchanged, and the line count is the input's (#111)`,
+    check: () => {
+      const long = Array(12).fill('abcdefghi').join(' ').padEnd(120, '.');
+      if (long.length !== 120) throw new Error('test line is not 120 characters');
+      const text = `first short line\n${long}\nthird line\nfourth line`;
+      for (const seed of [1, 2, 3, 4, 5]) {
+        const plan = withSeededRandom(seed, () => cutupModule.planCutUp(text, method, { lineWidth: 40 }));
+        if (plan.before !== text) throw new Error(`before is ${JSON.stringify(plan.before)}, not the text`);
+        const lines = plan.after.split('\n');
+        if (!lines.includes(long)) throw new Error(`the long line is not whole in the output: ${JSON.stringify(plan.after)}`);
+        if (lines.length !== 4) throw new Error(`expected 4 lines, got ${lines.length}: ${JSON.stringify(plan.after)}`);
+        if (!sameLines(plan.after, text)) throw new Error(`the lines changed: ${JSON.stringify(plan.after)}`);
+      }
+    },
+  })),
+  ...LINE_METHODS.map(method => ({
+    name: `${method}: leading, trailing and doubled inner spaces and a whitespace-only line come through character for character, with a line over the width (#111)`,
+    check: () => {
+      const text = '  leading spaces here\ntrailing spaces here   \ndoubled  inner   spaces and a line longer than the width\n   \n\tlast\tline  ';
+      for (const seed of [1, 2, 3, 4, 5]) {
+        const plan = withSeededRandom(seed, () => cutupModule.planCutUp(text, method, { lineWidth: 20 }));
+        if (plan.before !== text) throw new Error(`before is ${JSON.stringify(plan.before)}, not the text`);
+        if (!sameLines(plan.after, text)) throw new Error(`the lines changed: ${JSON.stringify(plan.after)}`);
+      }
+      if (method === 'fold-in') {
+        const folded = cutUp(text, 'fold-in', { lineWidth: 20 });
+        const lines = text.split('\n');
+        const expected = [lines[0], lines[2], lines[1], lines[3], lines[4]].join('\n');
+        if (folded !== expected) throw new Error(`expected ${JSON.stringify(expected)}, got ${JSON.stringify(folded)}`);
+      }
+    },
+  })),
+  ...LINE_METHODS.map(method => ({
+    name: `${method}: over seeded runs at widths 4 to 120, before is the text and the output's lines are text.split('\\n') as a multiset (#111)`,
+    check: () => {
+      let longerThanWidth = 0;
+      for (let width = 4; width <= 120; width += 4) {
+        for (const seed of [width, width + 1000]) {
+          withSeededRandom(seed, () => {
+            const text = randomQuadrantLines(20 + Math.floor(Math.random() * 60));
+            if (longestLine(text) > width) longerThanWidth++;
+            const plan = cutupModule.planCutUp(text, method, { lineWidth: width });
+            if (plan.before !== text) throw new Error(`at width ${width}, before is ${JSON.stringify(plan.before)}, not ${JSON.stringify(text)}`);
+            if (!sameLines(plan.after, text)) {
+              throw new Error(`at width ${width}, the lines of ${JSON.stringify(text)} became ${JSON.stringify(plan.after)}`);
+            }
+          });
+        }
+      }
+      if (longerThanWidth === 0) throw new Error('no input had a line longer than the width');
+    },
+  })),
   ...[40, 80].map(width => ({
     name: `word-scramble at width ${width} on wrapped DEFAULT_INPUT_TEXT returns more than one line, none over ${width}, with the same words`,
     check: () => {
@@ -1901,17 +1961,12 @@ function checkCovered(text, ranges, what) {
   }
 }
 
-function expectedBefore(text, method, lineWidth) {
-  switch (method) {
-    case 'fold-in':
-    case 'line-shuffle':
-      return wrapLongLines(text, lineWidth);
-    default:
-      // Quadrant takes the text as it is (owner on PR #110).
-      // Sentence Shuffle's sentences are highlighted where they are in the
-      // text, then moved and padded (#98, owner's comment on PR #104).
-      return text;
-  }
+// Every method cuts the text as it is (owner on PR #110): Fold-In and Line
+// Shuffle its own lines, nothing wrapped first (#111). Sentence Shuffle's
+// sentences are highlighted where they are in the text, then moved and padded
+// (#98, owner's comment on PR #104).
+function expectedBefore(text) {
+  return text;
 }
 
 // The groups a piece should have, from where its `from` range starts in `before`.
@@ -1948,12 +2003,12 @@ function checkPlan(text, method, lineWidth) {
       const unit = METHOD_TO_UNIT[method];
       const count = unit === 'quadrant'
         ? text.split('\n').length
-        : tokenize(unit === 'line' ? wrapLongLines(text, lineWidth) : text, unit).length;
+        : tokenize(text, unit).length;
       if (count >= 2) throw new Error(`${count} units to cut, but no pieces`);
     }
     return plan;
   }
-  const before = expectedBefore(text, method, lineWidth);
+  const before = expectedBefore(text);
   if (plan.before !== before) {
     throw new Error(`before is ${JSON.stringify(plan.before)}, expected ${JSON.stringify(before)}`);
   }

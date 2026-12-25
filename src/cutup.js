@@ -344,14 +344,12 @@ function reassemble(chunks, unit) {
  * @param {string} text - Source text.
  * @param {'quadrant'|'fold-in'|'line-shuffle'|'sentence-shuffle'|'word-scramble'} method
  * @param {{lineWidth?: number}} [options] - lineWidth (an integer >= 4) is
- *   used by the line methods ('fold-in', 'line-shuffle'),
- *   which first wrap lines longer than it (via wrapLongLines()) so a
- *   paragraph on one line still has lines to cut; and by 'word-scramble',
- *   whose joined result is wrapped to it the same way.
- *   'sentence-shuffle' keeps the text's line breaks and doesn't wrap, and
- *   'quadrant' cuts the text as it is, at the middle of its median line
- *   (owner on PR #110), so it changes neither result. It is validated for
- *   every method.
+ *   used only by 'word-scramble', whose joined result is wrapped to it (via
+ *   wrapLongLines()). No method edits the text before cutting it (owner on
+ *   PR #110): the line methods ('fold-in', 'line-shuffle') cut its own lines
+ *   and wrap nothing first (#111), so a paragraph on one line has nothing to
+ *   cut; 'sentence-shuffle' keeps the text's line breaks; and 'quadrant'
+ *   cuts at the middle of its median line. It is validated for every method.
  * @returns {string} Transformed text. Empty/blank input and single-chunk
  *   input are returned unchanged (see "Key Invariants" in CLAUDE.md).
  * @throws {Error} If text is not a string; or, for non-blank text, if method
@@ -374,11 +372,11 @@ function cutUp(text, method, options = {}) {
  * @param {{lineWidth?: number}} [options] - As for cutUp().
  * @returns {{input: string, before: string, after: string,
  *   pieces: {from: number[], to: number[], group: string|null}[]}}
- *   input: the text passed in. before: the text the pieces start from (the
- *   text with its long lines wrapped for the line methods, or the text
- *   itself, as for Quadrant, which cuts the text as it is). For Sentence Shuffle it is the text
- *   itself, so the sentences are highlighted where they are, and they land
- *   in after already laid out with each sentence starting its own line (see
+ *   input: the text passed in. before: the text the pieces start from,
+ *   which for every method is the text itself, since no method edits it
+ *   before cutting (owner on PR #110, #111). For Sentence Shuffle the
+ *   sentences are highlighted where they are, and they land in after already
+ *   laid out with each sentence starting its own line (see
  *   layOutSentences()).
  *   after: the result, as cutUp() returns it.
  *   pieces: [start, end) character positions of each piece in `before` and
@@ -438,7 +436,9 @@ function planCutUp(text, method, options = {}) {
       ({ top, blocks: chunks } = layOutSentences(text));
       before = text;
     } else {
-      before = unit === 'line' ? wrapLongLines(text, lineWidth) : text;
+      // Fold-In and Line Shuffle cut the text's own lines, nothing wrapped
+      // first (#111), so a paragraph on one line has nothing to cut.
+      before = text;
       chunks = tokenize(before, unit);
     }
     if (chunks.length < 2) {
