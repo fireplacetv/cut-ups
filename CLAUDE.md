@@ -95,7 +95,7 @@ fails when they differ, so bump both together.
 
 These properties must hold across ALL methods:
 - ✓ Word count preserved (shuffle methods)
-- ✓ Line count equals that of the input after lines longer than the line width are wrapped (line-based methods). Quadrant: the input's own line count (it wraps nothing), or one more when that count is odd
+- ✓ Line count equals that of the input (Line Shuffle and Fold-In: nothing is wrapped first). Quadrant: the input's own line count (it wraps nothing), or one more when that count is odd
 - ✓ Sentence count preserved (sentence methods)
 - ✓ Empty input returns empty output
 - ✓ Single token returns unchanged
