@@ -1,4 +1,5 @@
-// Default wrap width (in characters) used by smartWrap and the quadrant method.
+// Default line width (in characters): Word Scramble wraps its result to it,
+// and the UI's width control starts at it.
 export const DEFAULT_LINE_WIDTH = 80;
 // Smallest lineWidth cutUp() accepts, for every method. Quadrant no longer
 // uses it: it cuts at the middle of its text's median line length (PR #110).
@@ -10,9 +11,6 @@ export const MIN_WRAP_WIDTH = 1;
 // 'sentence'). Matched case-insensitively against the whole word.
 export const SENTENCE_ABBREVIATIONS = ['Dr.', 'Mr.', 'Mrs.', 'Ms.', 'St.', 'e.g.', 'i.e.', 'vs.'];
 
-// Default number of segments for methods that split text into chunks.
-export const DEFAULT_SEGMENT_COUNT = 4;
-
 // Bounds and step for the width slider control in the UI.
 export const WIDTH_SLIDER_MIN = 40;
 export const WIDTH_SLIDER_MAX = 120;
@@ -20,14 +18,15 @@ export const WIDTH_SLIDER_STEP = 1;
 // How far each press of the bar's -/+ line-width buttons (narrow screens) moves the width.
 export const WIDTH_BUTTON_STEP = 5;
 
-// Maps each cut-up method to the text unit (word/line/sentence/quadrant)
-// that cutUp() should tokenize on before applying the method.
+// Maps each cut-up method to the text unit (word/line/sentence) that
+// cutUp() tokenizes on and reassembles with. Quadrant's grid rows join like
+// lines.
 export const METHOD_TO_UNIT = {
   'fold-in': 'line',
   'line-shuffle': 'line',
   'sentence-shuffle': 'sentence',
   'word-scramble': 'word',
-  'quadrant': 'quadrant'
+  'quadrant': 'line'
 };
 
 // All cut-up methods available in the UI, in display order.

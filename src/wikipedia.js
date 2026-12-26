@@ -3,7 +3,7 @@
 // the API supports anonymous cross-origin requests via the `origin=*`
 // query param, so no backend or API key is needed.
 
-import { tokenize } from './cutup.js';
+import { countWords, selectSectionsForMinimum, fetchLongestAttempt } from './sourceText.js';
 import { WIKIPEDIA_MIN_WORDS, WIKIPEDIA_MAX_ARTICLES, WIKIPEDIA_MIN_SECTION_CHARS } from './constants.js';
 
 const WIKIPEDIA_API_BASE = 'https://en.wikipedia.org/w/api.php';
@@ -73,52 +73,6 @@ export function filterUsableSections(sections) {
 }
 
 /**
- * Picks one section at random.
- * @param {Array<object>} sections
- * @param {() => number} [random] - Injectable RNG for testing, defaults to Math.random.
- * @returns {object|null} A random section, or null if the list is empty.
- */
-export function pickRandomSection(sections, random = Math.random) {
-  if (sections.length === 0) {
-    return null;
-  }
-  return sections[Math.floor(random() * sections.length)];
-}
-
-function countWords(section) {
-  return tokenize(section.body, 'word').length;
-}
-
-/**
- * Picks a random starting section and grows a contiguous run of whole
- * sections around it until the run has at least `minWords` words: first the
- * sections after the start, in order, then (if the article ends first) the
- * sections before it. Returns the run in article order; if the whole article
- * is shorter than `minWords`, returns every section.
- * @param {Array<{heading: string|null, level: number, body: string}>} sections
- * @param {number} minWords
- * @param {() => number} [random] - Injectable RNG for testing, defaults to Math.random.
- * @returns {Array<object>} Selected sections (empty if `sections` is empty).
- */
-export function selectSectionsForMinimum(sections, minWords, random = Math.random) {
-  if (sections.length === 0) {
-    return [];
-  }
-  let start = Math.floor(random() * sections.length);
-  let end = start + 1;
-  let words = countWords(sections[start]);
-  while (words < minWords && end < sections.length) {
-    words += countWords(sections[end]);
-    end++;
-  }
-  while (words < minWords && start > 0) {
-    start--;
-    words += countWords(sections[start]);
-  }
-  return sections.slice(start, end);
-}
-
-/**
  * Fetches a random Wikipedia article (main namespace only) and its plain
  * text, split into sections. Uses a single MediaWiki API request
  * (`generator=random` + `prop=extracts`).
@@ -181,47 +135,21 @@ export async function fetchRandomWikipediaText({
   maxAttempts = WIKIPEDIA_MAX_ARTICLES,
   minWords = WIKIPEDIA_MIN_WORDS,
 } = {}) {
-  let lastError;
-  let longest = null;
-  for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    try {
+  return fetchLongestAttempt({
+    maxAttempts,
+    minWords,
+    failureMessage: 'Could not fetch a random Wikipedia article',
+    attempt: async () => {
       const { title, pageUrl, sections } = await fetchRandomWikipediaArticle({ fetchImpl });
       const selected = selectSectionsForMinimum(sections, minWords, random);
       if (selected.length === 0) {
-        lastError = new Error(`"${title}" had no usable text; trying another article`);
-        continue;
+        throw new Error(`"${title}" had no usable text; trying another article`);
       }
-      const wordCount = selected.reduce((total, section) => total + countWords(section), 0);
-      if (longest && wordCount <= longest.wordCount) {
-        continue;
-      }
+      const wordCount = selected.reduce((total, section) => total + countWords(section.body), 0);
       const { heading } = selected[0];
       const label = heading ? `${title} — ${heading}` : title;
       const body = selected.map(section => section.body).join('\n\n');
-      longest = { title, pageUrl, heading, text: `${label}\n\n${body}`, wordCount };
-      if (wordCount >= minWords) {
-        return longest;
-      }
-    } catch (error) {
-      lastError = error;
-    }
-  }
-  if (longest) {
-    return longest;
-  }
-  throw lastError || new Error('Could not fetch a random Wikipedia article');
-}
-
-/**
- * Appends newly fetched source text after the existing input, separated by
- * one blank line, so several sources can be built up and cut together.
- * Trailing whitespace on the existing text is trimmed before the separator;
- * if the existing text is empty or whitespace-only, the added text stands alone.
- * @param {string} existing - Current textarea contents.
- * @param {string} added - Text to append.
- * @returns {string}
- */
-export function appendSourceText(existing, added) {
-  const kept = existing.trimEnd();
-  return kept ? `${kept}\n\n${added}` : added;
+      return { title, pageUrl, heading, text: `${label}\n\n${body}`, wordCount };
+    },
+  });
 }

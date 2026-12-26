@@ -245,7 +245,7 @@ Edit `test-ui-integration.html` in the script section:
 ```javascript
 test('new UI behavior', () => {
   const input = 'test input';
-  const result = cutUp(input, 'quadrant', { segmentCount: 2 });
+  const result = cutUp(input, 'quadrant');
   assert(result.length > 0, 'Result should not be empty');
 });
 ```

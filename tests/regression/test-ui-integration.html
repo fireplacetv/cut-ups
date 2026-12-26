@@ -85,13 +85,13 @@
 
     test('Quadrant method produces non-empty output', () => {
       const input = 'The cat sat on the mat.\nDogs run fast.';
-      const result = cutUp(input, 'quadrant', { segmentCount: 2 });
+      const result = cutUp(input, 'quadrant');
       assert(result && result.length > 0, 'Output should not be empty');
     });
 
     test('Quadrant method preserves word count', () => {
       const input = 'one two three four five six';
-      const result = cutUp(input, 'quadrant', { segmentCount: 2 });
+      const result = cutUp(input, 'quadrant');
       const inputWords = countWords(input);
       const outputWords = countWords(result);
       assert(inputWords === outputWords, `Word count mismatch: ${inputWords} vs ${outputWords}`);
