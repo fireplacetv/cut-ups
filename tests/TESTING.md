@@ -1,281 +1,137 @@
-# Testing Framework for Cut-Ups Refactoring
+# Testing
 
-This testing framework ensures that refactoring maintains the same behavior as the current implementation.
+This is the testing guide for the Cut-Up Text Generator. All commands run from the project
+root unless a step says otherwise.
 
-## Overview
+## Running the suites
 
-The testing strategy consists of four layers:
-
-1. **Regression Tests** - Verify core logic preserves data
-2. **Golden Masters** - Capture baseline output for comparison
-3. **Browser Tests** - `../browser/test-browser.js` drives the real page in headless
-   Chromium (layout at 375-1600px, controls, Undo/Redo, Copy, Help) and also runs
-   `test-ui-integration.html`. Anything on the page a script can answer yes or no is tested
-   there, not by matching source text.
-4. **Visual Regression** - Manual verification of results, on the PR's preview site
-
-## Files
-
-- `test-regression.js` - Automated tests for text transformation logic
-- `generate-golden-masters.js` - Captures current behavior as baseline
-- `test-ui-integration.html` - Browser-based UI tests
-- `golden-masters.json` - Baseline outputs (generated)
-- `test-docker-image.js` - Checks that `tests/Dockerfile`'s Playwright image matches the
-  `playwright` pin in `tests/browser/package.json`
-- `test-test-tools.js` - Checks `../quiet.sh` and the browser suite's `CHROMIUM_PATH` launch option
-- `../run-tests.sh` - Test runner script: every suite
-- `../docker-tests.sh` - Runs `run-tests.sh` inside the `../Dockerfile` image
-- `../quiet.sh` - Runs one test command, printing only failures, errors and summaries
-
-## Quick Start
-
-### Running every suite
-
-From the project root, with only Docker installed:
+### In Docker (what CI runs)
 
 ```bash
 ./tests/docker-tests.sh
 ```
 
-It builds the test image on the first run (Node, the pinned Playwright and its Chromium) and
-reuses it after that, runs `./tests/run-tests.sh` inside it, and exits with the suites' exit
-code. Nothing is installed on the host: the only files it leaves in the checkout are the
-gitignored golden masters in `tests/regression/`. CI runs the same script.
+This needs only Docker. It builds the test image from `tests/Dockerfile` on the first run
+(Node, the pinned Playwright and its Chromium) and reuses it after that. It runs
+`./tests/run-tests.sh` inside the image and exits with the suites' exit code. Nothing is
+installed on the host. The only files it leaves in the checkout are the gitignored golden
+masters in `tests/regression/`.
 
-Without Docker (for example in a cloud sandbox with no Docker daemon), install the browser
-test runner on the host once, then run the suites directly:
+### Without Docker
+
+In a cloud sandbox with no Docker daemon, for example, install the browser test runner on
+the host once per checkout or worktree (`node_modules` is gitignored), then run the suites
+directly:
 
 ```bash
 npm run setup --prefix tests/browser
-./tests/run-tests.sh
+
+./tests/run-tests.sh                        # every suite
+node tests/regression/test-regression.js    # one suite at a time
+node tests/browser/test-browser.js
 ```
 
 If Playwright's browser download is blocked (as in a Claude Code cloud session on a limited
 network), point `CHROMIUM_PATH` at a Chromium that is already installed before the setup,
-and keep it set when you run the browser suite. The setup then skips the download:
+and keep it set when you run the browser suite. The setup then skips the download and the
+suite launches that Chromium:
 
 ```bash
 export CHROMIUM_PATH=/opt/pw-browsers/chromium_headless_shell   # Claude Code cloud sessions
 ```
 
-`./tests/run-tests.sh --quiet` (and `./tests/docker-tests.sh --quiet`) prints only failures,
-errors and each suite's summary; `./tests/quiet.sh <command>` does the same for one suite and
-keeps its exit code. Agents use these, because a full passing run is about 63KB of output.
+### Quiet output
+
+A full passing run prints about 63KB, nearly all of it `✓ PASS` lines. To print only
+failures, errors and each suite's summary:
+
+```bash
+./tests/docker-tests.sh --quiet
+./tests/run-tests.sh --quiet
+./tests/quiet.sh node tests/regression/test-regression.js   # one suite; keeps its exit code
+```
+
+Agents always use these, and send `generate-golden-masters.js` output to `/dev/null` (its
+`⚠` lines are expected).
+
+## The suites
+
+`run-tests.sh` regenerates the golden masters, then runs these in order. Each exits non-zero
+on failure.
+
+| Suite | What it checks |
+|-------|----------------|
+| `regression/test-regression.js` | The pure functions in `src/` and the invariants below. It also covers Quadrant's cut rules and approved layouts, Wrap Text, export, Undo/Redo history and styles. |
+| `regression/test-wikipedia.js` | The Random button's Wikipedia source (`src/wikipedia.js`, `src/sourceText.js`), with a fake fetch, so no network |
+| `regression/test-wikisource.js` | The Wikisource source (`src/wikisource.js`), with a fake fetch and the pages in `regression/fixtures/` |
+| `regression/test-federal-register.js` | The Federal Register source (`src/federalregister.js`), with a fake fetch |
+| `regression/test-docker-image.js` | That the `FROM` tag in `tests/Dockerfile` matches the `playwright` pin in `tests/browser/package.json` |
+| `regression/test-test-tools.js` | `quiet.sh` and the browser suite's `CHROMIUM_PATH` launch option (`browser/launch-options.js`) |
+| `browser/test-browser.js` | The real page in headless Chromium (Playwright): layout at 375-1600px (no sideways scrolling, a one-line status), controls, Undo/Redo, Copy, Help. It also loads `regression/test-ui-integration.html` and checks its results. |
+
+Anything on the page a script can answer yes or no is tested in `test-browser.js`, not by
+matching the source text of `index.html`, `style.css` or `ui.js`. Every bug found, by a
+person or an agent, becomes a test once, so no later run has to find it again.
 
 To move to a new Playwright version, change the pin in `tests/browser/package.json` (and
-its lockfile) and the `FROM` tag in `tests/Dockerfile` together: `test-docker-image.js`
+its lockfile) and the `FROM` tag in `tests/Dockerfile` together. `test-docker-image.js`
 fails when they differ.
 
-### 1. Generate Baseline (Before Refactoring)
+### Key invariants
 
-```bash
-# Create baseline golden masters
-node generate-golden-masters.js
+These hold for every method. A violation is a bug.
 
-# Backup golden masters for comparison
-cp golden-masters.json golden-masters.json.baseline
-```
+- Word count is preserved (shuffle methods).
+- Line count equals that of the input (Line Shuffle and Fold-In: nothing is wrapped first).
+  Quadrant gives the input's own line count, or one more when that count is odd.
+- Sentence count is preserved (sentence methods).
+- Empty input returns empty output.
+- A single token comes back unchanged.
+- The original input is never mutated.
 
-This captures the current behavior across all methods with various inputs.
+## Golden masters and refactoring
 
-### 2. Run Regression Tests
+`regression/generate-golden-masters.js` runs every method on a set of inputs and writes
+`golden-masters.json`: each input, its outputs (several runs for the random methods) and
+the input's word count. It writes to its **current working directory**, so always run
+it from `tests/regression`. The file lands there and is gitignored; never commit it or a
+baseline copy.
 
-```bash
-# Run the regression suite on its own
-node test-regression.js
+For a refactor, or any change that should not alter output:
 
-# Or every suite, from the project root
-./tests/docker-tests.sh
-```
-
-Expected output:
-```
-=== REGRESSION TESTS ===
-
-✓ PASS: quadrant with standard text
-✓ PASS: word-scramble preserves word list
-...
-
-=== SUMMARY ===
-Passed: 8
-Failed: 0
-Total: 8
-```
-
-### 3. Run UI Integration Tests
-
-```bash
-# Open in your browser
-open test-ui-integration.html
-
-# Or use live server
-python -m http.server 8000
-# Then visit http://localhost:8000/test-ui-integration.html
-```
-
-The page will display results for 15+ UI-focused tests:
-- ✓ or ✗ for each test
-- Detailed error messages for failures
-- Summary of passed/failed counts
-
-## Testing During Refactoring
-
-### Workflow
-
-1. **Before Making Changes**
+1. **Before:** capture a baseline.
    ```bash
-   node generate-golden-masters.js
-   cp golden-masters.json golden-masters.json.baseline
+   (cd tests/regression && node generate-golden-masters.js > /dev/null)
+   cp tests/regression/golden-masters.json tests/regression/golden-masters.json.baseline
+   ```
+2. **Change** the code.
+3. **Test:** `./tests/docker-tests.sh` (without Docker: `./tests/run-tests.sh`). This
+   also regenerates `golden-masters.json`.
+4. **Compare:**
+   ```bash
+   node tests/regression/compare-golden-masters.js tests/regression/golden-masters.json.baseline tests/regression/golden-masters.json
    ```
 
-2. **After Each Major Change**
-   ```bash
-   node test-regression.js
-   ```
+Use the comparison script, not `diff`. The shuffle methods are random, so their exact
+strings differ between runs even on unchanged code. The script checks the input keys, the
+input text and each run's word count, and compares Fold-In's output exactly. It exits 0
+when they match. Every difference it reports must be explained by the change; anything else
+is a bug.
 
-3. **After Component Refactoring**
-   - Update only that component's test cases if logic changed
-   - Ensure tests still pass
-   - Run full test suite, from the project root: `./tests/docker-tests.sh`
+## Adding tests
 
-4. **Final Validation**
-   ```bash
-   # Compare new output with baseline
-   node generate-golden-masters.js
-   diff golden-masters.json golden-masters.json.baseline
+- **Pure functions:** add a check to `tests/regression/test-regression.js`.
+- **Anything visible on the page** (elements, layout, clicks, focus, overflow): add a check
+  to `tests/browser/test-browser.js`.
+- For a behavior change, write the test first and confirm it fails before the change.
 
-   # Should show minimal or no differences (except random seed variations)
-   ```
+## CI
 
-## What Gets Tested
+`.github/workflows/tests.yml` runs `./tests/docker-tests.sh` on every pull request and on
+every push to `main`, so CI and your machine use the same image. `main` has no branch
+protection, so a red check doesn't block a merge: look at it before merging.
 
-### Regression Tests (`test-regression.js`)
+## Legacy tests
 
-Each test verifies:
-
-| Method | Checks |
-|--------|--------|
-| **quadrant** | Word count preserved |
-| **fold-in** | Line count preserved, interleaving works |
-| **line-shuffle** | Line count preserved, all lines present |
-| **sentence-shuffle** | Sentence count preserved, sentences intact |
-| **word-scramble** | Word count preserved |
-| **edge cases** | Empty input, single token, single line |
-
-### Golden Masters (`generate-golden-masters.js`)
-
-Captures for each method + input combination:
-- Original input
-- 1-3 output runs (multiple for non-deterministic methods)
-- Word count in/out
-- Validation status
-
-### UI Integration Tests (`test-ui-integration.html`)
-
-Tests in the browser:
-- Method buttons produce output
-- Width changes don't lose data
-- Shuffle methods produce variation
-- Empty input handling
-- Single item handling
-- All methods preserve word count
-- No original input mutation
-
-## Common Issues
-
-### Tests Fail After Changes
-
-**Problem:** Regression tests fail after refactoring
-
-**Solution:**
-1. Check the error message for specific failure
-2. If the logic is intentionally different, update test expectations
-3. If unintended, debug the refactored code
-4. Re-run: `node test-regression.js`
-
-### Golden Masters Show Differences
-
-**Problem:** `diff golden-masters.json golden-masters.json.baseline` shows many changes
-
-**Common causes:**
-- Random seed differences (expected for shuffle methods)
-- Different implementation of same logic (not expected)
-- Input/output format changed (needs investigation)
-
-**Solution:**
-```bash
-# Review specific diffs
-diff -u golden-masters.json.baseline golden-masters.json | head -50
-
-# If differences are only in run order/content (not counts), it's OK
-# If word counts differ, there's a real problem
-```
-
-### UI Integration Tests Won't Load
-
-**Problem:** `test-ui-integration.html` shows "Module not found"
-
-**Solution:**
-1. Ensure `cutup.js` is in same directory
-2. Open with live server: `python -m http.server 8000`
-3. Navigate to: `http://localhost:8000/test-ui-integration.html`
-
-## Extending Tests
-
-### Add New Test Case (Regression)
-
-Edit `test-regression.js`:
-
-```javascript
-const testCases = [
-  // ... existing tests ...
-  {
-    name: 'new edge case',
-    input: 'your test input',
-    method: 'fold-in',
-    checksWordCount: true,
-  }
-];
-```
-
-### Add New UI Test
-
-Edit `test-ui-integration.html` in the script section:
-
-```javascript
-test('new UI behavior', () => {
-  const input = 'test input';
-  const result = cutUp(input, 'quadrant');
-  assert(result.length > 0, 'Result should not be empty');
-});
-```
-
-## Performance Testing
-
-Golden masters also help detect performance regressions:
-
-```javascript
-// Add timing to generate-golden-masters.js
-const start = performance.now();
-const output = cutUp(input, method);
-const time = performance.now() - start;
-
-// Compare baseline times with new implementation
-```
-
-## CI/CD Integration
-
-`.github/workflows/tests.yml` runs every suite on each pull request and push to `main`
-with `./tests/docker-tests.sh`, so CI and your machine use the same image.
-
-## When Tests Pass
-
-All tests passing means:
-- ✓ No data is lost during transformation
-- ✓ All input tokens are preserved
-- ✓ Word/line/sentence counts are maintained
-- ✓ Edge cases (empty, single item) handled correctly
-- ✓ UI responds to interactions
-- ✓ No unintended side effects
-
-You can proceed with confidence that refactoring hasn't broken core functionality.
+`tests/legacy/` holds the original tests, kept for historical reference only. Don't edit
+them or rely on them for validation.
