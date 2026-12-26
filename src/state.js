@@ -11,22 +11,6 @@ let state = {
   selectedSource: SOURCES[0].id,
 };
 
-/** @returns {object} Shallow copy of the current state (safe to inspect without mutating). */
-export function getState() {
-  return { ...state };
-}
-
-/**
- * Merges the given updates into state. Does not validate individual
- * fields — prefer setSelectedMethod/setSelectedWidth for validated writes.
- * @param {object} updates - Partial state to merge in.
- * @returns {object} The new state (not a copy).
- */
-export function setState(updates) {
-  state = { ...state, ...updates };
-  return state;
-}
-
 /** @returns {string} The currently selected cut-up method. */
 export function getSelectedMethod() {
   return state.selectedMethod;

@@ -234,7 +234,7 @@ Edit `test-ui-integration.html`, add to script:
 
 ```javascript
 test('my new feature', () => {
-  const result = cutUp('test', 'quadrant', { segmentCount: 2 });
+  const result = cutUp('test', 'quadrant');
   assert(result.length > 0, 'Should produce output');
 });
 ```

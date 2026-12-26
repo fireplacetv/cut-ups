@@ -87,12 +87,13 @@ function tokenize(text, unit) {
  * Returns a new array containing the same chunks in random order
  * (Fisher-Yates shuffle). Does not mutate the input array.
  * @param {Array} chunks
+ * @param {() => number} [random] - Injectable RNG, defaults to Math.random.
  * @returns {Array} Shuffled copy of chunks.
  */
-function shuffle(chunks) {
+function shuffle(chunks, random = Math.random) {
   const arr = [...chunks];
   for (let i = arr.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
+    const j = Math.floor(random() * (i + 1));
     [arr[i], arr[j]] = [arr[j], arr[i]];
   }
   return arr;
@@ -214,8 +215,8 @@ function layOutQuadrantGrid([topLeft, topRight, bottomLeft, bottomRight]) {
  * (quadrantBlock()), shuffles the blocks into the four slots, and lays them
  * out as a 2x2 grid of whole blocks (layOutQuadrantGrid()). Lines are never
  * interleaved: each quadrant moves as one unit, every fragment by the same
- * rows and columns (the owner's review on PR #110). Every fragment is trimmed
- * and whole words only, and at least one space separates the two columns, so
+ * rows and columns (the owner's review on PR #110). Every fragment is whole
+ * words only, untrimmed, and at least one space separates the two columns, so
  * no two words can glue together (#99, which replaced the padded half-width
  * columns of PRs #21 and #28 with a jagged cut through the lines as they are).
  * The lines are the text's own, taken as they are, and the cut column is
@@ -311,9 +312,9 @@ function foldIn(chunks) {
  * Joins chunks back into a single string using the separator appropriate
  * for the given unit (mirrors how tokenize() split them).
  * @param {string[]} chunks
- * @param {'word'|'line'|'sentence'|'quadrant'|'segment'} unit
+ * @param {'word'|'line'|'sentence'} unit
  * @returns {string} Joined text; empty string for empty input.
- * @throws {Error} If unit is not one of the five above (for non-empty chunks).
+ * @throws {Error} If unit is not one of the three above (for non-empty chunks).
  */
 function reassemble(chunks, unit) {
   if (chunks.length === 0) return '';
@@ -323,16 +324,12 @@ function reassemble(chunks, unit) {
       return chunks.join(' ');
     case 'line':
     case 'sentence':
-      // Sentence Shuffle's chunks are blocks of whole lines (see layOutSentences()).
+      // Sentence Shuffle's chunks are blocks of whole lines (see
+      // layOutSentences()), and Quadrant's are its grid rows.
       return chunks.join('\n');
-    case 'quadrant':
-      // quadrantCut2D() returns one string per grid row; rows join like lines.
-      return chunks.join('\n');
-    case 'segment':
-      return chunks.join('');
     default:
       throw new Error(
-        `reassemble(): unit must be 'word', 'line', 'sentence', 'quadrant' or 'segment', got ${describeArgument(unit)}`
+        `reassemble(): unit must be 'word', 'line' or 'sentence', got ${describeArgument(unit)}`
       );
   }
 }
@@ -409,7 +406,6 @@ function planCutUp(text, method, options = {}) {
     );
   }
 
-  let before;
   let after;
   let cut;
 
@@ -418,7 +414,6 @@ function planCutUp(text, method, options = {}) {
   // quadrantCut2D()). Nothing is wrapped first (owner on PR #110), so one long
   // line has nothing to cut.
   if (method === 'quadrant') {
-    before = text;
     const lines = text.split('\n');
     if (lines.length < 2) {
       return noCut;
@@ -434,12 +429,10 @@ function planCutUp(text, method, options = {}) {
       // lines. Each character keeps its column in both, so each sentence
       // moves straight up or down as one block (#98).
       ({ top, blocks: chunks } = layOutSentences(text));
-      before = text;
     } else {
       // Fold-In and Line Shuffle cut the text's own lines, nothing wrapped
       // first (#111), so a paragraph on one line has nothing to cut.
-      before = text;
-      chunks = tokenize(before, unit);
+      chunks = tokenize(text, unit);
     }
     if (chunks.length < 2) {
       return noCut;
@@ -462,8 +455,6 @@ function planCutUp(text, method, options = {}) {
       case 'word-scramble':
         order = shuffle(indices);
         break;
-      default:
-        order = indices;
     }
     cut = { chunks, order, groups };
 
@@ -478,7 +469,7 @@ function planCutUp(text, method, options = {}) {
     }
   }
 
-  return { input: text, before, after, pieces: locatePieces(before, after, cut) };
+  return { input: text, before: text, after, pieces: locatePieces(text, after, cut) };
 }
 
 /**
@@ -680,4 +671,4 @@ function wrapLongLines(text, width) {
     .join('\n');
 }
 
-export { cutUp, planCutUp, reversePlan, tokenize, smartWrap, wrapLongLines, reassemble };
+export { cutUp, planCutUp, reversePlan, tokenize, smartWrap, wrapLongLines, reassemble, shuffle };

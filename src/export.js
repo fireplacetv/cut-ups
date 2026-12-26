@@ -1,11 +1,8 @@
 import { EXPORT_FILENAME_PREFIX, EXPORT_MIME_TYPE } from './constants.js';
+import { formatLocalDate, formatLocalTime } from './dates.js';
 
 // Pure helpers for the "Download .txt" button. Kept free of DOM and clock
 // access so they can be tested in Node; src/ui.js does the Blob/anchor work.
-
-function pad2(n) {
-  return String(n).padStart(2, '0');
-}
 
 /**
  * Builds a download filename stamped with the given local date/time, e.g.
@@ -16,9 +13,7 @@ function pad2(n) {
  * @returns {string} Filename ending in `.txt`.
  */
 function buildExportFilename(date) {
-  const day = `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
-  const time = `${pad2(date.getHours())}${pad2(date.getMinutes())}${pad2(date.getSeconds())}`;
-  return `${EXPORT_FILENAME_PREFIX}-${day}-${time}.txt`;
+  return `${EXPORT_FILENAME_PREFIX}-${formatLocalDate(date)}-${formatLocalTime(date)}.txt`;
 }
 
 /**
