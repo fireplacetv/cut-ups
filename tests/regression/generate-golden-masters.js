@@ -59,7 +59,7 @@ function generateGoldenMasters() {
       const numRuns = ['word-scramble', 'line-shuffle', 'sentence-shuffle', 'quadrant'].includes(method) ? 3 : 1;
 
       for (let i = 0; i < numRuns; i++) {
-        const output = cutUp(input, method, { segmentCount: 2 });
+        const output = cutUp(input, method);
         outputs.push(output);
       }
 
