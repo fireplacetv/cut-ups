@@ -1,0 +1,12 @@
+{
+  "name": "cut-ups-browser-tests",
+  "private": true,
+  "type": "module",
+  "description": "Pins the browser test runner. The app itself has no dependencies or build step. The playwright version must match the image tag in tests/Dockerfile.",
+  "scripts": {
+    "setup": "npm ci && if [ -z \"$CHROMIUM_PATH\" ]; then playwright install chromium-headless-shell; fi"
+  },
+  "devDependencies": {
+    "playwright": "1.66.0"
+  }
+}
