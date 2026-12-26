@@ -1,14 +1,12 @@
 import {
   parseWikipediaSections,
   filterUsableSections,
-  pickRandomSection,
-  selectSectionsForMinimum,
   fetchRandomWikipediaText,
-  appendSourceText,
 } from '../../src/wikipedia.js';
+import { selectSectionsForMinimum, appendSourceText } from '../../src/sourceText.js';
 import { WIKIPEDIA_MIN_WORDS } from '../../src/constants.js';
 
-// These cover the network-free logic in src/wikipedia.js. fetchRandomWikipediaText
+// These cover the network-free logic in src/wikipedia.js and src/sourceText.js. fetchRandomWikipediaText
 // is tested with a fake fetchImpl and an injected RNG, so no network is used.
 
 const testCases = [
@@ -152,62 +150,6 @@ function runFilterUsableSectionsTests() {
       if (JSON.stringify(headings) !== JSON.stringify(test.expectedHeadings)) {
         throw new Error(`Expected headings ${JSON.stringify(test.expectedHeadings)}, got ${JSON.stringify(headings)}`);
       }
-      console.log(`✓ PASS: ${test.name}`);
-      passed++;
-    } catch (err) {
-      console.log(`✗ FAIL: ${test.name}`);
-      console.log(`  Error: ${err.message}\n`);
-      failed++;
-    }
-  });
-
-  console.log(`\n=== SUMMARY ===`);
-  console.log(`Passed: ${passed}`);
-  console.log(`Failed: ${failed}`);
-  console.log(`Total: ${passed + failed}`);
-
-  return failed === 0;
-}
-
-/**
- * Runs pickRandomSection test cases and logs pass/fail per case plus a summary.
- * @returns {boolean} True if every test case passed.
- */
-function runPickRandomSectionTests() {
-  console.log('\n=== WIKIPEDIA RANDOM SECTION PICKING TESTS ===\n');
-
-  let passed = 0;
-  let failed = 0;
-
-  const pickTests = [
-    {
-      name: 'returns null for an empty list',
-      check: () => {
-        const result = pickRandomSection([]);
-        if (result !== null) {
-          throw new Error(`Expected null, got ${JSON.stringify(result)}`);
-        }
-      },
-    },
-    {
-      name: 'uses the injected RNG to pick deterministically',
-      check: () => {
-        const sections = [{ heading: 'A' }, { heading: 'B' }, { heading: 'C' }];
-        const result = pickRandomSection(sections, () => 0.99);
-        if (result.heading !== 'C') {
-          throw new Error(`Expected last section "C", got ${JSON.stringify(result)}`);
-        }
-        const first = pickRandomSection(sections, () => 0);
-        if (first.heading !== 'A') {
-          throw new Error(`Expected first section "A", got ${JSON.stringify(first)}`);
-        }
-      },
-    },
-  ];
-
-  pickTests.forEach(test => {
-    try {
-      test.check();
       console.log(`✓ PASS: ${test.name}`);
       passed++;
     } catch (err) {
@@ -448,7 +390,6 @@ async function runFetchRandomWikipediaTextTests() {
 export {
   runParseSectionsTests,
   runFilterUsableSectionsTests,
-  runPickRandomSectionTests,
   runAppendSourceTextTests,
   runFetchRandomWikipediaTextTests,
 };
@@ -456,8 +397,7 @@ export {
 if (import.meta.url === `file://${process.argv[1]}`) {
   const parseSuccess = runParseSectionsTests();
   const filterSuccess = runFilterUsableSectionsTests();
-  const pickSuccess = runPickRandomSectionTests();
   const appendSuccess = runAppendSourceTextTests();
   const fetchTextSuccess = await runFetchRandomWikipediaTextTests();
-  process.exit(parseSuccess && filterSuccess && pickSuccess && appendSuccess && fetchTextSuccess ? 0 : 1);
+  process.exit(parseSuccess && filterSuccess && appendSuccess && fetchTextSuccess ? 0 : 1);
 }

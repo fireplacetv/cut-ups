@@ -5,15 +5,15 @@
 // requests to a bot-block page (checked 2026-12-20). Works of the US federal
 // government are public domain (17 U.S.C. § 105).
 
-import { tokenize } from './cutup.js';
+import { shuffle } from './cutup.js';
+import { countWords } from './sourceText.js';
+import { formatLocalDate } from './dates.js';
 import { FEDERAL_REGISTER_MIN_WORDS, FEDERAL_REGISTER_DAYS, FEDERAL_REGISTER_PAGE_SIZE } from './constants.js';
 import { cleanInlineText } from './html.js';
 
 const FEDERAL_REGISTER_API = 'https://www.federalregister.gov/api/v1/documents.json';
 // Only the fields an insert uses.
 const FIELDS = ['title', 'abstract', 'type', 'agencies', 'publication_date'];
-
-const pad = n => String(n).padStart(2, '0');
 
 /**
  * The first publication date asked for: `today` minus `days` days, in local
@@ -24,7 +24,7 @@ const pad = n => String(n).padStart(2, '0');
  */
 export function federalRegisterStartDate(today, days = FEDERAL_REGISTER_DAYS) {
   const start = new Date(today.getFullYear(), today.getMonth(), today.getDate() - days);
-  return `${start.getFullYear()}-${pad(start.getMonth() + 1)}-${pad(start.getDate())}`;
+  return formatLocalDate(start);
 }
 
 /**
@@ -53,16 +53,6 @@ async function requestPage(fetchImpl, startDate, page) {
   }
   const data = await response.json();
   return { ...data, results: Array.isArray(data?.results) ? data.results : [] };
-}
-
-// A shuffled copy (Fisher-Yates), so the input is not changed.
-function shuffled(items, random) {
-  const copy = [...items];
-  for (let i = copy.length - 1; i > 0; i--) {
-    const j = Math.floor(random() * (i + 1));
-    [copy[i], copy[j]] = [copy[j], copy[i]];
-  }
-  return copy;
 }
 
 /**
@@ -96,7 +86,7 @@ export async function fetchRandomFederalRegisterText({
   }
   const page = 1 + Math.floor(random() * Math.max(1, Number(newest.total_pages) || 1));
   const picked = page === 1 ? newest : await requestPage(fetchImpl, startDate, page);
-  const candidates = [...shuffled(picked.results, random), ...(page === 1 ? [] : shuffled(newest.results, random))];
+  const candidates = [...shuffle(picked.results, random), ...(page === 1 ? [] : shuffle(newest.results, random))];
 
   const blocks = [];
   const used = new Set();
@@ -110,7 +100,7 @@ export async function fetchRandomFederalRegisterText({
     }
     used.add(`${heading}\n${abstract}`);
     blocks.push(`${heading}\n\n${abstract}`);
-    wordCount = tokenize(blocks.join('\n\n'), 'word').length;
+    wordCount = countWords(blocks.join('\n\n'));
     if (wordCount >= minWords) {
       break;
     }

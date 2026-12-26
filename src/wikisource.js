@@ -4,10 +4,9 @@
 // to plain text here: `prop=extracts`, which Random Wikipedia uses, returns
 // empty text on Wikisource (checked 2026-12-20).
 
-import { tokenize } from './cutup.js';
 import { WIKISOURCE_MIN_WORDS, WIKISOURCE_MAX_PAGES } from './constants.js';
 import { decodeHtmlEntities } from './html.js';
-import { selectSectionsForMinimum } from './wikipedia.js';
+import { countWords, selectSectionsForMinimum, fetchLongestAttempt } from './sourceText.js';
 
 const WIKISOURCE_API_BASE = 'https://en.wikisource.org/w/api.php';
 
@@ -156,8 +155,6 @@ export async function fetchWikisourcePage({ fetchImpl = fetch } = {}) {
   return { title: data.parse.title ?? picked.title, text };
 }
 
-const countWords = paragraph => tokenize(paragraph.body, 'word').length;
-
 /**
  * Fetches a random Wikisource page and returns ready-to-insert text: the
  * heading line (wikisourceHeading), a blank line, then consecutive
@@ -178,28 +175,17 @@ export async function fetchRandomWikisourceText({
   maxPages = WIKISOURCE_MAX_PAGES,
   minWords = WIKISOURCE_MIN_WORDS,
 } = {}) {
-  let lastError;
-  let longest = null;
-  for (let attempt = 0; attempt < maxPages; attempt++) {
-    try {
+  return fetchLongestAttempt({
+    maxAttempts: maxPages,
+    minWords,
+    failureMessage: 'Could not fetch a random Wikisource page',
+    attempt: async () => {
       const { title, text } = await fetchWikisourcePage({ fetchImpl });
       const paragraphs = text.split('\n\n').map(body => ({ body }));
       const selected = selectSectionsForMinimum(paragraphs, minWords, random);
-      const wordCount = selected.reduce((total, paragraph) => total + countWords(paragraph), 0);
-      if (longest && wordCount <= longest.wordCount) {
-        continue;
-      }
+      const wordCount = selected.reduce((total, paragraph) => total + countWords(paragraph.body), 0);
       const body = selected.map(paragraph => paragraph.body).join('\n\n');
-      longest = { title, text: `${wikisourceHeading(title)}\n\n${body}`, wordCount };
-      if (wordCount >= minWords) {
-        return longest;
-      }
-    } catch (error) {
-      lastError = error;
-    }
-  }
-  if (longest) {
-    return longest;
-  }
-  throw lastError || new Error('Could not fetch a random Wikisource page');
+      return { title, text: `${wikisourceHeading(title)}\n\n${body}`, wordCount };
+    },
+  });
 }

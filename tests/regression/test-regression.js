@@ -292,13 +292,28 @@ function runSmartWrapTests() {
 // Guards against regressing the fix for reassemble()'s missing 'quadrant'
 // case, which previously fell through to the default `chunks.join('')` and
 // concatenated grid rows with no separator at all — losing every row break
-// and gluing words together across rows. See tests below for the direct reassemble() check and an
-// integration check that cutUp('quadrant') produces real line breaks.
+// and gluing words together across rows. Quadrant's rows now join through the
+// 'line' unit (#133), and the old 'quadrant' unit throws. See tests below for
+// the direct reassemble() check and an integration check that
+// cutUp('quadrant') produces real line breaks.
 const reassembleTestCases = [
   {
-    name: 'reassemble joins quadrant rows with newlines',
+    name: "reassemble no longer accepts a 'quadrant' unit; Quadrant's rows join with newlines through its METHOD_TO_UNIT unit, 'line' (#133)",
     check: () => {
-      const result = reassemble(['row1', 'row2', 'row3'], 'quadrant');
+      expectValidationError(() => reassemble(['row1', 'row2', 'row3'], 'quadrant'), 'unit');
+      let message = null;
+      try {
+        reassemble(['a', 'b'], 'segment');
+      } catch (err) {
+        message = err.message;
+      }
+      if (message === null || !["'word'", "'line'", "'sentence'"].every(name => message.includes(name))) {
+        throw new Error(`Expected reassemble(..., 'segment') to throw naming 'word', 'line' and 'sentence', got: ${message}`);
+      }
+      if (METHOD_TO_UNIT.quadrant !== 'line') {
+        throw new Error(`Expected METHOD_TO_UNIT.quadrant to be 'line', got ${JSON.stringify(METHOD_TO_UNIT.quadrant)}`);
+      }
+      const result = reassemble(['row1', 'row2', 'row3'], METHOD_TO_UNIT.quadrant);
       if (result !== 'row1\nrow2\nrow3') {
         throw new Error(`Expected rows joined by newline, got: "${result}"`);
       }
@@ -1297,7 +1312,8 @@ const inputValidationTestCases = [
     name: `tokenize throws on unit ${describeValue(unit)}`,
     check: () => expectValidationError(() => tokenize(VALIDATION_TEXT, unit), 'unit'),
   })),
-  ...['paragraph', 'words', undefined].map(unit => ({
+  // 'quadrant' and 'segment' were removed in #133.
+  ...['quadrant', 'segment', 'paragraph', 'words', undefined].map(unit => ({
     name: `reassemble throws on unit ${describeValue(unit)}`,
     check: () => expectValidationError(() => reassemble(['a', 'b'], unit), 'unit'),
   })),
@@ -1332,10 +1348,10 @@ const inputValidationTestCases = [
     },
   },
   {
-    name: 'reassemble accepts word, line, sentence, quadrant and segment',
+    name: 'reassemble accepts word, line and sentence',
     check: () => {
       // Sentences join with line breaks: Sentence Shuffle puts each on its own line (#98).
-      const expected = { word: 'a b', line: 'a\nb', sentence: 'a\nb', quadrant: 'a\nb', segment: 'ab' };
+      const expected = { word: 'a b', line: 'a\nb', sentence: 'a\nb' };
       for (const [unit, joined] of Object.entries(expected)) {
         const result = reassemble(['a', 'b'], unit);
         if (result !== joined) {

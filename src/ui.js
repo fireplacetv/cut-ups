@@ -1,7 +1,7 @@
 import { planCutUp, reversePlan, smartWrap, wrapLongLines } from './cutup.js';
 import { DEFAULT_LINE_WIDTH, WIDTH_SLIDER_MIN, WIDTH_SLIDER_MAX, WIDTH_SLIDER_STEP, WIDTH_BUTTON_STEP, DEFAULT_INPUT_TEXT, COPY_STATUS_CLEAR_MS, SOURCE_STATUS_CLEAR_MS, TOOLTIP_HOVER_DELAY_MS, TOOLTIP_LONG_PRESS_MS, TOOLTIP_GAP_PX, TOOLTIP_EDGE_PX, SOURCE_MENU_GAP_PX, SOURCE_MENU_EDGE_PX } from './constants.js';
 import { getSelectedMethod, setSelectedMethod, getSelectedWidth, setSelectedWidth, getSelectedSource, setSelectedSource } from './state.js';
-import { appendSourceText } from './wikipedia.js';
+import { appendSourceText } from './sourceText.js';
 import { SOURCES, findSource } from './sources.js';
 import { buildExportPayload } from './export.js';
 import { createHistory, record, undo, redo } from './history.js';
