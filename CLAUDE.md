@@ -27,7 +27,10 @@ Configuration and guidelines for Claude Code assistance in this project.
 
 #### DOM Interaction (src/ui.js)
 - `index.html` (repo root) is the entry point and only imports `initializeUI()` from `src/ui.js`
-- UI event handlers and DOM manipulation live in `src/ui.js`
+- UI event handlers and DOM manipulation live in `src/ui.js`, except two self-contained widgets
+  it imports: the bar's edge fades and tooltip (`src/bar.js`, `initializeBar()`) and the Random
+  button's source menu (`src/sourceMenu.js`, `initializeSourceMenu()`). Both place their popup
+  with `placeAboveBar()` in `src/popup.js`
 - Selected method and width are held in `src/state.js`
 - Functions update the `#input` textarea with results
 
