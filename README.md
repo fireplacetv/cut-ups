@@ -60,6 +60,9 @@ index.html          Entry point; loads initializeUI() from src/ui.js
 src/
 ├── cutup.js        Pure text transformations (tokenize, shuffle, foldIn, cutUp, smartWrap)
 ├── ui.js           Event handlers and DOM updates
+├── bar.js          The bar's edge fades and tooltip
+├── sourceMenu.js   The Random button's source menu
+├── popup.js        Places a popup above the bar
 ├── state.js        Selected method, width and Random source
 ├── history.js      Undo/redo stacks
 ├── export.js       Download filename and content

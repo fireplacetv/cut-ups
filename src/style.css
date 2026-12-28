@@ -370,7 +370,7 @@ textarea {
   margin-left: var(--bar-clear-space);
 }
 
-/* ui.js sets fade-start and fade-end while there is more that way. */
+/* bar.js sets fade-start and fade-end while there is more that way. */
 .control-bar::before,
 .control-bar::after {
   content: '';
@@ -516,7 +516,7 @@ textarea {
   display: none;
 }
 
-/* The bar's one tooltip, which ui.js places above the bar over the control
+/* The bar's one tooltip, which bar.js places above the bar over the control
    it names. pointer-events: none, so it never takes a click. */
 .bar-tooltip {
   position: fixed;
@@ -524,7 +524,7 @@ textarea {
   left: 0;
   z-index: 20;
   width: max-content;
-  /* ui.js sets --tooltip-edge from TOOLTIP_EDGE_PX, the space it keeps from each side. */
+  /* bar.js sets --tooltip-edge from TOOLTIP_EDGE_PX, the space it keeps from each side. */
   max-width: min(40rem, 100vw - 2 * var(--tooltip-edge));
   padding: 4px 8px;
   border-radius: var(--radius);
@@ -539,8 +539,8 @@ textarea {
 }
 
 /* The Random button's source menu (#118). Fixed above the bar and outside
-   it, so the bar's sideways scroller can't clip it; ui.js places it over the
-   Random button. Above the tooltip, which it replaces while open. */
+   it, so the bar's sideways scroller can't clip it; sourceMenu.js places it
+   over the Random button. Above the tooltip, which it replaces while open. */
 .source-menu {
   position: fixed;
   top: 0;
