@@ -348,7 +348,7 @@ function reassemble(chunks, unit) {
  *   cut; 'sentence-shuffle' keeps the text's line breaks; and 'quadrant'
  *   cuts at the middle of its median line. It is validated for every method.
  * @returns {string} Transformed text. Empty/blank input and single-chunk
- *   input are returned unchanged (see "Key Invariants" in CLAUDE.md).
+ *   input are returned unchanged (see "Key Invariants" in AGENTS.md).
  * @throws {Error} If text is not a string; or, for non-blank text, if method
  *   is not a recognized cut-up method or lineWidth is not an integer >= 4.
  */

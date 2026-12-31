@@ -81,6 +81,11 @@ echo "🧪 Running test tools tests..."
 run_suite node test-test-tools.js
 echo ""
 
+# Check the shared agent instructions (AGENTS.md) and the CLAUDE.md shim (#122)
+echo "🧪 Running agent docs tests..."
+run_suite node test-agent-docs.js
+echo ""
+
 # Check the GitHub Pages deploys keep agent files out of the site (#123)
 echo "🧪 Running site exclusion tests..."
 run_suite node test-site-exclusions.js

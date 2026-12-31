@@ -17,7 +17,7 @@ const cutAnimationModule = await import('../../src/cutAnimation.js').catch(error
 const { cutUp, tokenize, smartWrap, reassemble, wrapLongLines } = cutupModule;
 
 // Each case exercises one method against the invariants documented in
-// CLAUDE.md ("Key Invariants"): word/sentence count preservation, and
+// AGENTS.md ("Key Invariants"): word/sentence count preservation, and
 // exact-match behavior for empty/single-chunk input. `checksWordCount` and
 // `checksSentenceCount` opt a case into the corresponding invariant check
 // below; `expected` opts into an exact string match instead.
@@ -685,7 +685,7 @@ const quadrantWordIntegrityTestCases = [
     },
   },
   {
-    // The line-count invariant in CLAUDE.md for Quadrant: one row per line of
+    // The line-count invariant in AGENTS.md for Quadrant: one row per line of
     // the input as it is (owner on PR #110), or with an odd count n, n or
     // n + 1 (the owner's second comment on PR #110): the bottom quadrants
     // take the last line, so they are a row taller than the top ones, and a
