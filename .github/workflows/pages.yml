@@ -24,7 +24,7 @@ jobs:
         run: |
           mkdir _site
           git archive HEAD | tar -x -C _site
-          rm -rf _site/.github _site/.claude _site/.gitignore
+          rm -rf _site/.github _site/.claude _site/.gitignore _site/.agents
           touch _site/.nojekyll
       - uses: JamesIves/github-pages-deploy-action@v4
         with:

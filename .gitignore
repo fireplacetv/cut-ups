@@ -17,5 +17,8 @@ Thumbs.db
 .claude/settings.local.json
 .claude/worktrees/
 
+# Agent worktrees (shared .agents/ config is committed)
+.agents/worktrees/
+
 # Browser test runner (npm install in tests/browser)
 node_modules/

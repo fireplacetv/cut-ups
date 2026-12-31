@@ -81,6 +81,11 @@ echo "🧪 Running test tools tests..."
 run_suite node test-test-tools.js
 echo ""
 
+# Check the GitHub Pages deploys keep agent files out of the site (#123)
+echo "🧪 Running site exclusion tests..."
+run_suite node test-site-exclusions.js
+echo ""
+
 # Run browser tests (the real page in headless Chromium)
 echo "🌐 Running browser tests..."
 # Resolve it as test-browser.js's ESM import will: tests/docker-tests.sh installs it in a
