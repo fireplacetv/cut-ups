@@ -1,67 +1,96 @@
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 // The GitHub Pages deploys publish `git archive HEAD` as the site, so agent configuration
-// and temporary agent worktrees must be kept out of the published files (#123).
+// and temporary agent worktrees must not reach the published files (#123). These checks run the
+// deploy workflows' own cleanup command on a fake site and ask git about the ignore rules, so
+// they test what is published and ignored, not how the YAML is worded.
 
-const PAGES_URL = new URL('../../.github/workflows/pages.yml', import.meta.url);
-const PR_PREVIEW_URL = new URL('../../.github/workflows/pr-preview.yml', import.meta.url);
-const GITIGNORE_URL = new URL('../../.gitignore', import.meta.url);
+const REPO = new URL('../../', import.meta.url);
+const WORKFLOWS = ['.github/workflows/pages.yml', '.github/workflows/pr-preview.yml'];
 
-const REMOVED_BY_BOTH_DEPLOYS = ['_site/.github', '_site/.claude', '_site/.gitignore', '_site/.agents'];
+// Agent and dev paths that must never reach the published site, and a file that must.
+const EXCLUDED = ['.github', '.claude', '.gitignore', '.agents'];
+const PUBLISHED = 'index.html';
 
-function readText(url) {
+// The deploy workflow's cleanup command: the one `rm -rf` line, run from the directory that
+// holds _site/.
+function cleanupCommand(workflowPath) {
+  const text = readFileSync(new URL(workflowPath, REPO), 'utf8');
+  const commands = text.split('\n').map(line => line.trim()).filter(line => line.startsWith('rm -rf '));
+  if (commands.length !== 1) {
+    throw new Error(`${workflowPath} must have exactly one "rm -rf" command, found ${commands.length}`);
+  }
+  return commands[0];
+}
+
+// Build a _site holding every excluded path and the published file, run the workflow's cleanup
+// command in its parent, and report what is left in _site.
+function siteAfterCleanup(workflowPath) {
+  const work = mkdtempSync(join(tmpdir(), 'site-exclusions-'));
   try {
-    return readFileSync(url, 'utf8');
+    const site = join(work, '_site');
+    for (const path of [...EXCLUDED, PUBLISHED]) {
+      mkdirSync(join(site, path), { recursive: true });
+      writeFileSync(join(site, path, 'file'), 'x');
+    }
+    execFileSync('sh', ['-c', cleanupCommand(workflowPath)], { cwd: work });
+    return {
+      leftover: EXCLUDED.filter(path => existsSync(join(site, path))),
+      publishedKept: existsSync(join(site, PUBLISHED)),
+    };
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+}
+
+// `git check-ignore` exits 0 when the path is ignored and 1 when it is not.
+function isIgnored(path) {
+  try {
+    execFileSync('git', ['check-ignore', '-q', path], { cwd: fileURLToPath(REPO) });
+    return true;
   } catch (err) {
-    throw new Error(`cannot read ${url.pathname}: ${err.message}`);
+    if (err.status === 1) return false;
+    throw err;
   }
 }
 
-// The one `rm -rf` line of a deploy workflow, split into its paths.
-function removedPaths(workflowText, workflowName) {
-  const lines = workflowText.split('\n').filter(line => line.trim().startsWith('rm -rf '));
-  if (lines.length !== 1) {
-    throw new Error(`${workflowName} must have exactly one "rm -rf" line, found ${lines.length}`);
-  }
-  return lines[0].trim().split(/\s+/).slice(2);
+function expectIgnored(path) {
+  if (!isIgnored(path)) throw new Error(`git does not ignore ${path}`);
 }
 
-function assertRemovesAllExcluded(workflowUrl, workflowName) {
-  const paths = removedPaths(readText(workflowUrl), workflowName);
-  const missing = REMOVED_BY_BOTH_DEPLOYS.filter(path => !paths.includes(path));
-  if (missing.length > 0) {
-    throw new Error(`${workflowName} does not remove ${missing.join(', ')} (removes: ${paths.join(' ')})`);
-  }
-}
-
-function gitignoreLines() {
-  return readText(GITIGNORE_URL).split('\n').map(line => line.trim());
+function expectNotIgnored(path) {
+  if (isIgnored(path)) throw new Error(`git ignores ${path}, but it is shared project config`);
 }
 
 const testCases = [
-  {
-    name: 'pages.yml removes _site/.agents with the other agent and dev paths',
-    check: () => assertRemovesAllExcluded(PAGES_URL, '.github/workflows/pages.yml'),
-  },
-  {
-    name: 'pr-preview.yml removes _site/.agents with the other agent and dev paths',
-    check: () => assertRemovesAllExcluded(PR_PREVIEW_URL, '.github/workflows/pr-preview.yml'),
-  },
-  {
-    name: '.gitignore ignores .agents/worktrees/',
+  ...WORKFLOWS.map(workflow => ({
+    name: `${workflow} leaves agent and dev paths out of the published site`,
     check: () => {
-      if (!gitignoreLines().includes('.agents/worktrees/')) {
-        throw new Error('.gitignore has no ".agents/worktrees/" line');
-      }
+      const { leftover, publishedKept } = siteAfterCleanup(workflow);
+      if (!publishedKept) throw new Error(`${workflow} removes the published file ${PUBLISHED}`);
+      if (leftover.length > 0) throw new Error(`${workflow} leaves ${leftover.join(', ')} in the site`);
+    },
+  })),
+  {
+    name: 'git ignores agent worktrees',
+    check: () => {
+      expectIgnored('.agents/worktrees/agent-1/index.html');
+      expectIgnored('.claude/worktrees/agent-1/index.html');
     },
   },
   {
-    name: '.gitignore keeps ignoring .claude/worktrees/ and .claude/settings.local.json',
+    name: 'git ignores local Claude settings',
+    check: () => expectIgnored('.claude/settings.local.json'),
+  },
+  {
+    name: 'git does not ignore shared agent config',
     check: () => {
-      const lines = gitignoreLines();
-      for (const entry of ['.claude/worktrees/', '.claude/settings.local.json']) {
-        if (!lines.includes(entry)) throw new Error(`.gitignore lost the "${entry}" line`);
-      }
+      expectNotIgnored('.agents/skills/example/SKILL.md');
+      expectNotIgnored('.claude/agents/reviewer.md');
     },
   },
 ];

@@ -1,131 +1,97 @@
-import { lstatSync, readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, lstatSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 // The project instructions live in AGENTS.md, which any coding agent can read. CLAUDE.md is a
-// thin shim that Claude Code loads and that imports AGENTS.md (#122). These checks keep the
-// shared file agent-neutral and the shim wired to it.
+// thin shim that Claude Code loads and that imports AGENTS.md (#122). These checks test what
+// the files do for an agent: the import resolves, and the paths the instructions name exist.
+// They do not pin headings or wording, so the shared text can change freely.
 
 const ROOT = new URL('../../', import.meta.url);
-const AGENTS_URL = new URL('AGENTS.md', ROOT);
-const CLAUDE_URL = new URL('CLAUDE.md', ROOT);
+const AGENTS = 'AGENTS.md';
+const SHIM = 'CLAUDE.md';
 
-// Files that must point readers to AGENTS.md rather than CLAUDE.md.
-const FILES_NAMING_CLAUDE = [
-  'README.md',
-  'tests/TESTING.md',
-  'src/cutup.js',
-  'tests/regression/test-regression.js',
-  'tests/regression/generate-golden-masters.js',
-];
+// Repo paths named in backticks, such as `src/cutup.js` or `tests/regression/`.
+const REPO_PATH = /`((?:src|tests|docs|\.github)\/[^`\s*<>]+)`/g;
 
-// Claude-specific headings and stale entries that must not appear in the shared file.
-const FORBIDDEN_IN_AGENTS = [
-  '# Claude Code Configuration',
-  '## Claude Guidelines',
-  '`docs/` directory',
-  'to be standardized via constants file',
-];
-
-// Sections of the shared file that other agents rely on.
-const REQUIRED_IN_AGENTS = [
-  '## Testing',
-  '## Key Invariants',
-  '## Quadrant method',
-  '## Agent Workflow',
-  '## Files NOT to Touch Without Discussion',
-  'export CHROMIUM_PATH=/opt/pw-browsers/chromium_headless_shell',
-];
-
-function readText(url) {
-  try {
-    return readFileSync(url, 'utf8');
-  } catch (err) {
-    throw new Error(`cannot read ${url.pathname}: ${err.message}`);
-  }
+function read(relativePath) {
+  return readFileSync(new URL(relativePath, ROOT), 'utf8');
 }
 
-// Lines outside fenced code blocks, so a directive inside one does not count.
-function linesOutsideFences(text) {
-  let inFence = false;
+// Lines outside fenced code blocks (``` or ~~~), where a directive does nothing.
+function proseLines(text) {
+  let fence = null;
   return text.split('\n').filter(line => {
-    if (/^\s*```/.test(line)) {
-      inFence = !inFence;
+    const marker = line.match(/^\s{0,3}(```|~~~)/);
+    if (marker) {
+      if (fence === null) fence = marker[1];
+      else if (fence === marker[1]) fence = null;
       return false;
     }
-    return !inFence;
+    return fence === null;
   });
 }
 
-function assertAgentsHasNoClaudeSpecifics() {
-  const text = readText(AGENTS_URL);
-  const found = FORBIDDEN_IN_AGENTS.filter(entry => text.includes(entry));
-  if (found.length > 0) {
-    throw new Error(`AGENTS.md still has: ${found.join(', ')}`);
+// `git check-ignore` exits 0 when the path is ignored, 1 when it is not.
+function isGitIgnored(path) {
+  try {
+    execFileSync('git', ['check-ignore', '-q', path], { cwd: fileURLToPath(ROOT) });
+    return true;
+  } catch (err) {
+    if (err.status === 1) return false;
+    throw err;
   }
 }
 
-function assertAgentsKeepsSharedSections() {
-  const text = readText(AGENTS_URL);
-  const missing = REQUIRED_IN_AGENTS.filter(entry => !text.includes(entry));
+function assertAgentsIsRegularFile() {
+  if (!lstatSync(new URL(AGENTS, ROOT)).isFile()) {
+    throw new Error('AGENTS.md must be a regular file');
+  }
+  if (read(AGENTS).trim() === '') throw new Error('AGENTS.md is empty');
+}
+
+// Headings name Claude-specific setup would leave other agents reading someone else's notes.
+function assertAgentsHeadingsAreAgentNeutral() {
+  const headings = read(AGENTS).split('\n').filter(line => /^#{1,6}\s.*\bClaude\b/.test(line));
+  if (headings.length > 0) {
+    throw new Error(`AGENTS.md has Claude-specific headings: ${headings.join(' | ')}`);
+  }
+}
+
+// Every repo path the instructions name must exist, or be a generated file git ignores.
+function assertAgentsPathsExist() {
+  const missing = [];
+  for (const match of read(AGENTS).matchAll(REPO_PATH)) {
+    const path = match[1].replace(/\/$/, '');
+    if (existsSync(new URL(path, ROOT))) continue;
+    if (isGitIgnored(path)) continue;
+    missing.push(path);
+  }
   if (missing.length > 0) {
-    throw new Error(`AGENTS.md is missing: ${missing.join(', ')}`);
+    throw new Error(`AGENTS.md names paths that do not exist: ${[...new Set(missing)].join(', ')}`);
   }
 }
 
-function assertClaudeIsRegularFile() {
-  const stats = lstatSync(CLAUDE_URL);
-  if (!stats.isFile()) {
+function assertShimIsRegularFile() {
+  if (!lstatSync(new URL(SHIM, ROOT)).isFile()) {
     throw new Error('CLAUDE.md must be a regular file (not a symlink), so Claude Code loads it');
   }
 }
 
-function assertClaudeImportsAgents() {
-  const lines = linesOutsideFences(readText(CLAUDE_URL));
-  if (!lines.some(line => line.trim() === '@AGENTS.md')) {
-    throw new Error('CLAUDE.md needs a bare "@AGENTS.md" line outside any code span or fenced block');
-  }
-}
-
-function assertClaudeSaysEditAgents() {
-  const text = readText(CLAUDE_URL);
-  if (!/edit[^\n]*AGENTS\.md/i.test(text)) {
-    throw new Error('CLAUDE.md must say that project instructions are edited in AGENTS.md');
-  }
-}
-
-function assertNoFileNamesClaude() {
-  const offenders = FILES_NAMING_CLAUDE.filter(path =>
-    /CLAUDE\.md/.test(readText(new URL(path, ROOT)))
-  );
-  if (offenders.length > 0) {
-    throw new Error(`these files still name CLAUDE.md (point them to AGENTS.md): ${offenders.join(', ')}`);
+// Claude Code reads the import only from a prose line, so the line must be exactly @AGENTS.md.
+function assertShimImportsAgents() {
+  const imports = proseLines(read(SHIM)).filter(line => line.trimEnd() === '@AGENTS.md');
+  if (imports.length === 0) {
+    throw new Error('CLAUDE.md needs a bare "@AGENTS.md" line outside any code block');
   }
 }
 
 const testCases = [
-  {
-    name: 'AGENTS.md has no Claude-specific headings or stale docs/ and constants entries',
-    check: assertAgentsHasNoClaudeSpecifics,
-  },
-  {
-    name: 'AGENTS.md keeps the shared sections and the CHROMIUM_PATH instructions',
-    check: assertAgentsKeepsSharedSections,
-  },
-  {
-    name: 'CLAUDE.md is a regular file, not a symlink',
-    check: assertClaudeIsRegularFile,
-  },
-  {
-    name: 'CLAUDE.md imports AGENTS.md with a bare @AGENTS.md line outside code',
-    check: assertClaudeImportsAgents,
-  },
-  {
-    name: 'CLAUDE.md says project instructions are edited in AGENTS.md',
-    check: assertClaudeSaysEditAgents,
-  },
-  {
-    name: 'README, TESTING.md, cutup.js and the regression files no longer name CLAUDE.md',
-    check: assertNoFileNamesClaude,
-  },
+  { name: 'AGENTS.md is a non-empty regular file', check: assertAgentsIsRegularFile },
+  { name: 'AGENTS.md headings name no Claude-specific setup', check: assertAgentsHeadingsAreAgentNeutral },
+  { name: 'repo paths named in AGENTS.md exist', check: assertAgentsPathsExist },
+  { name: 'CLAUDE.md is a regular file, not a symlink', check: assertShimIsRegularFile },
+  { name: 'CLAUDE.md imports AGENTS.md on a prose line', check: assertShimImportsAgents },
 ];
 
 /**
