@@ -81,7 +81,7 @@ function generateGoldenMasters() {
 
 /**
  * Checks that every generated run preserved word count relative to its
- * input (the "Word count preserved" invariant from CLAUDE.md). Logs any
+ * input (the "Word count preserved" invariant from AGENTS.md). Logs any
  * mismatches found — this is expected to surface the known quadrant
  * data-loss bug rather than a script error.
  * @param {object} goldenMasters - Output of generateGoldenMasters().
