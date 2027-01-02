@@ -122,7 +122,7 @@ The tests check these rules for every technique:
 
 `main` is deployed to GitHub Pages. Make changes on a branch and open a pull request, and each
 pull request gets its own preview site, linked in a comment. Run `./tests/docker-tests.sh` before
-you open it. [`CLAUDE.md`](CLAUDE.md) has the detailed conventions, including how the quadrant
+you open it. [`AGENTS.md`](AGENTS.md) has the detailed conventions, including how the quadrant
 method avoids splitting words.
 
 ## Known issues

@@ -31,13 +31,13 @@ node tests/regression/test-regression.js    # one suite at a time
 node tests/browser/test-browser.js
 ```
 
-If Playwright's browser download is blocked (as in a Claude Code cloud session on a limited
+If Playwright's browser download is blocked (as in a sandboxed or cloud agent session on a limited
 network), point `CHROMIUM_PATH` at a Chromium that is already installed before the setup,
 and keep it set when you run the browser suite. The setup then skips the download and the
 suite launches that Chromium:
 
 ```bash
-export CHROMIUM_PATH=/opt/pw-browsers/chromium_headless_shell   # Claude Code cloud sessions
+export CHROMIUM_PATH=/opt/pw-browsers/chromium_headless_shell   # sandboxed or cloud agent sessions
 ```
 
 ### Quiet output
